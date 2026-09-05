@@ -407,7 +407,9 @@ def download_one(opener, href: str, name: str, target_dir: Path):
         if not (ctype.startswith("application/pdf") or sfx.lower() in (".pdf",)):
             print(f"  [überspringen] keine PDF: {cname or name} ({ctype or sfx or 'unbekannt'})", flush=True)
             return True
-        dest = unique_path(target_dir / cname)
+        dest = target_dir / cname
+        if not dest.suffix:
+            dest = dest.with_suffix(".pdf")
         if dest.exists() and dest.stat().st_size > 0:
             print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
             return True
@@ -415,8 +417,6 @@ def download_one(opener, href: str, name: str, target_dir: Path):
         if body is None:
             print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
             return True
-        if not dest.suffix:
-            dest = dest.with_suffix(".pdf")
         with open(dest, "wb") as fh:
             fh.write(body)
         print(f"  [ok] {dest.name}", flush=True)
@@ -493,18 +493,6 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         sub_dir.mkdir(parents=True, exist_ok=True)
         sub_url = resolve_folder_url(e["href"])
         download_item_recursive(page, sub_url, sub_dir, visited, depth + 1)
-
-
-def unique_path(p: Path) -> Path:
-    if not p.exists():
-        return p
-    stem, suffix = p.stem, p.suffix
-    n = 1
-    while True:
-        cand = p.with_name(f"{stem} ({n}){suffix}")
-        if not cand.exists():
-            return cand
-        n += 1
 
 
 def cmd_login(pw):
