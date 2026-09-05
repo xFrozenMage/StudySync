@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""ILIAS Uni Freiburg Downloader (Playwright-basiert).
+
+Einmal einloggen, Session wird gespeichert, danach automatisch alle
+Kurse/Dateien synchronisieren ohne erneutes Einloggen.
+
+Nutzung:
+    python run.py login            # Einmalig einloggen (Browserfenster öffnet sich)
+    python run.py list             # Kurse anzeigen
+    python run.py select           # Kurse interaktiv auswählen (in config.json speichern)
+    python run.py sync             # Ausgewählte Kurse herunterladen
+    python run.py sync --all       # Alle Kurse herunterladen
+
+Das Passwort wird NIEMALS gespeichert oder von diesem Skript verarbeitet -
+du loggst dich im echten Browserfenster selbst ein.
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.cookiejar
+import json
+import os
+import queue
+import re
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+BASE_URL = "https://ilias.uni-freiburg.de"
+LOGIN_URL = f"{BASE_URL}/login.php?client_id=unifreiburg&cmd=force_login"
+MEIN_BEREICH_URL = (
+    f"{BASE_URL}/ilias.php?baseClass=ilPersonalDesktopGUI&cmd=jumpToSelectedItems"
+)
+
+HERE = Path(__file__).resolve().parent
+SESSION_FILE = HERE / "session.json"
+CONFIG_FILE = HERE / "config.json"
+
+# Wird auf "positiv eingeloggt" geprüft (Elemente, die NUR im eingeloggten Zustand existieren)
+LOGGED_IN_INDICATORS = [
+    "a[href*='cmd=logout']",
+    "a[href*='logout']",
+    ".ilMainMenu",
+    ".ilTopBar",
+    "#il_top_nav",
+    "a[href*='cmd=jumpToSelectedItems']",
+    ".ilMainHeader",
+    ".ilHeader",
+]
+
+
+def load_config() -> dict:
+    if CONFIG_FILE.exists():
+        return json.loads(CONFIG_FILE.read_text())
+    return {"selected_courses": [], "download_dir": str(HERE / "downloads")}
+
+
+def save_config(cfg: dict) -> None:
+    CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+
+
+def get_browser_context(pw, storage_state=None, headless=False):
+    browser = pw.chromium.launch(
+        headless=headless,
+    )
+    context = browser.new_context(
+        storage_state=str(storage_state) if storage_state else None,
+        viewport={"width": 1400, "height": 950},
+        accept_downloads=True,
+        locale="de-DE",
+    )
+    return browser, context
+
+
+def is_logged_in(page) -> bool:
+    try:
+        page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=2500)
+        return True
+    except PlaywrightTimeoutError:
+        pass
+    # Optional: Logout-Link im HTML
+    content = page.content()
+    if "cmd=logout" in content or "logout.php" in content:
+        return True
+    return False
+
+
+def still_on_login_screen(page) -> bool:
+    """True, solange wir noch auf der Login-Seite sind."""
+    try:
+        url = page.url
+        if "login.php" in url or "showLoginPage" in url or "cmd=force_login" in url:
+            return True
+        if page.locator("form[name=login_form], form[name=formlogin]").count() > 0:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def ensure_logged_in(pw, storage_state_path=SESSION_FILE):
+    """Gibt eine (kontext, page) zurück, die mit einer gültigen Session verbunden ist."""
+    storage_state = None
+    if storage_state_path.exists():
+        try:
+            storage_state = storage_state_path
+        except Exception:
+            storage_state = None
+
+    browser, context = get_browser_context(pw, storage_state=storage_state, headless=(storage_state is not None))
+    page = context.new_page()
+
+    if storage_state is not None:
+        page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=45000)
+        if is_logged_in(page):
+            print("[ok] Gültige Session gefunden.")
+            return browser, context, page
+
+    # Manueller Login im Browserfenster (headless=False => sichtbar)
+    print("[i] Bitte logge dich jetzt im geöffneten Browserfenster ein.")
+    print("[i] Das Skript wartet, bis der Login erkannt wurde ...")
+    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+    deadline = time.time() + 30 * 60  # 30 Minuten Timeout
+    last_note = 0.0
+    while time.time() < deadline:
+        try:
+            page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=2500)
+            if is_logged_in(page) and not still_on_login_screen(page):
+                break
+        except PlaywrightTimeoutError:
+            pass
+        if not still_on_login_screen(page) and is_logged_in(page):
+            break
+        if time.time() - last_note > 15:
+            url_snippet = page.url[:80]
+            print(f"[i] Warte weiter auf Login ... (aktuelle URL: {url_snippet})")
+            last_note = time.time()
+    print("[ok] Login erkannt, speichere Session ...")
+    context.storage_state(path=str(SESSION_FILE))
+    print(f"[ok] Session gespeichert: {SESSION_FILE}")
+    return browser, context, page
+
+
+COURSE_LINK_RE = re.compile(r"(?:goto\.php|goto_)/?(?:crs|grp)/?(\d+)")
+REF_LINK_RE = re.compile(r"ref_id=(\d+)")
+CONTAINER_INDICATORS = ["_crs_", "cmd=view"]
+
+
+def resolve_course_link(page, href: str) -> str:
+    """Kursseite = URL, die die Kurs-Inhalte zeigt."""
+    if "ref_id=" in href:
+        m = REF_LINK_RE.search(href)
+        if m:
+            return f"{BASE_URL}/ilias.php?ref_id={m.group(1)}&cmd=view&cmdClass=ilrepositorygui&baseClass=ilRepositoryGUI"
+    return href
+
+
+def get_courses(page) -> list[dict]:
+    """Findet Kurse über die 'Mein Bereich'-Seite (ILIAS 7+/9).
+
+    Bevorzugt die Mitgliedschafts-Übersicht (ilMembershipOverviewGUI), die Kurse
+    und Gruppen als `.il-item`-Boxen mit `goto.php/crs/<id>`/`goto.php/grp/<id>`
+    Links darstellt.
+    """
+    # Nur navigieren, wenn wir nicht schon auf der Mitgliederübersicht sind
+    # (ein erneutes goto auf dieselbe URL kann in einer Redirect-Schleife hängen).
+    goto_url = MEIN_BEREICH_URL.split("?")[0]
+    if not (goto_url in page.url or "MembershipOverview" in page.url):
+        try:
+            page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(1500)
+        except PlaywrightTimeoutError:
+            pass
+    courses = []
+    seen = set()
+
+    # a) ILIAS-Mitgliederübersicht: .il-item Boxen
+    items = page.locator(".il-item")
+    icnt = items.count()
+    for i in range(icnt):
+        try:
+            item = items.nth(i)
+            # Kurs-/Gruppen-Link innerhalb der Box
+            link = item.locator("a[href*='goto.'], a[href*='goto_'], a[href*='goto.php']").first
+            href = link.get_attribute("href") or ""
+            m = COURSE_LINK_RE.search(href)
+            if not m:
+                continue
+            cid = int(m.group(1))
+            if cid in seen:
+                continue
+            seen.add(cid)
+            # Titel aus Überschrift nehmen
+            name = ""
+            for sel in [".il-mobile-info-heading", "h3", "h4", ".il-item-title", ".il-item__title", "strong", "b"]:
+                el = item.locator(sel).first
+                try:
+                    t = el.inner_text(timeout=1500).strip()
+                    if t:
+                        name = t
+                        break
+                except Exception:
+                    continue
+            if not name:
+                name = link.inner_text().strip() or str(cid)
+            courses.append({"id": cid, "name": name, "url": href})
+        except Exception:
+            continue
+
+    if courses:
+        return courses
+
+    # b) Fallback: klassische goto-..._crs_-Links
+    links = page.locator("a[href*='_crs_']")
+    cnt = links.count()
+    for i in range(cnt):
+        try:
+            link = links.nth(i)
+            href = link.get_attribute("href") or ""
+            m = COURSE_LINK_RE.search(href)
+            if not m:
+                continue
+            cid = int(m.group(1))
+            if cid in seen:
+                continue
+            seen.add(cid)
+            name = link.inner_text().strip() or str(cid)
+            courses.append({"id": cid, "name": name, "url": resolve_course_link(page, href)})
+        except Exception:
+            continue
+
+    return courses
+
+
+def select_courses_interactively(courses: list[dict]) -> list[dict]:
+    print("\nVerfügbare Kurse:")
+    for i, c in enumerate(courses, 1):
+        print(f"  {i:>2}. {c['name']}")
+    print("Geben Sie die Nummern der zu synchronisierenden Kurse ein (mit Leerzeichen getrennt).")
+    print("Leer lassen = alle.")
+    inp = input("Auswahl: ").strip()
+    if not inp:
+        return courses
+    try:
+        idx = [int(x) for x in re.split(r"[\s,]+", inp) if x]
+    except ValueError:
+        print("[!] Ungültige Eingabe, wähle alle.")
+        return courses
+    sel = []
+    for i in idx:
+        if 1 <= i <= len(courses):
+            sel.append(courses[i - 1])
+    return sel or courses
+
+
+def download_course(page, course: dict, cfg: dict):
+    """Lädt alle Dateien eines Kurses rekursiv in den Zielordner."""
+    target_root = Path(os.path.expanduser(cfg["download_dir"]))
+    safe_name = sanitize(course["name"])
+    course_dir = target_root / safe_name
+    course_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n=== Kurs: {course['name']} ===")
+    download_item_recursive(page, course["url"], course_dir, visited=set(), depth=0)
+
+
+def sanitize(name: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "kurs"
+
+
+TYPE_RE = re.compile(r"goto\.php/(\w+)/?(\d+)")
+
+
+def classify_link(href: str) -> tuple[str, int | None]:
+    """Klassifiziert einen ILIAS-Link in Datei/Ordner/Kurs/Sonstiges."""
+    m = re.search(r"ref_id=(\d+)", href)
+    ref = int(m.group(1)) if m else None
+    t = TYPE_RE.search(href)
+    typ = t.group(1) if t else ""
+    if typ and t and ref is None:
+        ref = int(t.group(2))
+    if typ == "file" or "_file_" in href or "cmdClass=ilObjFileGUI" in href or "cmd=sendfile" in href or "cmd=download" in href:
+        return "file", ref
+    if typ in ("fold", "cat") or "_fold_" in href or "_cat_" in href or "cmdClass=ilObjFolderGUI" in href or "cmdClass=ilObjCategoryGUI" in href:
+        return "folder", ref
+    if typ == "crs" or "_crs_" in href or "cmdClass=ilObjCourseGUI" in href:
+        return "course", ref
+    if typ == "grp" or "_grp_" in href or "cmdClass=ilObjGroupGUI" in href:
+        return "group", ref
+    return "other", ref
+
+
+def resolve_folder_url(href: str) -> str:
+    """Normiert eine Ordner-/Objekthref auf eine navigierbare URL."""
+    if href.startswith("http"):
+        return href
+    if "ref_id=" in href:
+        return f"{BASE_URL}/{href.lstrip('/')}"
+    m = REF_LINK_RE.search(href)
+    if m:
+        return f"{BASE_URL}/ilias.php?ref_id={m.group(1)}&baseClass=ilRepositoryGUI&cmd=view"
+    return f"{BASE_URL}/{href.lstrip('/')}"
+
+
+def goto_with_retry(page, url: str, retries: int = 4) -> bool:
+    for attempt in range(retries):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            return True
+        except Exception:
+            if attempt == retries - 1:
+                return False
+            time.sleep(2 + attempt * 2)
+    return False
+
+
+def http_opener():
+    """Unabhängiger urllib-Opener mit den gespeicherten Session-Cookies."""
+    cj = http.cookiejar.CookieJar()
+    if SESSION_FILE.exists():
+        try:
+            data = json.loads(SESSION_FILE.read_text())
+            for c in data.get("cookies", []):
+                try:
+                    cj.set_cookie(http.cookiejar.Cookie(
+                        version=0, name=c.get("name"), value=c.get("value"),
+                        port=None, port_specified=False,
+                        domain=c.get("domain", ""),
+                        domain_specified=True, domain_initial_dot=False,
+                        path=c.get("path", "/"), path_specified=True,
+                        secure=c.get("secure", True), expires=None,
+                        discard=False, comment=None, comment_url=None,
+                        rest={}, rfc2109=False,
+                    ))
+                except Exception:
+                    continue
+        except Exception:
+            pass
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(cj),
+        urllib.request.HTTPRedirectHandler(),
+    )
+    opener.addheaders = [
+        ("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"),
+        ("Accept", "*/*"),
+    ]
+    return opener, cj
+
+
+def head_pdf(opener, href: str) -> tuple[tuple[str, str], int, str]:
+    """HEAD-Request: liefert (content-type, content-length) und Status."""
+    req = urllib.request.Request(href, method="HEAD")
+    try:
+        with opener.open(req, timeout=20) as resp:
+            ct = resp.headers.get("Content-Type", "")
+            cl = resp.headers.get("Content-Length", "")
+            disp = "".join(resp.headers.get_all("Content-Disposition", []) or [])
+            return (";".join([ct, cl, disp])), resp.status, ct.lower()
+    except urllib.error.HTTPError as e:
+        return "", e.code, (e.headers.get("Content-Type") or "").lower()
+    except Exception:
+        return "", -1, ""
+
+
+def get_pdf(opener, href: str) -> bytes | None:
+    """GET-Request: liefert den Dateiinhalt (nur bei 200/206) - mit echtem Stream-Timeout."""
+    req = urllib.request.Request(href)
+    old_timeout = socket.getdefaulttimeout()
+    socket.setdefaulttimeout(30)
+    try:
+        with opener.open(req, timeout=120) as resp:
+            total = int(resp.headers.get("Content-Length") or -1)
+            chunks = []
+            got = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                got += len(chunk)
+                if total >= 0 and got >= total:
+                    break
+            return b"".join(chunks)
+    except Exception:
+        return None
+    finally:
+        socket.setdefaulttimeout(old_timeout)
+
+
+def download_one(opener, href: str, name: str, target_dir: Path):
+    """Lädt genau eine Datei herunter (in eigenem Thread ausführbar)."""
+    try:
+        meta, status, ctype = head_pdf(opener, href)
+        disp = ""
+        if "filename=" in meta:
+            disp = meta.split("filename=", 1)[1].split(";")[0].strip().strip('"')
+        cname = disp or name
+        cname = sanitize(cname)
+        sfx = Path(cname).suffix or Path(href.split("?")[0]).suffix
+        if not (ctype.startswith("application/pdf") or sfx.lower() in (".pdf",)):
+            print(f"  [überspringen] keine PDF: {cname or name} ({ctype or sfx or 'unbekannt'})", flush=True)
+            return True
+        dest = unique_path(target_dir / cname)
+        if dest.exists() and dest.stat().st_size > 0:
+            print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
+            return True
+        body = get_pdf(opener, href)
+        if body is None:
+            print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
+            return True
+        if not dest.suffix:
+            dest = dest.with_suffix(".pdf")
+        with open(dest, "wb") as fh:
+            fh.write(body)
+        print(f"  [ok] {dest.name}", flush=True)
+    except Exception as ex:
+        print(f"  [fehler] Download '{name}': {ex}", flush=True)
+    return True
+
+
+def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int):
+    if url in visited:
+        return
+    visited.add(url)
+    if depth > 20:
+        return
+    if not goto_with_retry(page, url):
+        print(f"  [fehler] Seite nicht ladbar: {url}")
+        return
+    page.wait_for_timeout(2500)
+
+    # Alle Kopfzeilen in EINEM DOM-Pass einsammeln (viel schneller als viele Locator-Aufrufe)
+    raw = page.eval_on_selector_all(
+        ".il_ContainerItemTitle",
+        """nodes => nodes.map(n => {
+            const a = n.querySelector('a[href*="ilias.php"], a[href*="goto.php"], a[href*="_file_"], a[href*="_fold_"]');
+            return { href: a ? a.getAttribute('href') : '', text: (n.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 120) };
+        })""",
+    )
+    entries = []
+    seen = set()
+    for r in raw:
+        try:
+            href = r.get("href") or ""
+            if not href:
+                continue
+            kind, ref = classify_link(href)
+            if ref is None or ref in seen:
+                continue
+            seen.add(ref)
+            txt = (r.get("text") or "").strip()
+            entries.append({"kind": kind, "ref": ref, "href": href,
+                            "name": sanitize(txt) if txt else str(ref)})
+        except Exception:
+            continue
+
+    # Phase 2: Dateien herunterladen (keine Navigation nötig, Seite bleibt stabil)
+    # Pro Datei ein Thread mit hartem Timeout, damit hängende Server-Streams blockieren
+    opener, _ = http_opener()
+    for e in entries:
+        if e["kind"] != "file":
+            continue
+        name = e["name"]
+        if target_dir and not target_dir.exists():
+            target_dir.mkdir(parents=True, exist_ok=True)
+        q = queue.Queue()
+        def worker():
+            try:
+                r = download_one(opener, e["href"], name, target_dir)
+                q.put(("ok", r))
+            except Exception as ex:
+                q.put(("err", str(ex)))
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        try:
+            q.get(timeout=60)
+        except queue.Empty:
+            print(f"  [überspringen] Download '{name}' dauerte zu lange (Timeout)")
+        time.sleep(0.2)
+
+    # Phase 3: Ordner rekursiv
+    for e in entries:
+        if e["kind"] not in ("folder", "course", "group"):
+            continue
+        sub_dir = target_dir / e["name"]
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        sub_url = resolve_folder_url(e["href"])
+        download_item_recursive(page, sub_url, sub_dir, visited, depth + 1)
+
+
+def unique_path(p: Path) -> Path:
+    if not p.exists():
+        return p
+    stem, suffix = p.stem, p.suffix
+    n = 1
+    while True:
+        cand = p.with_name(f"{stem} ({n}){suffix}")
+        if not cand.exists():
+            return cand
+        n += 1
+
+
+def cmd_login(pw):
+    browser, context, page = ensure_logged_in(pw)
+    page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=45000)
+    print("\nKurse (zur Kontrolle):")
+    for c in get_courses(page):
+        print(f"  - {c['name']}")
+    context.close()
+    browser.close()
+
+
+def cmd_inspect(pw):
+    """Diagnose-Modus: zeigt die echte Link-Struktur der eingeloggten Seite."""
+    browser, context, page = ensure_logged_in(pw)
+    page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=45000)
+    page.wait_for_timeout(1500)
+    print("\n=== Persönlicher Bereich: relevante Links mit Strukturinformation ===")
+    interesting = page.locator("a[href*='ref_id='], a[href*='_crs_'], a[href*='cmd=download'], a[href*='_file_']")
+    cnt = interesting.count()
+    for i in range(min(cnt, 40)):
+        try:
+            el = interesting.nth(i)
+            href = el.get_attribute("href") or ""
+            txt = el.inner_text().strip() or ""
+            if txt.strip() and not href:
+                continue
+            print(f"- '{txt[:60]}' | {href[:110]}")
+        except Exception:
+            continue
+    print("\n=== Vorhandene Formulare/Buttons auf der Seite ===")
+    btns = page.locator("button, input[type=submit], a.btn")
+    for i in range(min(btns.count(), 15)):
+        try:
+            el = btns.nth(i)
+            print("-", (el.inner_text().strip() or el.get_attribute("value") or "")[:60])
+        except Exception:
+            continue
+    context.close()
+    browser.close()
+
+
+def cmd_list(pw):
+    browser, context, page = ensure_logged_in(pw)
+    print("\nKurse:")
+    for c in get_courses(page):
+        print(f"  - {c['name']}  [{c['id']}]")
+    context.close()
+    browser.close()
+
+
+def cmd_select(pw):
+    browser, context, page = ensure_logged_in(pw)
+    courses = get_courses(page)
+    sel = select_courses_interactively(courses)
+    cfg = load_config()
+    cfg["selected_courses"] = [
+        {"id": c["id"], "name": c["name"]} for c in sel
+    ]
+    save_config(cfg)
+    print(f"[ok] {len(sel)} Kurs(e) gespeichert in config.json")
+    context.close()
+    browser.close()
+
+
+def cmd_sync(pw, all_courses: bool):
+    cfg = load_config()
+    if all_courses:
+        cfg["selected_courses"] = []
+    browser, context, page = ensure_logged_in(pw)
+
+    if cfg["selected_courses"]:
+        courses = cfg["selected_courses"]
+        # URLs nachladen
+        all_courses_list = get_courses(page)
+        by_id = {c["id"]: c for c in all_courses_list}
+        for c in courses:
+            if c["id"] in by_id:
+                c["url"] = by_id[c["id"]]["url"]
+    else:
+        print("[i] Keine Kurse ausgewählt => lade ALLE")
+        courses = get_courses(page)
+
+    if not courses:
+        print("[!] Keine Kurse gefunden.")
+        context.close()
+        browser.close()
+        sys.exit(1)
+
+    print(f"[i] {len(courses)} Kurs(e) werden heruntergeladen nach: {cfg['download_dir']}")
+    for c in courses:
+        try:
+            download_course(page, c, cfg)
+        except Exception as e:
+            print(f"[fehler] Kurs {c.get('name')}: {e}")
+    context.close()
+    browser.close()
+    print("\nFertig.")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="ILIAS Uni Freiburg Downloader")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("login", help="Einmalig im Browser einloggen (Session speichern)")
+    sub.add_parser("list", help="Kurse anzeigen")
+    sub.add_parser("inspect", help="Struktur der Eingeloggt-Seite anzeigen (Diagnose)")
+    sub.add_parser("select", help="Kurse interaktiv auswählen")
+    sp_sync = sub.add_parser("sync", help="Ausgewählte Kurse herunterladen")
+    sp_sync.add_argument("--all", action="store_true", help="Alle Kurse laden")
+    args = ap.parse_args()
+
+    with sync_playwright() as pw:
+        if args.cmd == "login":
+            cmd_login(pw)
+        elif args.cmd == "list":
+            cmd_list(pw)
+        elif args.cmd == "inspect":
+            cmd_inspect(pw)
+        elif args.cmd == "select":
+            cmd_select(pw)
+        elif args.cmd == "sync":
+            cmd_sync(pw, args.all)
+
+
+if __name__ == "__main__":
+    main()
