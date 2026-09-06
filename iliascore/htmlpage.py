@@ -1,0 +1,109 @@
+"""Allgemeine HTML-Seite: lädt alle PDF-Dateien einer Website ohne Login.
+
+Die gegebene Seite (z.B. eine Wiki-Seite oder Vorlesungsseite) wird per
+GET geladen. Alle <a href="...">-Links, deren Ziel auf .pdf endet, werden
+aufgelöst (relativ wie absolut, auch auf anderen Hosts) und sortiert
+heruntergeladen. Der Ordner-Kontext für den Sorter kommt aus dem URL-Pfad
+der Datei, sodass z.B. ".../folien/vorlesung-01.pdf" nach Folien/ und
+".../uebungen/blatt-01.pdf" nach Uebungen/ einsortiert wird.
+"""
+from __future__ import annotations
+
+import re
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+PDF_SUFFIX = ".pdf"
+
+_HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\']', re.IGNORECASE)
+
+
+def is_supported(link: str) -> bool:
+    parsed = urllib.parse.urlparse(link or "")
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def _page_html(link: str, timeout: float = 60.0) -> str:
+    req = urllib.request.Request(link, method="GET")
+    req.add_header("User-Agent", "IliasDownloader/0.1")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+
+def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
+    """Alle PDF-Links der Seite als (ordner, dateiname, url), dedupliziert und sortiert."""
+    html = _page_html(link)
+    gefunden: dict[str, tuple[str, str, str]] = {}
+    for m in _HREF_RE.finditer(html):
+        href = m.group(1).strip()
+        target = urllib.parse.urljoin(link, href)
+        t = urllib.parse.urlparse(target)
+        if t.scheme not in ("http", "https"):
+            continue
+        path = urllib.parse.unquote(t.path)
+        if not path.lower().endswith(PDF_SUFFIX):
+            continue
+        name = Path(path).name
+        if not name:
+            continue
+        folder = path.rsplit("/", 1)[0].lstrip("/") if "/" in path else ""
+        gefunden.setdefault(target, (folder, name, target))
+    return sorted(gefunden.values())
+
+
+def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> bytes:
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("User-Agent", "IliasDownloader/0.1")
+    if referer:
+        req.add_header("Referer", referer)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+    if not data.startswith(b"%PDF"):
+        raise ValueError(f"kein PDF-Inhalt")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return data
+
+
+def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
+    """Lädt alle PDFs der Website sortiert nach Ziel herunter.
+
+    pw wird nicht benötigt (kein Login/Browser) und nur der API-Konsistenz
+    mit weblink.sync_fach wegen zulässig.
+    """
+    from .organize import Sorter
+
+    link = fach.get("link")
+    if not link:
+        raise ValueError("Link-Fach hat keinen Link.")
+    pdfs = collect_pdfs(link)
+    if not pdfs:
+        print(f"[!] Keine PDF-Dateien auf {link} gefunden.")
+        return
+
+    sorter = Sorter(fach, target_root)
+    neu = 0
+    skip = 0
+    print(f"[i] {len(pdfs)} PDF-Dateien auf der Seite gefunden.")
+    for folder, name, url in pdfs:
+        dest = sorter.final_dest(folder, name)
+        if dest.exists() and dest.stat().st_size > 0:
+            skip += 1
+            if on_file:
+                on_file(name, "skip", dest)
+            print(f"  [überspringen] vorhanden: {name}")
+            continue
+        try:
+            _download(url, referer=link, dest=dest)
+        except Exception as e:
+            print(f"  [fehler] {name}: {e}")
+            continue
+        neu += 1
+        if on_file:
+            on_file(name, "neu", dest)
+        print(f"  [neu] {name} -> {dest.relative_to(target_root)}")
+        time.sleep(0.4)
+
+    print(f"[i] {neu} neu geladen, {skip} übersprungen.")

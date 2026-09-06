@@ -601,41 +601,50 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                 print(f"[!] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
                 return
 
-        web_faecher = [f for f in faecher if f.get("quelle") == "web"]
-        ilias_faecher = [f for f in faecher if f.get("quelle") != "web"]
+        link_faecher = [f for f in faecher if f.get("quelle") in ("web", "html")]
+        ilias_faecher = [f for f in faecher if f.get("quelle") not in ("web", "html")]
 
-        browser = None
-        try:
-            if ilias_faecher:
-                browser, context, page = ensure_logged_in(pw)
-                all_courses_list = get_courses(page)
-                by_id = {c["id"]: c for c in all_courses_list}
-            print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
+        print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
 
-            from iliascore import weblink
-
-            for fach in ilias_faecher:
-                course = by_id.get(int(fach["id"]))
-                if course is None:
-                    print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
-                    continue
+        if ilias_faecher:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as pw_ilias:
+                browser, context, page = ensure_logged_in(pw_ilias)
                 try:
-                    download_course_sorted(page, course, fach, cfg)
-                except Exception as e:
-                    print(f"[fehler] Fach {course.get('name')}: {e}")
+                    all_courses_list = get_courses(page)
+                    by_id = {c["id"]: c for c in all_courses_list}
+                    for fach in ilias_faecher:
+                        course = by_id.get(int(fach["id"]))
+                        if course is None:
+                            print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
+                            continue
+                        try:
+                            download_course_sorted(page, course, fach, cfg)
+                        except Exception as e:
+                            print(f"[fehler] Fach {course.get('name')}: {e}")
+                finally:
+                    context.close()
+                    browser.close()
 
-            for fach in web_faecher:
-                print(f"[i] Web-Fach: {fach.get('name')} ({fach.get('link')})")
-                try:
-                    weblink.sync_fach(fach, Path(cfg["download_dir"]), pw=pw)
-                except Exception as e:
-                    print(f"[fehler] Web-Fach {fach.get('name')}: {e}")
-        finally:
-            if browser is not None:
-                context.close()
-                browser.close()
+        from iliascore import htmlpage, weblink
+
+        for fach in link_faecher:
+            print(f"[i] Link-Fach: {fach.get('name')} ({fach.get('link')})")
+            try:
+                if fach.get("quelle") == "html":
+                    htmlpage.sync_fach(fach, Path(cfg["download_dir"]))
+                else:
+                    weblink.sync_fach(fach, Path(cfg["download_dir"]))
+            except Exception as e:
+                print(f"[fehler] Link-Fach {fach.get('name')}: {e}")
         print("\nFertig.")
         return
+
+    # Ohne --faechtner (ausgewählte Kurse) wird ein Browser gebraucht;
+    # öffne eine eigene Playwright-Instanz, falls nicht übergeben.
+    if pw is None:
+        with sync_playwright() as pw_inner:
+            return cmd_sync(pw_inner, all_courses, faechtner, fach_id)
 
     if all_courses:
         cfg["selected_courses"] = []
@@ -692,21 +701,23 @@ def cmd_fach(args):
     cfg = cfgmod.load_config()
 
     if args.fach_cmd == "add":
-        if args.quelle == "web":
-            from iliascore import weblink
-            if not args.link:
-                print("[!] Für quelle=web bitte --link angeben.")
-                return
-            if not weblink.is_supported(args.link):
-                print("[!] Dieser Link-Typ wird nicht unterstützt (aktuell: Nextcloud-Share /s/<token>).")
+        if args.link:
+            from iliascore import htmlpage, weblink
+            if weblink.is_supported(args.link):
+                quelle = "web"
+            elif htmlpage.is_supported(args.link):
+                quelle = "html"
+            else:
+                print("[!] Dieser Link-Typ wird nicht unterstützt (Nextcloud-Share oder http(s)-Website mit PDFs).")
                 return
             if not args.name:
                 print("[!] Bitte --name angeben.")
                 return
-            fach, created = cfgmod.add_fach(cfg, cfgmod.link_id(args.link), args.name, quelle="web", link=args.link)
+            fach, created = cfgmod.add_fach(cfg, cfgmod.link_id(args.link), args.name, quelle=quelle, link=args.link)
             cfgmod.save_config(cfg)
             verb = "hinzugefügt" if created else "aktualisiert"
-            print(f"[ok] Web-Fach {verb}: {fach['name']}  [{fach['id']}]")
+            quelle_text = "Nextcloud-Share" if quelle == "web" else "Allgemeine Website"
+            print(f"[ok] Link-Fach {verb}: {fach['name']}  [{fach['id']}] ({quelle_text})")
             print(f"     Link: {fach.get('link')}")
             print("     Regeln:", cfgmod.regeln_text(fach))
         elif not args.id or not args.name:
@@ -840,9 +851,9 @@ def main():
     p_add = fsub.add_parser("add", help="Fach anlegen/aktualisieren")
     p_add.add_argument("--id", type=int, help="Kurs-ID aus 'run.py list' (bei quelle=ilias)")
     p_add.add_argument("--name", required=True, help="Fachname")
-    p_add.add_argument("--quelle", choices=["ilias", "web"], default="ilias",
-                       help="ilias (Standard) oder web (freie Website per Link)")
-    p_add.add_argument("--link", help="Link zur freien Website (bei quelle=web, z.B. Nextcloud-Share)")
+    p_add.add_argument("--quelle", choices=["ilias", "web", "html"], default="ilias",
+                       help="ilias (Standard), web (Nextcloud-Share) oder html (allgemeine Website). Bei --link wird automatisch erkannt.")
+    p_add.add_argument("--link", help="Link zur Website mit PDFs (Nextcloud-Share oder allgemeine Seite)")
     fsub.add_parser("list", help="Fächer anzeigen")
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
     p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")
@@ -872,6 +883,11 @@ def main():
         cmd_sortieren(args)
         return
 
+    if args.cmd == "sync":
+        # Browser wird nur gestartet, wenn tatsächlich ILIAS-/Kurs-Sync nötig ist.
+        cmd_sync(None, args.all, args.faechtner, args.fach_id)
+        return
+
     with sync_playwright() as pw:
         if args.cmd == "login":
             cmd_login(pw)
@@ -883,8 +899,6 @@ def main():
             cmd_inspect(pw)
         elif args.cmd == "select":
             cmd_select(pw)
-        elif args.cmd == "sync":
-            cmd_sync(pw, args.all, args.faechtner, args.fach_id)
 
 
 if __name__ == "__main__":

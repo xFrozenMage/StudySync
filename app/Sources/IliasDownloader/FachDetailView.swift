@@ -18,7 +18,7 @@ struct FachDetailView: View {
                 Text("ID \(fach.id)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if fach.quelle == "web" {
+                if fach.quelle == "web" || fach.quelle == "html" {
                     Text("von anderer Website")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -29,7 +29,7 @@ struct FachDetailView: View {
                 }
             }
 
-            if fach.quelle == "web", let link = fach.link {
+            if (fach.quelle == "web" || fach.quelle == "html"), let link = fach.link {
                 Text(link)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

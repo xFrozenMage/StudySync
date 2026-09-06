@@ -5,9 +5,10 @@ Die alten Keys (download_dir, selected_courses) werden unangetastet
 übernommen - die alte Download-Pipeline (run.py select/sync) bleibt
 dadurch komplett kompatibel.
 
-Fächer können zwei Quellen haben:
+Fächer können drei Quellen haben:
   quelle="ilias"  -> Kurs von der ILIAS-Website (id = ILIAS-Kurs-ID)
-  quelle="web"    -> freie Website per Link (id = stabil aus dem Link abgeleitet)
+  quelle="web"    -> Nextcloud-Public-Share per Link (id = stabil aus dem Link abgeleitet)
+  quelle="html"   -> allgemeine Website mit PDFs per Link (id = stabil aus dem Link abgeleitet)
 """
 from __future__ import annotations
 

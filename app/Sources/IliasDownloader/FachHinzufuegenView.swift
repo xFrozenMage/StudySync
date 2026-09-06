@@ -44,10 +44,10 @@ struct FachHinzufuegenView: View {
             } else {
                 Text("Name")
                 TextField("z.B. Technische Informatik SoSe 2026", text: $webName)
-                Text("Link zur freien Website (z.B. Nextcloud-Share)")
+                Text("Link zur Website mit PDF-Dateien (z.B. Nextcloud-Share oder Wiki-Seite)")
                 TextField("https://…", text: $webLink)
                     .textFieldStyle(.roundedBorder)
-                Text("Kein Login nötig – Fächer, Regeln & Sync funktionieren wie bei ILIAS.")
+                Text("Nur PDFs werden geladen – kein Login nötig. Fächer, Regeln & Sync funktionieren wie bei ILIAS.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -75,6 +75,6 @@ struct FachHinzufuegenView: View {
             }
         }
         .padding(20)
-        .frame(width: 460)
+        .frame(width: 560)
     }
 }
