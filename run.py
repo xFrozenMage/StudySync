@@ -885,10 +885,11 @@ def cmd_autosync(args):
     <key>ProgramArguments</key>
     <array>
         <string>{py}</string>
-        <string>{HERE / 'autosync.py'}</string>
+        <string>{HERE / 'autosync_daemon.py'}</string>
     </array>
-    <key>StartInterval</key><integer>60</integer>
-    <key>RunAtLoad</key><false/>
+    <key>KeepAlive</key><true/>
+    <key>RunAtLoad</key><true/>
+    <key>ThrottleInterval</key><integer>30</integer>
     <key>StandardOutPath</key><string>{log_dir / 'launchagent.log'}</string>
     <key>StandardErrorPath</key><string>{log_dir / 'launchagent.log'}</string>
     <key>WorkingDirectory</key><string>{HERE}</string>
@@ -900,8 +901,8 @@ def cmd_autosync(args):
     launchctl("bootout", f"gui/{os.getuid()}", str(plist))
     launchctl("bootstrap", f"gui/{os.getuid()}", str(plist))
     launchctl("load", str(plist))
-    print(f"[ok] LaunchAgent installiert: {plist}")
-    print("     prüft jede Minute die config.json und synct fällige Fächer.")
+    print(f"[ok] LaunchAgent installiert (Daemon): {plist}")
+    print("     schläft zwischen den Terminen und wacht nur zum nächsten Termin auf.")
     print("     Logs: logs/launchagent.log und logs/autosync.log")
 
 
