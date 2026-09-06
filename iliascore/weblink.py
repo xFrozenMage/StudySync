@@ -7,6 +7,7 @@ und Request-Token zu übernehmen. Danach läuft alles über normales HTTP
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 import urllib.parse
@@ -150,7 +151,14 @@ class WebSession:
         if status != 200:
             raise RuntimeError(f"Download {rel_path}: HTTP {status}")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+        if not data.startswith(b"%PDF"):
+            raise ValueError(f"kein PDF-Inhalt ({len(data)} Bytes)")
+        tmp = dest.with_name(dest.name + ".part")
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
         return data
 
 

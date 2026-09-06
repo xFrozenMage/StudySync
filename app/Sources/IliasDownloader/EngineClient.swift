@@ -18,10 +18,13 @@ struct EngineClient {
     var configUrl: URL { projectDir.appendingPathComponent("config.json") }
 
     func runAsync(_ arguments: [String], onLine: @escaping (String) -> Void) async throws {
-        try await withCheckedThrowingContinuation { cont in
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             DispatchQueue.global().async {
                 do {
-                    try run(arguments, onLine: onLine)
+                    try run(arguments) { zeile in
+                        // onLine berührt UI-State => immer auf dem Main-Thread ankommen lassen.
+                        DispatchQueue.main.async { onLine(zeile) }
+                    }
                     cont.resume()
                 } catch {
                     cont.resume(throwing: error)

@@ -1,0 +1,6 @@
+# Python-Abhängigkeiten des ILIAS-Downloaders.
+# Nach Neuaufbau des venv:
+#   python3 -m venv venv && venv/bin/pip install -r requirements.txt
+#   venv/bin/playwright install chromium
+playwright==1.62.0
+greenlet==3.5.5

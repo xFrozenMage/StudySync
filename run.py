@@ -107,7 +107,7 @@ def still_on_login_screen(page) -> bool:
 
 
 def ensure_logged_in(pw, storage_state_path=SESSION_FILE):
-    """Gibt eine (kontext, page) zurück, die mit einer gültigen Session verbunden ist."""
+    """Gibt eine (browser, context, page) zurück, die mit einer gültigen Session verbunden ist."""
     storage_state = None
     if storage_state_path.exists():
         try:
@@ -115,7 +115,9 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE):
         except Exception:
             storage_state = None
 
-    browser, context = get_browser_context(pw, storage_state=storage_state, headless=(storage_state is not None))
+    browser, context = get_browser_context(
+        pw, storage_state=storage_state, headless=(storage_state is not None)
+    )
     page = context.new_page()
 
     if storage_state is not None:
@@ -123,6 +125,12 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE):
         if is_logged_in(page):
             print("[ok] Gültige Session gefunden.")
             return browser, context, page
+        # Session abgelaufen: der manuelle Login braucht ein sichtbares Fenster.
+        print("[i] Gespeicherte Session ist nicht mehr gültig - öffne Login im sichtbaren Fenster.")
+        context.close()
+        browser.close()
+        browser, context = get_browser_context(pw, storage_state=None, headless=False)
+        page = context.new_page()
 
     # Manueller Login im Browserfenster (headless=False => sichtbar)
     print("[i] Bitte logge dich jetzt im geöffneten Browserfenster ein.")
@@ -261,12 +269,22 @@ def select_courses_interactively(courses: list[dict]) -> list[dict]:
     return sel or courses
 
 
+def cleanup_part_files(root: Path):
+    """Entfernt abgebrochene .part-Temp-Dateien aus einem früheren Lauf."""
+    for part in root.rglob("*.part"):
+        try:
+            part.unlink()
+        except Exception:
+            pass
+
+
 def download_course(page, course: dict, cfg: dict):
     """Lädt alle Dateien eines Kurses rekursiv in den Zielordner."""
     target_root = Path(os.path.expanduser(cfg["download_dir"]))
     safe_name = sanitize(course["name"])
     course_dir = target_root / safe_name
     course_dir.mkdir(parents=True, exist_ok=True)
+    cleanup_part_files(course_dir)
     print(f"\n=== Kurs: {course['name']} ===")
     download_item_recursive(page, course["url"], course_dir, visited=set(), depth=0)
 
@@ -370,10 +388,11 @@ def head_pdf(opener, href: str) -> tuple[tuple[str, str], int, str]:
 
 
 def get_pdf(opener, href: str) -> bytes | None:
-    """GET-Request: liefert den Dateiinhalt (nur bei 200/206) - mit echtem Stream-Timeout."""
+    """GET-Request: liefert den Dateiinhalt (nur bei 200/206).
+
+    Der Timeout gilt pro Socket-Operation; das globale Default-Timeout wird
+    bewusst nicht angefasst (Thread-Sicherheit)."""
     req = urllib.request.Request(href)
-    old_timeout = socket.getdefaulttimeout()
-    socket.setdefaulttimeout(30)
     try:
         with opener.open(req, timeout=120) as resp:
             total = int(resp.headers.get("Content-Length") or -1)
@@ -390,22 +409,39 @@ def get_pdf(opener, href: str) -> bytes | None:
             return b"".join(chunks)
     except Exception:
         return None
-    finally:
-        socket.setdefaulttimeout(old_timeout)
+
+
+def _is_valid_pdf(path: Path) -> bool:
+    """True, wenn die Datei wie eine vollständig geladene PDF aussieht (>0 Byte, %PDF-Kopf)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4)
+        return path.stat().st_size > 0 and head == b"%PDF"
+    except Exception:
+        return False
 
 
 def download_one(opener, href: str, name: str, dest: Path):
     """Lädt genau eine Datei herunter (in eigenem Thread ausführbar).
 
     dest ist der Zielpfad INKLUSIVE Dateiname (ggf. mit Unterordner-Pfad).
-    Steht im Content-Disposition ein anderes Dateiname, wird dieser verwendet.
+    Geschrieben wird in eine Temp-Datei (.part) neben dem Ziel und am Ende
+    atomar verschoben. Eine abgebrochene Übertragung hinterlässt damit nie
+    eine "fertige" Datei; beim nächsten Sync wird sie erneut geladen.
+
+    Der Server kann im Content-Disposition einen eigenen Dateinamen nennen.
+    Der wird nur verwendet, wenn der Eintragsname keinen nutzbaren .pdf-
+    Suffix hat - sonst stimmt der Name mit dem vom Sorter berechneten
+    Ordner (Woche/Folien) dauerhaft überein.
     """
     try:
         meta, status, ctype = head_pdf(opener, href)
         disp = ""
         if "filename=" in meta:
             disp = meta.split("filename=", 1)[1].split(";")[0].strip().strip('"')
-        cname = disp or name
+        cname = name
+        if not Path(name).suffix.lower().endswith((".pdf",)):
+            cname = disp or name
         cname = sanitize(cname)
         sfx = Path(cname).suffix or Path(href.split("?")[0]).suffix
         if not (ctype.startswith("application/pdf") or sfx.lower() in (".pdf",)):
@@ -414,7 +450,7 @@ def download_one(opener, href: str, name: str, dest: Path):
         dest = dest.with_name(cname)
         if not dest.suffix:
             dest = dest.with_suffix(".pdf")
-        if dest.exists() and dest.stat().st_size > 0:
+        if _is_valid_pdf(dest):
             print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
             return True
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -422,8 +458,15 @@ def download_one(opener, href: str, name: str, dest: Path):
         if body is None:
             print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
             return True
-        with open(dest, "wb") as fh:
+        if not body.startswith(b"%PDF"):
+            print(f"  [überspringen] keine gültige PDF (Inhalt, {len(body)} Bytes): {dest.name}", flush=True)
+            return True
+        tmp = dest.with_name(dest.name + ".part")
+        with open(tmp, "wb") as fh:
             fh.write(body)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
         print(f"  [ok] {dest.name}", flush=True)
     except Exception as ex:
         print(f"  [fehler] Download '{name}': {ex}", flush=True)
@@ -490,7 +533,10 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         try:
             q.get(timeout=60)
         except queue.Empty:
-            print(f"  [überspringen] Download '{name}' dauerte zu lange (Timeout)")
+            print(f"  [überspringen] Download '{name}' dauerte zu lange (Timeout)", flush=True)
+            # Kurz auf den Rest warten; falls der Thread danach weiterläuft,
+            # kann er nur noch eine .part-Datei hinterlassen (niemals eine fertige).
+            t.join(timeout=10)
         time.sleep(0.2)
 
     # Phase 3: Ordner rekursiv
@@ -579,6 +625,8 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
 
     target_root = Path(os.path.expanduser(cfg["download_dir"]))
     sorter = org.Sorter(fach, target_root)
+    sorter.cdir.mkdir(parents=True, exist_ok=True)
+    cleanup_part_files(sorter.cdir)
     print(f"\n=== Fach: {course['name']} ===")
     download_item_recursive(
         page, course["url"], sorter.cdir, visited=set(), depth=0,
@@ -713,7 +761,7 @@ def cmd_fach(args):
             if not args.name:
                 print("[!] Bitte --name angeben.")
                 return
-            fach, created = cfgmod.add_fach(cfg, cfgmod.link_id(args.link), args.name, quelle=quelle, link=args.link)
+            fach, created = cfgmod.add_fach(cfg, cfgmod.link_id(args.link, name=args.name), args.name, quelle=quelle, link=args.link)
             cfgmod.save_config(cfg)
             verb = "hinzugefügt" if created else "aktualisiert"
             quelle_text = "Nextcloud-Share" if quelle == "web" else "Allgemeine Website"

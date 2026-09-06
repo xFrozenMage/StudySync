@@ -9,6 +9,7 @@ der Datei, sodass z.B. ".../folien/vorlesung-01.pdf" nach Folien/ und
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 import urllib.parse
@@ -32,13 +33,12 @@ def _page_html(link: str, timeout: float = 60.0) -> str:
         return resp.read().decode("utf-8", "replace")
 
 
-def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
-    """Alle PDF-Links der Seite als (ordner, dateiname, url), dedupliziert und sortiert."""
-    html = _page_html(link)
+def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
+    """Alle PDF-Links im HTML als (ordner, dateiname, url), dedupliziert und sortiert."""
     gefunden: dict[str, tuple[str, str, str]] = {}
     for m in _HREF_RE.finditer(html):
         href = m.group(1).strip()
-        target = urllib.parse.urljoin(link, href)
+        target = urllib.parse.urljoin(base, href)
         t = urllib.parse.urlparse(target)
         if t.scheme not in ("http", "https"):
             continue
@@ -53,6 +53,33 @@ def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
     return sorted(gefunden.values())
 
 
+def _direct_pdf_entry(link: str) -> tuple[str, str, str] | None:
+    """Wenn der Link selbst direkt auf eine PDF-Datei zeigt: (ordner, name, url)."""
+    t = urllib.parse.urlparse(link or "")
+    if t.scheme not in ("http", "https") or not t.netloc:
+        return None
+    path = urllib.parse.unquote(t.path)
+    if not path.lower().endswith(PDF_SUFFIX):
+        return None
+    name = Path(path).name
+    folder = path.rsplit("/", 1)[0].lstrip("/") if "/" in path else ""
+    return (folder, name, link)
+
+
+def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
+    """Alle PDF-Dateien der Quelle als (ordner, dateiname, url).
+
+    Der Link zeigt entweder direkt auf eine .pdf-Datei oder auf eine Seite,
+    deren direkte .pdf-Links eingesammelt werden (Unterseiten werden nicht
+    gekrochen).
+    """
+    direkt = _direct_pdf_entry(link)
+    if direkt is not None:
+        return [direkt]
+    html = _page_html(link)
+    return parse_pdf_links(html, link)
+
+
 def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> bytes:
     req = urllib.request.Request(url, method="GET")
     req.add_header("User-Agent", "IliasDownloader/0.1")
@@ -63,7 +90,12 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> byt
     if not data.startswith(b"%PDF"):
         raise ValueError(f"kein PDF-Inhalt")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
+    tmp = dest.with_name(dest.name + ".part")
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, dest)
     return data
 
 
@@ -81,6 +113,8 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     pdfs = collect_pdfs(link)
     if not pdfs:
         print(f"[!] Keine PDF-Dateien auf {link} gefunden.")
+        print("[i] Es werden nur direkte .pdf-Download-Links auf genau dieser Seite eingelesen (keine Unterseiten).")
+        print("[i] Prüfe, ob die Seite die PDFs anklickt statt direkt zu verlinken.")
         return
 
     sorter = Sorter(fach, target_root)

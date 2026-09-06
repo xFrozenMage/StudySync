@@ -112,7 +112,7 @@ struct FachDetailView: View {
         }
     }
 
-    private func speichern() {
+    private func speichern(kette: (() -> Void)? = nil) {
         let args = [
             "fach", "set-regeln", "--name", fach.name,
             "--folie", folieWoerter.joined(separator: ", "),
@@ -120,25 +120,27 @@ struct FachDetailView: View {
             "--ausschluss", ausschlussWoerter.joined(separator: ", "),
         ]
         model.runFach(args) {
-            speicherePlan()
+            speicherePlan(kette: kette)
         }
     }
 
-    private func speicherePlan() {
+    private func speicherePlan(kette: (() -> Void)? = nil) {
         var args = ["fach", "set-plan", "--name", fach.name]
         for (tag, zeit) in plan {
             args += ["--\(tag)", zeit]
         }
-        model.runFach(args)
+        model.runFach(args, completion: kette)
     }
 
     private func sync() {
-        // Erst Regeln/Plan speichern, dann dieses Fach über die ID synchronisieren
+        // Erst Regeln/Plan gespeichert abwarten, dann dieses Fach über die ID synchronisieren -
+        // sonst kann der Sync mit den alten Regeln starten.
         let id = fach.id
-        speichern()
         syncZeilen = []
-        model.syncFach(id: id, onLine: { zeile in
-            syncZeilen.append(zeile)
-        }, completion: {})
+        speichern {
+            self.model.syncFach(id: id, onLine: { zeile in
+                syncZeilen.append(zeile)
+            }, completion: {})
+        }
     }
 }

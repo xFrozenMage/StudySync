@@ -7,8 +7,8 @@ dadurch komplett kompatibel.
 
 Fächer können drei Quellen haben:
   quelle="ilias"  -> Kurs von der ILIAS-Website (id = ILIAS-Kurs-ID)
-  quelle="web"    -> Nextcloud-Public-Share per Link (id = stabil aus dem Link abgeleitet)
-  quelle="html"   -> allgemeine Website mit PDFs per Link (id = stabil aus dem Link abgeleitet)
+  quelle="web"    -> Nextcloud-Public-Share per Link (id = aus Link+Name abgeleitet)
+  quelle="html"   -> allgemeine Website mit PDFs per Link (id = aus Link+Name abgeleitet)
 """
 from __future__ import annotations
 
@@ -91,9 +91,15 @@ def find_fach(cfg: dict, fach_id=None, name=None) -> dict | None:
     return None
 
 
-def link_id(link: str) -> int:
-    """Stabile positive ID für Web-Fächer (aus dem Link abgeleitet)."""
-    digest = hashlib.sha256((link or "").encode("utf-8")).hexdigest()[:12]
+def link_id(link: str, name: str | None = None) -> int:
+    """Stabile positive ID für Link-Fächer.
+
+    Ohne Name nur aus dem Link abgeleitet; wird ein Name angegeben, fließt
+    auch der ein - derselbe Link mit anderem Namen erzeugt damit ein eigenes
+    Fach, statt das vorhandene still zu überschreiben.
+    """
+    base = (link or "") if not name else f"{link}::{name.strip().lower()}"
+    digest = hashlib.sha256(base.encode("utf-8")).hexdigest()[:12]
     return int(digest, 16) % (10**10)
 
 

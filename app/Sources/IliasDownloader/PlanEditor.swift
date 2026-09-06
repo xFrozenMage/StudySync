@@ -27,7 +27,7 @@ struct PlanEditor: View {
                     }
                 }
             }
-            Text("Times are suggestions for the later automatic sync (not active yet).")
+            Text("Zeiten sind Vorschläge für den späteren automatischen Sync (noch nicht aktiv).")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
