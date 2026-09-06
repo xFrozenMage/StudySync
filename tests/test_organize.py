@@ -24,6 +24,18 @@ class OrganizeTest(unittest.TestCase):
             Path("/root/Test_Mathe"),
         )
 
+    def test_course_dir_mit_eigenem_pfad(self):
+        fach = {**FACH, "pfad": "/Benutzer/Peter/Doku/Minte"}
+        self.assertEqual(
+            organize.course_dir(Path("/root"), fach),
+            Path("/Benutzer/Peter/Doku/Minte"),
+        )
+
+    def test_target_path_mit_eigenem_pfad(self):
+        fach = {**FACH, "pfad": "/Benutzer/Peter/Doku/Minte"}
+        p = organize.target_path(fach, organize.course_dir(Path("/root"), fach), "folien", "vorlesung-01.pdf")
+        self.assertEqual(p, Path("/Benutzer/Peter/Doku/Minte/Folien/vorlesung-01.pdf"))
+
     def test_folie(self):
         p = organize.target_path(FACH, Path("/r"), "folien", "vorlesung-01.pdf")
         self.assertEqual(p, Path("/r/Folien/vorlesung-01.pdf"))

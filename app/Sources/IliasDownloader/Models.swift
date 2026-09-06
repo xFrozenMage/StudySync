@@ -5,6 +5,7 @@ struct Fach: Identifiable, Codable, Equatable {
     var name: String
     var quelle: String?
     var link: String?
+    var pfad: String?
     var plan: [String: String]
     var regeln: Regeln
     var ziel: [String: String]

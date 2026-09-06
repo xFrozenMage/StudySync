@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct FachDetailView: View {
     @EnvironmentObject var model: AppModel
@@ -9,6 +10,7 @@ struct FachDetailView: View {
     @State private var ausschlussWoerter: [String] = []
     @State private var plan: [String: String] = [:]
     @State private var syncZeilen: [String] = []
+    @State private var zeigeOrdnerPicker = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -49,6 +51,26 @@ struct FachDetailView: View {
                     }
                     abschnitt("Sync-Zeitplan") {
                         PlanEditor(plan: $plan)
+                    }
+                    abschnitt("Zielordner") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(zielText)
+                                .font(.body.monospaced())
+                                .textSelection(.enabled)
+                            HStack {
+                                Button("Auswählen …") {
+                                    zeigeOrdnerPicker = true
+                                }
+                                if fach.pfad != nil {
+                                    Button("Zurücksetzen") {
+                                        model.runFach(["fach", "set-pfad", "--name", fach.name, "--pfad", ""])
+                                    }
+                                }
+                            }
+                            Text("Dieses Fach speichert dann direkt in dem gewählten Ordner – Folien/, Uebungen/ und Sonstiges/ entstehen dort.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     abschnitt("Synchronisation") {
                         VStack(alignment: .leading, spacing: 10) {
@@ -91,6 +113,12 @@ struct FachDetailView: View {
             ausschlussWoerter = fach.regeln.ausschluss
             plan = fach.plan
         }
+        .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                _ = url.startAccessingSecurityScopedResource()
+                model.runFach(["fach", "set-pfad", "--name", fach.name, "--pfad", url.path])
+            }
+        }
         .onChange(of: fach) { _, _ in
             folieWoerter = fach.regeln.folie
             uebungWoerter = fach.regeln.uebung
@@ -104,6 +132,14 @@ struct FachDetailView: View {
 
     private var sycLogNotEmpty: Bool { syncZeilen.count > 1 }
     private var syncLogText: String { syncZeilen.joined(separator: "\n") }
+
+    private var zielText: String {
+        if let pfad = fach.pfad, !pfad.isEmpty {
+            return pfad
+        }
+        let base = model.engine.projectDir.appendingPathComponent("downloads")
+        return base.appendingPathComponent(fach.name).path
+    }
 
     private func abschnitt<Content: View>(_ titel: String, @ViewBuilder inhalt: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from copy import deepcopy
 from pathlib import Path
@@ -135,6 +136,20 @@ def remove_fach(cfg: dict, fach_id=None, name=None) -> dict | None:
 
 def _split_words(s: str) -> list[str]:
     return [w.strip() for w in re.split(r"[;,]", s) if w.strip()]
+
+
+def set_pfad(cfg: dict, fach: dict, pfad: str | None) -> str | None:
+    """Setzt einen eigenen Zielordner für ein Fach.
+
+    ''/None = Standard (downloads/<Fachname>); sonst absoluter Pfad, in den
+    Folien/, Uebungen/ und Sonstiges/ direkt hineingelegt werden.
+    """
+    pfad = (pfad or "").strip()
+    if pfad:
+        fach["pfad"] = os.path.expanduser(pfad)
+    else:
+        fach.pop("pfad", None)
+    return fach.get("pfad")
 
 
 def set_regeln(cfg: dict, fach: dict, folie=None, uebung=None, ausschluss=None) -> dict:

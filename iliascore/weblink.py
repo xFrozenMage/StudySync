@@ -250,7 +250,8 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
         neu += 1
         if on_file:
             on_file(name, "neu", dest)
-        print(f"  [neu] {name} -> {dest.relative_to(target_root)}")
+        rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
+        print(f"  [neu] {name} -> {rel_ziel}")
         time.sleep(0.3)
 
     print(f"[i] {neu} neu geladen, {skip} übersprungen.")

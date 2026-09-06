@@ -786,6 +786,8 @@ def cmd_fach(args):
         print("Fächer:")
         for f in faecher:
             print(f"  [{f['id']}] {f['name']}")
+            if f.get("pfad"):
+                print(f"       Ziel: {f['pfad']}")
             print(f"       Plan: {cfgmod.plan_text(f)}")
             print(f"       {cfgmod.regeln_text(f)}")
 
@@ -821,6 +823,17 @@ def cmd_fach(args):
         cfgmod.save_config(cfg)
         print(f"[ok] Plan für '{f['name']}':")
         print("     ", cfgmod.plan_text(f) or "kein Plan")
+
+    elif args.fach_cmd == "set-pfad":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        pfad = cfgmod.set_pfad(cfg, f, args.pfad)
+        cfgmod.save_config(cfg)
+        if pfad:
+            print(f"[ok] Zielordner für '{f['name']}': {pfad}")
+        else:
+            print(f"[ok] Zielordner für '{f['name']}' zurückgesetzt (Standard: downloads/<Fachname>).")
 
 
 def _find_fach_arg(cfgmod, cfg, args):
@@ -917,6 +930,10 @@ def main():
     p_plan.add_argument("--name", help="Fach per Name")
     for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
         p_plan.add_argument(f"--{day}", help="Uhrzeit HH:MM, leer = Tag entfernen")
+    p_pfad = fsub.add_parser("set-pfad", help="Eigenen Zielordner pro Fach setzen")
+    p_pfad.add_argument("--id", type=int, help="Fach per ID")
+    p_pfad.add_argument("--name", help="Fach per Name")
+    p_pfad.add_argument("--pfad", help="Absoluter Ordnerpfad; leer = Standard (downloads/<Fachname>)")
 
     sp_sort = sub.add_parser("sortieren", help="Downloads nach Stichworten sortieren")
     sp_sort.add_argument("--fach", help="Nur dieses Fach sortieren (Name)")

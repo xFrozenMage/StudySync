@@ -26,6 +26,14 @@ def sanitize(name: str) -> str:
 
 
 def course_dir(target_root: Path, fach: dict) -> Path:
+    """Wurzel eines Faches: eigener Zielordner (fach['pfad']) oder Standard.
+
+    Bei gesetztem 'pfad' werden Folien/, Uebungen/ und Sonstiges/ direkt in
+    EXAT in <pfad> angelegt; anderenfalls unter target_root/<Fachname>.
+    """
+    pfad = fach.get("pfad")
+    if pfad:
+        return Path(pfad)
     return target_root / sanitize(fach.get("name", ""))
 
 

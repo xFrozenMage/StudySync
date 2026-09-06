@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from iliascore import config
 
@@ -50,6 +51,17 @@ class ConfigTest(unittest.TestCase):
         fach, _ = config.add_fach(cfg, 1, "X")
         config.set_plan(cfg, fach, {"montag": "08:00", "dienstag": ""})
         self.assertEqual(fach["plan"], {"montag": "08:00"})
+
+    def test_set_pfad(self):
+        cfg = {"fach": []}
+        fach, _ = config.add_fach(cfg, 1, "X")
+        self.assertIsNone(config.set_pfad(cfg, fach, "  "))
+        self.assertEqual(
+            config.set_pfad(cfg, fach, "~/berichte"),
+            str(Path("~/berichte").expanduser()),
+        )
+        self.assertIsNone(config.set_pfad(cfg, fach, ""))
+        self.assertNotIn("pfad", fach)
 
 
 if __name__ == "__main__":
