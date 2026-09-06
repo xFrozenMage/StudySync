@@ -7,6 +7,8 @@ struct FachHinzufuegenView: View {
     @State private var gewaehlt: Kurs.ID?
     @State private var eigenerID = ""
     @State private var eigenerName = ""
+    @State private var webLink = ""
+    @State private var webName = ""
     @State private var modus = 0
 
     private var kurse: [Kurs] { model.kurse.sorted { $0.name < $1.name } }
@@ -19,6 +21,7 @@ struct FachHinzufuegenView: View {
             Picker("Quelle", selection: $modus) {
                 Text("Aus gespeicherter Kursliste").tag(0)
                 Text("Manuell (ID + Name)").tag(1)
+                Text("Von anderer Website").tag(2)
             }
             .pickerStyle(.segmented)
 
@@ -35,9 +38,18 @@ struct FachHinzufuegenView: View {
                     }
                     .frame(height: 220)
                 }
-            } else {
+            } else if modus == 1 {
                 TextField("Kurs-ID (aus run.py list)", text: $eigenerID)
                 TextField("Name", text: $eigenerName)
+            } else {
+                Text("Name")
+                TextField("z.B. Technische Informatik SoSe 2026", text: $webName)
+                Text("Link zur freien Website (z.B. Nextcloud-Share)")
+                TextField("https://…", text: $webLink)
+                    .textFieldStyle(.roundedBorder)
+                Text("Kein Login nötig – Fächer, Regeln & Sync funktionieren wie bei ILIAS.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             HStack {
@@ -51,11 +63,15 @@ struct FachHinzufuegenView: View {
                         model.runFach(["fach", "add", "--id", "\(kurs.id)", "--name", kurs.name])
                     } else if modus == 1, let id = Int(eigenerID), !eigenerName.isEmpty {
                         model.runFach(["fach", "add", "--id", "\(id)", "--name", eigenerName])
+                    } else if modus == 2, !webName.isEmpty, !webLink.isEmpty {
+                        model.addFachWeb(name: webName, link: webLink)
                     }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(modus == 0 ? gewaehlt == nil : eigenerID.isEmpty || eigenerName.isEmpty)
+                .disabled(modus == 0 ? gewaehlt == nil
+                         : modus == 1 ? eigenerID.isEmpty || eigenerName.isEmpty
+                         : webName.isEmpty || webLink.isEmpty)
             }
         }
         .padding(20)

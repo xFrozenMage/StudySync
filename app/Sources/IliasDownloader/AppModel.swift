@@ -37,6 +37,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func addFachWeb(name: String, link: String) {
+        Task {
+            do {
+                try await engine.runAsync(["fach", "add", "--quelle", "web", "--link", link, "--name", name]) { _ in }
+                reloadAll()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func runFach(_ arguments: [String], completion: (() -> Void)? = nil) {
         Task {
             do {

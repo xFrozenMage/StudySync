@@ -18,10 +18,22 @@ struct FachDetailView: View {
                 Text("ID \(fach.id)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                if fach.quelle == "web" {
+                    Text("von anderer Website")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Entfernen", role: .destructive) {
                     model.runFach(["fach", "remove", "--name", fach.name])
                 }
+            }
+
+            if fach.quelle == "web", let link = fach.link {
+                Text(link)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
 
             ScrollView {

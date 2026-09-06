@@ -3,6 +3,8 @@ import Foundation
 struct Fach: Identifiable, Codable, Equatable {
     let id: Int
     var name: String
+    var quelle: String?
+    var link: String?
     var plan: [String: String]
     var regeln: Regeln
     var ziel: [String: String]
