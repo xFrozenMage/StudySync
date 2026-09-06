@@ -1,0 +1,150 @@
+"""Konfiguration für Fächer (neues Schema v2).
+
+Liest und migriert die bestehende config.json.
+Die alten Keys (download_dir, selected_courses) werden unangetastet
+übernommen - die alte Download-Pipeline (run.py select/sync) bleibt
+dadurch komplett kompatibel.
+"""
+from __future__ import annotations
+
+import json
+import re
+from copy import deepcopy
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+CONFIG_FILE = HERE / "config.json"
+
+WOCHENTAGE = [
+    "montag",
+    "dienstag",
+    "mittwoch",
+    "donnerstag",
+    "freitag",
+    "samstag",
+    "sonntag",
+]
+
+DEFAULT_ZIEL = {"uebung": "Uebungen", "folie": "Folien"}
+DEFAULT_REGELN = {
+    "folie": ["folie", "slide", "skript", "vorlesung", "kapitel"],
+    "uebung": ["uebung", "übung", "blatt", "aufgabe", "exercise"],
+    "ausschluss": [],
+}
+
+
+def load_config() -> dict:
+    if CONFIG_FILE.exists():
+        try:
+            cfg = json.loads(CONFIG_FILE.read_text())
+        except Exception:
+            cfg = {}
+    else:
+        cfg = {}
+    return migrate(cfg)
+
+
+def save_config(cfg: dict) -> None:
+    CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+
+
+def migrate(cfg: dict) -> dict:
+    changed = False
+    if "download_dir" not in cfg:
+        cfg["download_dir"] = str(HERE / "downloads")
+        changed = True
+    if "selected_courses" not in cfg:
+        cfg["selected_courses"] = []
+        changed = True
+    if "fach" not in cfg or not isinstance(cfg["fach"], list):
+        cfg["fach"] = []
+        changed = True
+    if changed:
+        save_config(cfg)
+    return cfg
+
+
+def find_fach(cfg: dict, fach_id=None, name=None) -> dict | None:
+    for f in cfg.get("fach", []):
+        if fach_id is not None and str(f.get("id")) == str(fach_id):
+            return f
+        if name is not None and f.get("name") == name:
+            return f
+    return None
+
+
+def add_fach(cfg: dict, fach_id, name: str) -> tuple[dict, bool]:
+    existing = find_fach(cfg, fach_id=fach_id)
+    if existing:
+        existing["name"] = name
+        return existing, False
+    fach = {
+        "id": int(fach_id),
+        "name": name,
+        "plan": {},
+        "regeln": deepcopy(DEFAULT_REGELN),
+        "ziel": deepcopy(DEFAULT_ZIEL),
+    }
+    cfg.setdefault("fach", []).append(fach)
+    return fach, True
+
+
+def remove_fach(cfg: dict, fach_id=None, name=None) -> dict | None:
+    f = find_fach(cfg, fach_id=fach_id, name=name)
+    if f is None:
+        return None
+    cfg["fach"].remove(f)
+    return f
+
+
+def _split_words(s: str) -> list[str]:
+    return [w.strip() for w in re.split(r"[;,]", s) if w.strip()]
+
+
+def set_regeln(cfg: dict, fach: dict, folie=None, uebung=None, ausschluss=None) -> dict:
+    r = fach.get("regeln")
+    if not r or not isinstance(r, dict):
+        r = deepcopy(DEFAULT_REGELN)
+        fach["regeln"] = r
+    base = {k: list(v) for k, v in DEFAULT_REGELN.items()}
+    for k in ("folie", "uebung", "ausschluss"):
+        if k not in r:
+            r[k] = base[k]
+    if folie is not None:
+        r["folie"] = _split_words(folie)
+    if uebung is not None:
+        r["uebung"] = _split_words(uebung)
+    if ausschluss is not None:
+        r["ausschluss"] = _split_words(ausschluss)
+    return r
+
+
+def set_plan(cfg: dict, fach: dict, days: dict) -> dict:
+    plan = fach.get("plan")
+    if not plan or not isinstance(plan, dict):
+        plan = {}
+        fach["plan"] = plan
+    for day, value in days.items():
+        if day not in WOCHENTAGE:
+            continue
+        value = (value or "").strip()
+        if value:
+            plan[day] = value
+        else:
+            plan.pop(day, None)
+    return plan
+
+
+def regeln_text(fach: dict) -> str:
+    r = fach.get("regeln") or {}
+    folie = ", ".join(r.get("folie", [])) or "-"
+    uebung = ", ".join(r.get("uebung", [])) or "-"
+    aus = ", ".join(r.get("ausschluss", [])) or "-"
+    return f"Folie: {folie} | Übung: {uebung} | Ausschluss: {aus}"
+
+
+def plan_text(fach: dict) -> str:
+    plan = fach.get("plan") or {}
+    if not plan:
+        return "kein Plan"
+    return ", ".join(f"{day} {time}" for day, time in plan.items())

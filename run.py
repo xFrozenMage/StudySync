@@ -593,6 +593,77 @@ def cmd_sync(pw, all_courses: bool):
     print("\nFertig.")
 
 
+def cmd_fach(args):
+    """Fächer verwalten (neues Schema v2 in iliascore.config)."""
+    import iliascore.config as cfgmod
+
+    cfg = cfgmod.load_config()
+
+    if args.fach_cmd == "add":
+        if not args.id or not args.name:
+            print("[!] Bitte --id und --name angeben (id aus 'run.py list').")
+            return
+        fach, created = cfgmod.add_fach(cfg, args.id, args.name)
+        cfgmod.save_config(cfg)
+        verb = "hinzugefügt" if created else "aktualisiert"
+        print(f"[ok] Fach {verb}: {fach['name']}  [{fach['id']}]")
+        print("     Regeln:", cfgmod.regeln_text(fach))
+
+    elif args.fach_cmd == "list":
+        faecher = cfg.get("fach", [])
+        if not faecher:
+            print("[i] Noch keine Fächer angelegt (run.py fach add --id <id> --name <name>).")
+            return
+        print("Fächer:")
+        for f in faecher:
+            print(f"  [{f['id']}] {f['name']}")
+            print(f"       Plan: {cfgmod.plan_text(f)}")
+            print(f"       {cfgmod.regeln_text(f)}")
+
+    elif args.fach_cmd == "remove":
+        if not (args.id or args.name):
+            print("[!] Bitte --id oder --name angeben.")
+            return
+        f = cfgmod.remove_fach(cfg, fach_id=args.id, name=args.name)
+        if f is None:
+            print("[!] Fach nicht gefunden.")
+            return
+        cfgmod.save_config(cfg)
+        print(f"[ok] Fach entfernt: {f['name']}")
+
+    elif args.fach_cmd == "set-regeln":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        cfgmod.set_regeln(
+            cfg, f,
+            folie=args.folie, uebung=args.uebung, ausschluss=args.ausschluss,
+        )
+        cfgmod.save_config(cfg)
+        print(f"[ok] Regeln für '{f['name']}':")
+        print("     ", cfgmod.regeln_text(f))
+
+    elif args.fach_cmd == "set-plan":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        days = {d: getattr(args, d) for d in cfgmod.WOCHENTAGE}
+        cfgmod.set_plan(cfg, f, days)
+        cfgmod.save_config(cfg)
+        print(f"[ok] Plan für '{f['name']}':")
+        print("     ", cfgmod.plan_text(f) or "kein Plan")
+
+
+def _find_fach_arg(cfgmod, cfg, args):
+    if not (args.id or args.name):
+        print("[!] Bitte --id oder --name angeben.")
+        return None
+    f = cfgmod.find_fach(cfg, fach_id=args.id, name=args.name)
+    if f is None:
+        print("[!] Fach nicht gefunden. ('run.py fach list' zeigt vorhandene Fächer.)")
+    return f
+
+
 def main():
     ap = argparse.ArgumentParser(description="ILIAS Uni Freiburg Downloader")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -602,7 +673,32 @@ def main():
     sub.add_parser("select", help="Kurse interaktiv auswählen")
     sp_sync = sub.add_parser("sync", help="Ausgewählte Kurse herunterladen")
     sp_sync.add_argument("--all", action="store_true", help="Alle Kurse laden")
+
+    sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
+    fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
+    p_add = fsub.add_parser("add", help="Fach anlegen/aktualisieren")
+    p_add.add_argument("--id", type=int, required=True, help="Kurs-ID aus 'run.py list'")
+    p_add.add_argument("--name", required=True, help="Fachname")
+    fsub.add_parser("list", help="Fächer anzeigen")
+    p_rm = fsub.add_parser("remove", help="Fach entfernen")
+    p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")
+    p_rm.add_argument("--name", help="Fach per Name entfernen")
+    p_regeln = fsub.add_parser("set-regeln", help="Stichwortregeln setzen")
+    p_regeln.add_argument("--id", type=int, help="Fach per ID")
+    p_regeln.add_argument("--name", help="Fach per Name")
+    p_regeln.add_argument("--folie", help="Stichworte für Folien (kommagetrennt)")
+    p_regeln.add_argument("--uebung", help="Stichworte für Übungen (kommagetrennt)")
+    p_regeln.add_argument("--ausschluss", help="Stichworte zum Ausschließen (kommagetrennt)")
+    p_plan = fsub.add_parser("set-plan", help="Sync-Zeitplan pro Fach setzen")
+    p_plan.add_argument("--id", type=int, help="Fach per ID")
+    p_plan.add_argument("--name", help="Fach per Name")
+    for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
+        p_plan.add_argument(f"--{day}", help="Uhrzeit HH:MM, leer = Tag entfernen")
     args = ap.parse_args()
+
+    if args.cmd == "fach":
+        cmd_fach(args)
+        return
 
     with sync_playwright() as pw:
         if args.cmd == "login":
