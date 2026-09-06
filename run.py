@@ -846,6 +846,65 @@ def _find_fach_arg(cfgmod, cfg, args):
     return f
 
 
+def cmd_autosync(args):
+    """Automatischen Sync per LaunchAgent verwalten (run / install / uninstall)."""
+    import subprocess
+
+    if args.autosync_cmd == "run":
+        import autosync
+
+        sys.exit(autosync.main())
+        return
+
+    label = "de.davidfeil.iliasdownloader.autosync"
+    agent_dir = Path(os.path.expanduser("~/Library/LaunchAgents"))
+    plist = agent_dir / f"{label}.plist"
+    log_dir = HERE / "logs"
+    log_dir.mkdir(exist_ok=True)
+
+    def launchctl(*args):
+        try:
+            subprocess.run(["launchctl", *args], capture_output=True, text=True, timeout=30)
+        except Exception:
+            pass
+
+    if args.autosync_cmd == "uninstall":
+        launchctl("bootout", f"gui/{os.getuid()}", str(plist))
+        plist.unlink(missing_ok=True)
+        print("[ok] LaunchAgent entfernt." if not plist.exists() else "[warn] plist blieb bestehen.")
+        return
+
+    # install
+    venv = HERE / "venv" / "bin" / "python"
+    py = venv if venv.exists() else sys.executable
+    content = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{label}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{py}</string>
+        <string>{HERE / 'autosync.py'}</string>
+    </array>
+    <key>StartInterval</key><integer>60</integer>
+    <key>RunAtLoad</key><false/>
+    <key>StandardOutPath</key><string>{log_dir / 'launchagent.log'}</string>
+    <key>StandardErrorPath</key><string>{log_dir / 'launchagent.log'}</string>
+    <key>WorkingDirectory</key><string>{HERE}</string>
+</dict>
+</plist>
+"""
+    agent_dir.mkdir(exist_ok=True)
+    plist.write_text(content)
+    launchctl("bootout", f"gui/{os.getuid()}", str(plist))
+    launchctl("bootstrap", f"gui/{os.getuid()}", str(plist))
+    launchctl("load", str(plist))
+    print(f"[ok] LaunchAgent installiert: {plist}")
+    print("     prüft jede Minute die config.json und synct fällige Fächer.")
+    print("     Logs: logs/launchagent.log und logs/autosync.log")
+
+
 def cmd_sortieren(args):
     """Bereitstehende Download-Dateien nach Stichworten sortieren (dry-run oder echt)."""
     import iliascore.config as cfgmod
@@ -938,10 +997,19 @@ def main():
     sp_sort = sub.add_parser("sortieren", help="Downloads nach Stichworten sortieren")
     sp_sort.add_argument("--fach", help="Nur dieses Fach sortieren (Name)")
     sp_sort.add_argument("--ausfuehren", action="store_true", help="Wirklich verschieben (sonst nur Plan)")
+    sp_auto = sub.add_parser("autosync", help="Automatischer Sync verwalten (LaunchAgent)")
+    asub = sp_auto.add_subparsers(dest="autosync_cmd", required=True)
+    asub.add_parser("run", help="Einmal fällige Fächer prüfen und unmittelbar synct (Tests)")
+    asub.add_parser("install", help="LaunchAgent einrichten (prüft jede Minute)")
+    asub.add_parser("uninstall", help="LaunchAgent entfernen")
     args = ap.parse_args()
 
     if args.cmd == "fach":
         cmd_fach(args)
+        return
+
+    if args.cmd == "autosync":
+        cmd_autosync(args)
         return
 
     if args.cmd == "sortieren":

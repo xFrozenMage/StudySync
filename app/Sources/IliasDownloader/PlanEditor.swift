@@ -12,49 +12,42 @@ struct PlanEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(tage, id: \.0) { tag, label in
-                HStack {
-                    Text(label).frame(width: 90, alignment: .leading)
-                    Toggle("", isOn: toggleBinding(tag))
-                        .labelsHidden()
-                    if let zeit = plan[tag], !zeit.isEmpty {
+                let an = !(plan[tag] ?? "").isEmpty
+                HStack(spacing: 8) {
+                    Image(systemName: an ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(an ? Color.accentColor : Color.secondary)
+                    Text(label)
+                    if an {
                         DatePicker(
                             "",
-                            selection: dateBinding(tag, zeit),
+                            selection: dateBinding(tag),
                             displayedComponents: .hourAndMinute
                         )
                         .labelsHidden()
-                        .frame(width: 120)
+                        .frame(width: 110)
+                        .help("Uhrzeit für den automatischen Sync")
                     }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    plan[tag] = an ? "" : (plan[tag] ?? "07:00")
                 }
             }
-            Text("Zeiten sind Vorschläge für den späteren automatischen Sync (noch nicht aktiv).")
+            Text("Ausgewählte Tage werden jeden Termin automatisch zur eingestellten Uhrzeit gesynct (App läuft oder per LaunchAgent).")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
     }
 
-    private func toggleBinding(_ tag: String) -> Binding<Bool> {
-        Binding(
-            get: { (plan[tag] ?? "").isEmpty == false },
-            set: { on in
-                if on {
-                    plan[tag] = plan[tag] ?? "07:00"
-                } else {
-                    plan[tag] = ""
-                }
-            }
-        )
-    }
-
-    private func dateBinding(_ tag: String, _ zeit: String) -> Binding<Date> {
+    private func dateBinding(_ tag: String) -> Binding<Date> {
         Binding(
             get: {
+                let zeit = plan[tag] ?? "07:00"
                 let parts = zeit.split(separator: ":")
                 let h = Int(parts.first ?? "7") ?? 7
                 let m = Int(parts.count > 1 ? parts[1] : "0") ?? 0
-                var cal = Calendar.current
-                cal.timeZone = .current
-                return cal.date(bySettingHour: h, minute: m, second: 0, of: Date()) ?? Date()
+                return Calendar.current.date(bySettingHour: h, minute: m, second: 0, of: Date()) ?? Date()
             },
             set: { date in
                 let comps = Calendar.current.dateComponents([.hour, .minute], from: date)

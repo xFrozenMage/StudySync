@@ -51,6 +51,9 @@ struct FachDetailView: View {
                     }
                     abschnitt("Sync-Zeitplan") {
                         PlanEditor(plan: $plan)
+                        Text(model.autoSyncInfo)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     abschnitt("Zielordner") {
                         VStack(alignment: .leading, spacing: 8) {
