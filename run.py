@@ -495,7 +495,7 @@ def wait_for_container_items(page, timeout: float = 3.0) -> None:
                 return
         except Exception:
             return
-        page.wait_for_timeout(150)
+        page.wait_for_timeout(750)
 
 
 def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int,
