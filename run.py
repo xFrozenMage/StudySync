@@ -590,35 +590,50 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
     cfg = load_config()
 
     if faechtner:
-        browser, context, page = ensure_logged_in(pw)
         faecher = cfg.get("fach", [])
         if not faecher:
             print("[!] Keine Fächer konfiguriert (run.py fach add --id ... --name ...).")
-            context.close()
-            browser.close()
             return
         if fach_id is not None:
             faecher = [f for f in faecher if int(f.get("id", 0)) == int(fach_id)]
             if not faecher:
                 ids = ", ".join(str(f.get("id")) for f in cfg.get("fach", []))
                 print(f"[!] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
+                return
+
+        web_faecher = [f for f in faecher if f.get("quelle") == "web"]
+        ilias_faecher = [f for f in faecher if f.get("quelle") != "web"]
+
+        browser = None
+        try:
+            if ilias_faecher:
+                browser, context, page = ensure_logged_in(pw)
+                all_courses_list = get_courses(page)
+                by_id = {c["id"]: c for c in all_courses_list}
+            print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
+
+            from iliascore import weblink
+
+            for fach in ilias_faecher:
+                course = by_id.get(int(fach["id"]))
+                if course is None:
+                    print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
+                    continue
+                try:
+                    download_course_sorted(page, course, fach, cfg)
+                except Exception as e:
+                    print(f"[fehler] Fach {course.get('name')}: {e}")
+
+            for fach in web_faecher:
+                print(f"[i] Web-Fach: {fach.get('name')} ({fach.get('link')})")
+                try:
+                    weblink.sync_fach(fach, Path(cfg["download_dir"]))
+                except Exception as e:
+                    print(f"[fehler] Web-Fach {fach.get('name')}: {e}")
+        finally:
+            if browser is not None:
                 context.close()
                 browser.close()
-                return
-        all_courses_list = get_courses(page)
-        by_id = {c["id"]: c for c in all_courses_list}
-        print(f"[i] {len(faecher)} Fach/Fächer werden sortiert heruntergeladen nach: {cfg['download_dir']}")
-        for fach in faecher:
-            course = by_id.get(int(fach["id"]))
-            if course is None:
-                print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
-                continue
-            try:
-                download_course_sorted(page, course, fach, cfg)
-            except Exception as e:
-                print(f"[fehler] Fach {course.get('name')}: {e}")
-        context.close()
-        browser.close()
         print("\nFertig.")
         return
 
@@ -677,14 +692,32 @@ def cmd_fach(args):
     cfg = cfgmod.load_config()
 
     if args.fach_cmd == "add":
-        if not args.id or not args.name:
+        if args.quelle == "web":
+            from iliascore import weblink
+            if not args.link:
+                print("[!] Für quelle=web bitte --link angeben.")
+                return
+            if not weblink.is_supported(args.link):
+                print("[!] Dieser Link-Typ wird nicht unterstützt (aktuell: Nextcloud-Share /s/<token>).")
+                return
+            if not args.name:
+                print("[!] Bitte --name angeben.")
+                return
+            fach, created = cfgmod.add_fach(cfg, cfgmod.link_id(args.link), args.name, quelle="web", link=args.link)
+            cfgmod.save_config(cfg)
+            verb = "hinzugefügt" if created else "aktualisiert"
+            print(f"[ok] Web-Fach {verb}: {fach['name']}  [{fach['id']}]")
+            print(f"     Link: {fach.get('link')}")
+            print("     Regeln:", cfgmod.regeln_text(fach))
+        elif not args.id or not args.name:
             print("[!] Bitte --id und --name angeben (id aus 'run.py list').")
             return
-        fach, created = cfgmod.add_fach(cfg, args.id, args.name)
-        cfgmod.save_config(cfg)
-        verb = "hinzugefügt" if created else "aktualisiert"
-        print(f"[ok] Fach {verb}: {fach['name']}  [{fach['id']}]")
-        print("     Regeln:", cfgmod.regeln_text(fach))
+        else:
+            fach, created = cfgmod.add_fach(cfg, args.id, args.name)
+            cfgmod.save_config(cfg)
+            verb = "hinzugefügt" if created else "aktualisiert"
+            print(f"[ok] Fach {verb}: {fach['name']}  [{fach['id']}]")
+            print("     Regeln:", cfgmod.regeln_text(fach))
 
     elif args.fach_cmd == "list":
         faecher = cfg.get("fach", [])
@@ -805,8 +838,11 @@ def main():
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
     p_add = fsub.add_parser("add", help="Fach anlegen/aktualisieren")
-    p_add.add_argument("--id", type=int, required=True, help="Kurs-ID aus 'run.py list'")
+    p_add.add_argument("--id", type=int, help="Kurs-ID aus 'run.py list' (bei quelle=ilias)")
     p_add.add_argument("--name", required=True, help="Fachname")
+    p_add.add_argument("--quelle", choices=["ilias", "web"], default="ilias",
+                       help="ilias (Standard) oder web (freie Website per Link)")
+    p_add.add_argument("--link", help="Link zur freien Website (bei quelle=web, z.B. Nextcloud-Share)")
     fsub.add_parser("list", help="Fächer anzeigen")
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
     p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")

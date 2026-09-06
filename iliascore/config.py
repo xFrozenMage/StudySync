@@ -4,9 +4,14 @@ Liest und migriert die bestehende config.json.
 Die alten Keys (download_dir, selected_courses) werden unangetastet
 übernommen - die alte Download-Pipeline (run.py select/sync) bleibt
 dadurch komplett kompatibel.
+
+Fächer können zwei Quellen haben:
+  quelle="ilias"  -> Kurs von der ILIAS-Website (id = ILIAS-Kurs-ID)
+  quelle="web"    -> freie Website per Link (id = stabil aus dem Link abgeleitet)
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from copy import deepcopy
@@ -85,18 +90,30 @@ def find_fach(cfg: dict, fach_id=None, name=None) -> dict | None:
     return None
 
 
-def add_fach(cfg: dict, fach_id, name: str) -> tuple[dict, bool]:
+def link_id(link: str) -> int:
+    """Stabile positive ID für Web-Fächer (aus dem Link abgeleitet)."""
+    digest = hashlib.sha256((link or "").encode("utf-8")).hexdigest()[:12]
+    return int(digest, 16) % (10**10)
+
+
+def add_fach(cfg: dict, fach_id, name: str, quelle: str = "ilias", link: str | None = None) -> tuple[dict, bool]:
     existing = find_fach(cfg, fach_id=fach_id)
     if existing:
         existing["name"] = name
+        if link is not None:
+            existing["link"] = link
+        existing["quelle"] = quelle
         return existing, False
     fach = {
         "id": int(fach_id),
         "name": name,
+        "quelle": quelle,
         "plan": {},
         "regeln": deepcopy(DEFAULT_REGELN),
         "ziel": deepcopy(DEFAULT_ZIEL),
     }
+    if link:
+        fach["link"] = link
     cfg.setdefault("fach", []).append(fach)
     return fach, True
 

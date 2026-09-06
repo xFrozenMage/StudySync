@@ -1,0 +1,250 @@
+"""Web-Quelle: herunterladen von einer freien Website per Link.
+
+Aktuell unterstützt: Nextcloud Public Shares (https://host/index.php/s/<token>).
+Die Seite wird einmal Kopf-los geöffnet (kein Login nötig), um Session-Cookie
+und Request-Token zu übernehmen. Danach läuft alles über normales HTTP
+(WebDAV-PROPFIND für die Ordnerliste, /download?path=&files= für Dateien).
+"""
+from __future__ import annotations
+
+import re
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+NEXTCLOUD_TOKEN_RE = re.compile(r"/s/([A-Za-z0-9_-]+)")
+
+# Nur diese Endungen werden heruntergeladen (kein Video, Audio, etc.)
+KEEP_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".zip", ".tex"}
+
+
+def is_supported(link: str) -> bool:
+    return bool(NEXTCLOUD_TOKEN_RE.search(link or ""))
+
+
+def _host_from(link: str) -> str:
+    parsed = urllib.parse.urlparse(link)
+    if not parsed.scheme:
+        raise ValueError(f"Link hat keine URL: {link}")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _token_from(link: str) -> str:
+    m = NEXTCLOUD_TOKEN_RE.search(link or "")
+    if not m:
+        raise ValueError("Kein Nextcloud-Share-Token im Link gefunden (Muster /s/<token>).")
+    return m.group(1)
+
+
+def _http(host: str, path: str, method: str = "GET",
+          headers: dict | None = None, body: bytes | None = None,
+          timeout: float = 60.0):
+    url = host + path
+    req = urllib.request.Request(url, method=method, data=body)
+    req.add_header("User-Agent", "IliasDownloader/0.1")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+        return resp.status, data, dict(resp.headers)
+
+
+class WebSession:
+    """Cookie + Request-Token einer geöffneten Share-Seite."""
+
+    def __init__(self, host: str, token: str, cookie: str, request_token: str):
+        self.host = host
+        self.token = token
+        self.cookie = cookie
+        self.request_token = request_token
+
+    # --- interne Helfer ----------------------------------------------
+
+    def _headers(self) -> dict:
+        return {
+            "Cookie": self.cookie,
+            "X-Requested-With": "XMLHttpRequest",
+            "requesttoken": self.request_token,
+        }
+
+    def _throttle(self, interval: float = 2.5):
+        dt = time.time() - getattr(self, "_last_request", 0)
+        if dt < interval:
+            time.sleep(interval - dt)
+        self._last_request = time.time()
+
+    def _dav_base(self) -> str:
+        return f"/public.php/dav/files/{self.token}"
+
+    def propfind(self, path: str, depth: str = "1") -> str:
+        """PROPFIND; path ist der relative Ordnerpfad unter dem Root."""
+        # Pfad-Encoding: 'Ü' -> %C3%9C, Slash bleiben, trailing Slash erhalten
+        encoded = urllib.parse.quote(path if not path.endswith("/") else path[:-1], safe="/") + ("/" if path.endswith("/") else "")
+        status, data, _ = _http(
+            self.host, self._dav_base() + encoded,
+            method="PROPFIND",
+            headers={**self._headers(), "Depth": depth},
+        )
+        if status not in (207, 200):
+            raise RuntimeError(f"PROPFIND {path}: HTTP {status}")
+        return data.decode("utf-8", "replace")
+
+    # --- öffentliche API ----------------------------------------------
+
+    def list_dir(self, rel_path: str = "/") -> tuple[list[str], list[str]]:
+        """Gibt (Dateien, Unterordner) eines Ordners zurück (relative Pfade)."""
+        self._throttle()
+        xml = self.propfind(rel_path)
+        root = self._dav_base()
+        dates = []
+        ordner = []
+        for href in re.findall(r"<d:href>([^<]*)</d:href>", xml):
+            if not href.startswith(root + "/"):
+                continue
+            rel = href[len(root):].lstrip("/")
+            if not rel or rel == rel_path.lstrip("/"):
+                continue
+            rel = urllib.parse.unquote(rel)
+            if href.endswith("/"):
+                ordner.append(rel.rstrip("/"))
+            else:
+                dates.append(rel)
+        return dates, ordner
+
+    def walk(self) -> list[str]:
+        """Alle Dateien des Shares (relative Pfade) über einen einzigen
+        PROPFIND Depth:infinity auf das Wurzelverzeichnis. Das ist zum einen
+        sparsamer, zum anderen stabiler als rekursives Listen einzelner
+        Ordner, das der Server teils mit 503 beantwortet."""
+        self._throttle()
+        xml = self.propfind("/", depth="infinity")
+        root = self._dav_base()
+        dates = []
+        for href in re.findall(r"<d:href>([^<]*)</d:href>", xml):
+            if not href.startswith(root + "/"):
+                continue
+            rel = href[len(root):].lstrip("/")
+            if not rel or href.endswith("/"):
+                continue
+            rel = urllib.parse.unquote(rel)
+            if Path(rel).suffix.lower() not in KEEP_EXTENSIONS:
+                continue
+            dates.append(rel)
+        return dates
+
+    def download(self, rel_path: str, dest: Path) -> bytes:
+        """Lädt eine Datei herunter und schreibt sie nach dest."""
+        self._throttle(0.8)
+        rel_path = rel_path.split("?")[0]
+        folder, _, name = rel_path.rpartition("/")
+        params = urllib.parse.urlencode(
+            {"path": "/" + folder if folder else "", "files": name}
+        )
+        status, data, headers = _http(
+            self.host,
+            f"/index.php/s/{self.token}/download?{params}",
+            headers=self._headers(),
+            timeout=300.0,
+        )
+        if status != 200:
+            raise RuntimeError(f"Download {rel_path}: HTTP {status}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        return data
+
+
+def _requesttoken_from_html(html: str) -> str:
+    m = re.search(r'data-requesttoken="([^"]+)"', html)
+    if not m:
+        raise RuntimeError("Kein requesttoken im HTML gefunden.")
+    return m.group(1)
+
+
+def open_session(link: str) -> WebSession:
+    """Öffnet die Share-Seite Kopf-los und gibt eine Session zurück."""
+    import asyncio
+
+    token = _token_from(link)
+    host = _host_from(link)
+
+    async def _fetch():
+        from playwright.async_api import async_playwright
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True)
+            context = await browser.new_context()
+            page = await context.new_page()
+            await page.goto(link, wait_until="load", timeout=90_000)
+            await page.wait_for_timeout(1500)
+            html = await page.content()
+            cookie = "; ".join(
+                f"{c['name']}={c['value']}"
+                for c in await context.cookies()
+                if c["name"] not in ("__Host-nc_sameSiteCookielax", "__Host-nc_sameSiteCookiestrict")
+            )
+            await browser.close()
+            return html, cookie
+
+    html, cookie = (None, None)
+
+    def _fetch_in_thread():
+        nonlocal html, cookie
+        html, cookie = asyncio.run(_fetch())
+
+    import threading
+    t = threading.Thread(target=_fetch_in_thread, daemon=True)
+    t.start()
+    t.join(timeout=120)
+    if html is None or cookie is None:
+        raise RuntimeError("Freie Seite konnte nicht geöffnet werden (Timeout).")
+
+    rt = _requesttoken_from_html(html)
+    # erste erreichbare PROPFIND-Antwort testen
+    try:
+        st, data, _ = _http(
+            host, f"/public.php/dav/files/{token}/",
+            method="PROPFIND",
+            headers={"Cookie": cookie, "X-Requested-With": "XMLHttpRequest", "requesttoken": rt, "Depth": "1"},
+        )
+        if st not in (207, 200):
+            raise RuntimeError(f"PROPFIND-Ersttest: HTTP {st}")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Freie Seite nicht lesbar (HTTP {e.code}). Ist der Share öffentlich?") from e
+
+    return WebSession(host, token, cookie, rt)
+
+
+def sync_fach(fach: dict, target_root: Path, on_file=None):
+    """Lädt alle Dateien eines Web-Fachs sortiert nach Ziel herunter."""
+    from .organize import Sorter
+
+    link = fach.get("link")
+    if not link:
+        raise ValueError("Web-Fach hat keinen Link.")
+    session = open_session(link)
+    sorter = Sorter(fach, target_root)
+
+    baum = session.walk()
+    if not baum:
+        print("[!] Keine Dateien im Share gefunden.")
+        return
+
+    neu = 0
+    skip = 0
+    for rel in baum:
+        folder, _, name = rel.rpartition("/")
+        dest = sorter.final_dest(folder, name)
+        if dest.exists() and dest.stat().st_size > 0:
+            skip += 1
+            if on_file:
+                on_file(name, "skip", dest)
+            print(f"  [überspringen] vorhanden: {name}")
+            continue
+        session.download(rel, dest)
+        neu += 1
+        if on_file:
+            on_file(name, "neu", dest)
+        print(f"  [neu] {name} -> {dest.relative_to(target_root)}")
+        time.sleep(0.3)
+
+    print(f"[i] {neu} neu geladen, {skip} übersprungen.")
