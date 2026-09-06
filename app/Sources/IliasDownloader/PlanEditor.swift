@@ -31,7 +31,11 @@ struct PlanEditor: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    plan[tag] = an ? "" : (plan[tag] ?? "07:00")
+                    if an {
+                        plan.removeValue(forKey: tag)
+                    } else {
+                        plan[tag] = "07:00"
+                    }
                 }
             }
             Text("Ausgewählte Tage werden jeden Termin automatisch zur eingestellten Uhrzeit gesynct (App läuft oder per LaunchAgent).")
