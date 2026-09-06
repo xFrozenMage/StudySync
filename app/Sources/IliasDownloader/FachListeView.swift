@@ -35,12 +35,6 @@ struct FachListeView: View {
                     } label: {
                         Label("Hinzufügen", systemImage: "plus")
                     }
-                    Button {
-                        model.runFach(["kurse"])
-                    } label: {
-                        Label("Kurse aktualisieren", systemImage: "arrow.clockwise")
-                    }
-                    .help("Holt die Kursliste von der Website (Login nötig)")
                     Spacer()
                 }
                 .padding(8)
