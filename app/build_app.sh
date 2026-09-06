@@ -17,8 +17,23 @@ BIN="$(swift build -c release --show-bin-path)/IliasDownloader"
 
 echo "[2/3] App-Bundle anlegen ..."
 rm -rf "$BUNDLE"
-mkdir -p "$CONTENT/MacOS"
+mkdir -p "$CONTENT/MacOS" "$CONTENT/Resources"
 cp "$BIN" "$CONTENT/MacOS/IliasDownloader"
+
+# App-Icon generieren (aus make_icon.swift), falls noch nicht vorhanden
+if [ ! -f "$APP_DIR/icon/AppIcon.icns" ]; then
+    echo "   Icon erzeugen ..."
+    BIN_DIR="$(swift build -c release --show-bin-path)"
+    swiftc "$APP_DIR/make_icon.swift" -o "$BIN_DIR/make_icon" 2>/dev/null || true
+    if [ -x "$BIN_DIR/make_icon" ]; then
+        "$BIN_DIR/make_icon" "$APP_DIR/icon/AppIcon-1024.png"
+        (cd "$APP_DIR/icon" && rm -rf AppIcon.iconset && mkdir AppIcon.iconset && \
+         for s in 16 32 128 256 512; do sips -z $s $s AppIcon-1024.png --out AppIcon.iconset/icon_${s}x${s}.png >/dev/null; \
+             d=$((s*2)); if [ $s -le 512 ]; then sips -z $d $d AppIcon-1024.png --out AppIcon.iconset/icon_${s}x${s}@2x.png >/dev/null; fi; done && \
+         iconutil -c icns AppIcon.iconset -o AppIcon.icns)
+    fi
+fi
+cp "$APP_DIR/icon/AppIcon.icns" "$CONTENT/Resources/"
 
 # Info.plist mit dem Projektpfad (ohne Leerzeichen-Probleme als XML escaped)
 ESCAPED="$(printf '%s' "$PROJEKT_DIR" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g')"
@@ -34,6 +49,8 @@ cat > "$CONTENT/Info.plist" <<EOF
     <key>CFBundleVersion</key><string>0.1</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleExecutable</key><string>IliasDownloader</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleIconName</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><false/>
