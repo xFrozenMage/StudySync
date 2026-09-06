@@ -24,6 +24,7 @@ struct FachHinzufuegenView: View {
                 Text("Von anderer Website").tag(2)
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
 
             if modus == 0 {
                 if kurse.isEmpty {
@@ -75,6 +76,6 @@ struct FachHinzufuegenView: View {
             }
         }
         .padding(20)
-        .frame(width: 560)
+        .frame(width: 560, height: 460)
     }
 }
