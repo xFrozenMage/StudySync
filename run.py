@@ -597,11 +597,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_name: str | No
             context.close()
             browser.close()
             return
-        if not args.fach:
+        if not fach_name:
             pass
         else:
             import iliascore.organize as _org
-            faecher = [f for f in faecher if f.get("name") == args.fach or _org.sanitize(f.get("name", "")) == args.fach]
+            faecher = [f for f in faecher if f.get("name") == fach_name or _org.sanitize(f.get("name", "")) == fach_name]
         all_courses_list = get_courses(page)
         by_id = {c["id"]: c for c in all_courses_list}
         print(f"[i] {len(faecher)} Fach/Fächer werden sortiert heruntergeladen nach: {cfg['download_dir']}")
