@@ -9,3 +9,7 @@ downloads/
 venv/
 __pycache__/
 *.pyc
+# Automatischer Sync
+.autosync_ausgefuehrt.json
+logs/
+AppIcon.icns

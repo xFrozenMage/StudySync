@@ -19,39 +19,48 @@ struct FachHinzufuegenView: View {
                 .font(.headline)
 
             Picker("Quelle", selection: $modus) {
-                Text("Aus gespeicherter Kursliste").tag(0)
-                Text("Manuell (ID + Name)").tag(1)
+                Text("Kursliste").tag(0)
+                Text("Manuell").tag(1)
                 Text("Von anderer Website").tag(2)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .frame(maxWidth: .infinity)
 
-            if modus == 0 {
-                if kurse.isEmpty {
-                    Text("Noch keine Kursliste gespeichert. Klicke unten auf \"Kurse aktualisieren\".")
-                        .foregroundStyle(.secondary)
-                } else {
-                    List(selection: $gewaehlt) {
-                        ForEach(kurse) { kurs in
-                            Text(kurs.name)
-                                .tag(kurs.id)
+            ZStack(alignment: .top) {
+                if modus == 0 {
+                    if kurse.isEmpty {
+                        Text("Noch keine Kursliste gespeichert. Klicke unten auf \"Kurse aktualisieren\".")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        List(selection: $gewaehlt) {
+                            ForEach(kurse) { kurs in
+                                Text(kurs.name)
+                                    .tag(kurs.id)
+                            }
                         }
+                        .frame(height: 220)
                     }
-                    .frame(height: 220)
+                } else if modus == 1 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("Kurs-ID (aus run.py list)", text: $eigenerID)
+                        TextField("Name", text: $eigenerName)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Name")
+                        TextField("z.B. Technische Informatik SoSe 2026", text: $webName)
+                        Text("Link zur Website mit PDF-Dateien (z.B. Nextcloud-Share oder Wiki-Seite)")
+                        TextField("https://…", text: $webLink)
+                            .textFieldStyle(.roundedBorder)
+                        Text("Nur PDFs werden geladen – kein Login nötig. Fächer, Regeln & Sync funktionieren wie bei ILIAS.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            } else if modus == 1 {
-                TextField("Kurs-ID (aus run.py list)", text: $eigenerID)
-                TextField("Name", text: $eigenerName)
-            } else {
-                Text("Name")
-                TextField("z.B. Technische Informatik SoSe 2026", text: $webName)
-                Text("Link zur Website mit PDF-Dateien (z.B. Nextcloud-Share oder Wiki-Seite)")
-                TextField("https://…", text: $webLink)
-                    .textFieldStyle(.roundedBorder)
-                Text("Nur PDFs werden geladen – kein Login nötig. Fächer, Regeln & Sync funktionieren wie bei ILIAS.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             HStack {
                 Button("Kurse aktualisieren …") {

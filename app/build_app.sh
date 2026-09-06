@@ -60,5 +60,22 @@ cat > "$CONTENT/Info.plist" <<EOF
 </plist>
 EOF
 
+echo "[3/3] Nach /Applications installieren ..."
+INSTALL="/Applications/IliasDownloader.app"
+ALT_INSTALL="$HOME/Applications/IliasDownloader.app"
+TARGET=""
+if [ -w "/Applications" ]; then
+    TARGET="$INSTALL"
+elif [ -d "$HOME/Applications" ]; then
+    TARGET="$ALT_INSTALL"
+else
+    mkdir -p "$HOME/Applications" && TARGET="$ALT_INSTALL"
+fi
+rm -rf "$TARGET"
+cp -R "$BUNDLE" "$TARGET"
+lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+"$lsregister" -f "$TARGET" >/dev/null 2>&1 || true
+
 echo "[3/3] Fertig: $BUNDLE"
-echo "Starten mit: open \"$BUNDLE\""
+echo "Installed: $TARGET"
+echo "Starten mit: open \"$TARGET\""
