@@ -664,6 +664,53 @@ def _find_fach_arg(cfgmod, cfg, args):
     return f
 
 
+def cmd_sortieren(args):
+    """Bereitstehende Download-Dateien nach Stichworten sortieren (dry-run oder echt)."""
+    import iliascore.config as cfgmod
+    import iliascore.organize as org
+
+    cfg = cfgmod.load_config()
+    target_root = Path(os.path.expanduser(cfg["download_dir"]))
+    faecher = cfg.get("fach", [])
+    if args.fach:
+        faecher = [
+            f for f in faecher
+            if f.get("name") == args.fach or org.sanitize(f.get("name", "")) == args.fach
+        ]
+
+    if not faecher:
+        print("[i] Keine Fächer konfiguriert. ('run.py fach list')")
+        return
+
+    moved_total = 0
+    for fach in faecher:
+        cdir = org.course_dir(target_root, fach)
+        if not cdir.exists():
+            print(f"[!] Kein Download-Ordner für '{fach.get('name')}': {cdir}")
+            continue
+        plan = org.collect(fach, target_root)
+        print(f"\n=== {fach.get('name')} ===")
+        if not plan:
+            print("  (alles schon sortiert)")
+            continue
+        for src, dst in plan:
+            print(f"  {src.relative_to(cdir).as_posix()}  ->  {dst.relative_to(cdir).as_posix()}")
+        if not args.ausfuehren:
+            print("  (nur Plan - zum Verschieben: run.py sortieren [--fach NAME] --ausfuehren)")
+            continue
+        for src, dst in plan:
+            status = org.move_file(src, dst)
+            if status == "ok":
+                print(f"  [ok] {src.name} -> {dst.relative_to(cdir).as_posix()}")
+                moved_total += 1
+            elif status == "skip":
+                print(f"  [überspringen] bereits vorhanden: {dst.name}")
+            else:
+                print(f"  [fehler] {src.name}")
+
+    print(f"\nFertig. {moved_total} Datei(en) verschoben.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="ILIAS Uni Freiburg Downloader")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -694,10 +741,18 @@ def main():
     p_plan.add_argument("--name", help="Fach per Name")
     for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
         p_plan.add_argument(f"--{day}", help="Uhrzeit HH:MM, leer = Tag entfernen")
+
+    sp_sort = sub.add_parser("sortieren", help="Downloads nach Stichworten sortieren")
+    sp_sort.add_argument("--fach", help="Nur dieses Fach sortieren (Name)")
+    sp_sort.add_argument("--ausfuehren", action="store_true", help="Wirklich verschieben (sonst nur Plan)")
     args = ap.parse_args()
 
     if args.cmd == "fach":
         cmd_fach(args)
+        return
+
+    if args.cmd == "sortieren":
+        cmd_sortieren(args)
         return
 
     with sync_playwright() as pw:

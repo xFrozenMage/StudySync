@@ -1,0 +1,104 @@
+"""Organisation: berechnet Zielpfade und verschiebt Dateien.
+
+Zielstruktur (innerhalb des Kurs-Ordners im download_dir):
+    Folien/<Datei>.pdf
+    Uebungen/Woche 01/<Datei>.pdf     (wenn Woche erkennbar)
+    Uebungen/<Datei>.pdf              (sonst)
+    Sonstiges/<Datei>.pdf
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from pathlib import Path
+
+from . import classify
+from . import weekdetect
+
+SONSTIGES = "Sonstiges"
+SORTIER_ORDNER = {"Folien", "Uebungen", SONSTIGES}
+
+
+def sanitize(name: str) -> str:
+    """Konsistent mit run.py - damit Fachname und Download-Ordner matchen."""
+    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "kurs"
+
+
+def course_dir(target_root: Path, fach: dict) -> Path:
+    return target_root / sanitize(fach.get("name", ""))
+
+
+def already_sorted(rel: Path) -> bool:
+    return bool(rel.parts and rel.parts[0] in SORTIER_ORDNER)
+
+
+def build_kind(fach: dict) -> dict:
+    ziel = fach.get("ziel") or {}
+    return {
+        "folie": ziel.get("folie", "Folien"),
+        "uebung": ziel.get("uebung", "Uebungen"),
+        "sonstiges": SONSTIGES,
+    }
+
+
+def plan_file(fach: dict, src: Path, target_root: Path) -> Path | None:
+    """Berechnet den Zielpfad für eine Quelle innerhalb des Kurs-Ordners."""
+    cdir = course_dir(target_root, fach)
+    try:
+        rel = src.relative_to(cdir)
+    except ValueError:
+        return None
+    folder = "" if rel.parent == Path(".") else rel.parent.as_posix()
+    text = f"{folder} {rel.name}"
+    cat = classify.classify(text, fach.get("regeln") or {})
+    kind = build_kind(fach)
+    if cat == "uebung":
+        week = weekdetect.detect_week(text)
+        base = cdir / kind["uebung"]
+        if week:
+            return base / f"Woche {week:02d}" / rel.name
+        return base / rel.name
+    return cdir / kind[cat] / rel.name
+
+
+def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:
+    """Sammelt alle noch nicht sortierten Dateien mit ihren Zielpfaden."""
+    cdir = course_dir(target_root, fach)
+    if not cdir.exists():
+        return []
+    plan = []
+    for p in sorted(cdir.rglob("*")):
+        if not p.is_file() or p.name == ".DS_Store":
+            continue
+        try:
+            rel = p.relative_to(cdir)
+        except ValueError:
+            continue
+        if already_sorted(rel):
+            continue
+        dst = plan_file(fach, p, target_root)
+        if dst and dst != p:
+            plan.append((p, dst))
+    return plan
+
+
+def move_file(src: Path, dst: Path) -> str:
+    """Kopiert sicher, prüft die Größe und löscht erst dann die Quelle."""
+    if dst.exists():
+        if dst.stat().st_size == src.stat().st_size:
+            return "skip"
+        stem, suffix = dst.stem, dst.suffix
+        n = 1
+        while True:
+            cand = dst.with_name(f"{stem} ({n}){suffix}")
+            if not cand.exists():
+                dst = cand
+                break
+            n += 1
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    if dst.exists() and dst.stat().st_size == src.stat().st_size:
+        os.unlink(src)
+        return "ok"
+    return "fehler"
