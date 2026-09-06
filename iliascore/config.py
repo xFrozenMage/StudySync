@@ -59,9 +59,21 @@ def migrate(cfg: dict) -> dict:
     if "fach" not in cfg or not isinstance(cfg["fach"], list):
         cfg["fach"] = []
         changed = True
+    if "kurse" not in cfg or not isinstance(cfg["kurse"], list):
+        cfg["kurse"] = []
     if changed:
         save_config(cfg)
     return cfg
+
+
+def save_kurse(cfg: dict, kurse: list) -> None:
+    """Speichert die geholte Kursliste als Offline-Snapshot in config.json."""
+    cfg["kurse"] = [{"id": int(c["id"]), "name": c["name"]} for c in kurse]
+    save_config(cfg)
+
+
+def get_kurse(cfg: dict) -> list[dict]:
+    return cfg.get("kurse", [])
 
 
 def find_fach(cfg: dict, fach_id=None, name=None) -> dict | None:
