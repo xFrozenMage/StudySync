@@ -627,7 +627,7 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             for fach in web_faecher:
                 print(f"[i] Web-Fach: {fach.get('name')} ({fach.get('link')})")
                 try:
-                    weblink.sync_fach(fach, Path(cfg["download_dir"]))
+                    weblink.sync_fach(fach, Path(cfg["download_dir"]), pw=pw)
                 except Exception as e:
                     print(f"[fehler] Web-Fach {fach.get('name')}: {e}")
         finally:

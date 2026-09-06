@@ -161,45 +161,43 @@ def _requesttoken_from_html(html: str) -> str:
     return m.group(1)
 
 
-def open_session(link: str) -> WebSession:
-    """Öffnet die Share-Seite Kopf-los und gibt eine Session zurück."""
-    import asyncio
+def open_session(link: str, pw=None) -> WebSession:
+    """Öffnet die Share-Seite Kopf-los und gibt eine Session zurück.
 
+    pw ist eine (offene) sync_playwright()-Instanz. Wenn nichts übergeben
+    wird, wird eine temporäre gestartet. Der Browser wird pro Aufruf
+    geschlossen; Session-Cookie + Requesttoken bleiben erhalten.
+    """
     token = _token_from(link)
     host = _host_from(link)
 
-    async def _fetch():
-        from playwright.async_api import async_playwright
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True)
-            context = await browser.new_context()
-            page = await context.new_page()
-            await page.goto(link, wait_until="load", timeout=90_000)
-            await page.wait_for_timeout(1500)
-            html = await page.content()
-            cookie = "; ".join(
-                f"{c['name']}={c['value']}"
-                for c in await context.cookies()
-                if c["name"] not in ("__Host-nc_sameSiteCookielax", "__Host-nc_sameSiteCookiestrict")
-            )
-            await browser.close()
-            return html, cookie
+    if pw is None:
+        # Temporäre Instanz, z.B. für Tests ohne laufende sync_playwright().
+        # Wichtig: mit eigenem Context-Manager schließen, sonst bleibt der
+        # interne asyncio-Loop hängen (Warnings beim Prozessende).
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as temp_pw:
+            return _open_with(pw=temp_pw, host=host, token=token, link=link)
+    return _open_with(pw=pw, host=host, token=token, link=link)
 
-    html, cookie = (None, None)
 
-    def _fetch_in_thread():
-        nonlocal html, cookie
-        html, cookie = asyncio.run(_fetch())
-
-    import threading
-    t = threading.Thread(target=_fetch_in_thread, daemon=True)
-    t.start()
-    t.join(timeout=120)
-    if html is None or cookie is None:
-        raise RuntimeError("Freie Seite konnte nicht geöffnet werden (Timeout).")
+def _open_with(pw, host: str, token: str, link: str) -> WebSession:
+    browser = pw.chromium.launch(headless=True)
+    try:
+        context = browser.new_context()
+        page = context.new_page()
+        page.goto(link, wait_until="load", timeout=90_000)
+        page.wait_for_timeout(1500)
+        html = page.content()
+        cookie = "; ".join(
+            f"{c['name']}={c['value']}"
+            for c in context.cookies()
+            if c["name"] not in ("__Host-nc_sameSiteCookielax", "__Host-nc_sameSiteCookiestrict")
+        )
+    finally:
+        browser.close()
 
     rt = _requesttoken_from_html(html)
-    # erste erreichbare PROPFIND-Antwort testen
     try:
         st, data, _ = _http(
             host, f"/public.php/dav/files/{token}/",
@@ -214,14 +212,14 @@ def open_session(link: str) -> WebSession:
     return WebSession(host, token, cookie, rt)
 
 
-def sync_fach(fach: dict, target_root: Path, on_file=None):
+def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     """Lädt alle Dateien eines Web-Fachs sortiert nach Ziel herunter."""
     from .organize import Sorter
 
     link = fach.get("link")
     if not link:
         raise ValueError("Web-Fach hat keinen Link.")
-    session = open_session(link)
+    session = open_session(link, pw=pw)
     sorter = Sorter(fach, target_root)
 
     baum = session.walk()
