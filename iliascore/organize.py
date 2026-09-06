@@ -42,6 +42,31 @@ def build_kind(fach: dict) -> dict:
     }
 
 
+def target_path(fach: dict, cdir: Path, folder_context: str, filename: str) -> Path:
+    """Finales Ziel einer Datei innerhalb des Kurs-Ordners (ohne Datei anzufassen)."""
+    text = f"{folder_context} {filename}".strip()
+    cat = classify.classify(text, fach.get("regeln") or {})
+    kind = build_kind(fach)
+    if cat == "uebung":
+        week = weekdetect.detect_week(text)
+        base = cdir / kind["uebung"]
+        if week:
+            return base / f"Woche {week:02d}" / filename
+        return base / filename
+    return cdir / kind[cat] / filename
+
+
+class Sorter:
+    """Berechnet das finale Ziel während des Downloads (für sync --faechtner)."""
+
+    def __init__(self, fach: dict, target_root: Path):
+        self.fach = fach
+        self.cdir = course_dir(target_root, fach)
+
+    def final_dest(self, folder_context: str, filename: str) -> Path:
+        return target_path(self.fach, self.cdir, folder_context, filename)
+
+
 def plan_file(fach: dict, src: Path, target_root: Path) -> Path | None:
     """Berechnet den Zielpfad für eine Quelle innerhalb des Kurs-Ordners."""
     cdir = course_dir(target_root, fach)
@@ -50,16 +75,7 @@ def plan_file(fach: dict, src: Path, target_root: Path) -> Path | None:
     except ValueError:
         return None
     folder = "" if rel.parent == Path(".") else rel.parent.as_posix()
-    text = f"{folder} {rel.name}"
-    cat = classify.classify(text, fach.get("regeln") or {})
-    kind = build_kind(fach)
-    if cat == "uebung":
-        week = weekdetect.detect_week(text)
-        base = cdir / kind["uebung"]
-        if week:
-            return base / f"Woche {week:02d}" / rel.name
-        return base / rel.name
-    return cdir / kind[cat] / rel.name
+    return target_path(fach, cdir, folder, rel.name)
 
 
 def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:

@@ -394,8 +394,12 @@ def get_pdf(opener, href: str) -> bytes | None:
         socket.setdefaulttimeout(old_timeout)
 
 
-def download_one(opener, href: str, name: str, target_dir: Path):
-    """Lädt genau eine Datei herunter (in eigenem Thread ausführbar)."""
+def download_one(opener, href: str, name: str, dest: Path):
+    """Lädt genau eine Datei herunter (in eigenem Thread ausführbar).
+
+    dest ist der Zielpfad INKLUSIVE Dateiname (ggf. mit Unterordner-Pfad).
+    Steht im Content-Disposition ein anderes Dateiname, wird dieser verwendet.
+    """
     try:
         meta, status, ctype = head_pdf(opener, href)
         disp = ""
@@ -407,12 +411,13 @@ def download_one(opener, href: str, name: str, target_dir: Path):
         if not (ctype.startswith("application/pdf") or sfx.lower() in (".pdf",)):
             print(f"  [überspringen] keine PDF: {cname or name} ({ctype or sfx or 'unbekannt'})", flush=True)
             return True
-        dest = target_dir / cname
+        dest = dest.with_name(cname)
         if not dest.suffix:
             dest = dest.with_suffix(".pdf")
         if dest.exists() and dest.stat().st_size > 0:
             print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
             return True
+        dest.parent.mkdir(parents=True, exist_ok=True)
         body = get_pdf(opener, href)
         if body is None:
             print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
@@ -425,7 +430,8 @@ def download_one(opener, href: str, name: str, target_dir: Path):
     return True
 
 
-def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int):
+def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int,
+                            sorter=None, folder_context: str = ""):
     if url in visited:
         return
     visited.add(url)
@@ -468,12 +474,14 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         if e["kind"] != "file":
             continue
         name = e["name"]
-        if target_dir and not target_dir.exists():
-            target_dir.mkdir(parents=True, exist_ok=True)
+        if sorter is not None:
+            dest = sorter.final_dest(folder_context, name)
+        else:
+            dest = target_dir / name
         q = queue.Queue()
         def worker():
             try:
-                r = download_one(opener, e["href"], name, target_dir)
+                r = download_one(opener, e["href"], name, dest)
                 q.put(("ok", r))
             except Exception as ex:
                 q.put(("err", str(ex)))
@@ -489,10 +497,17 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
     for e in entries:
         if e["kind"] not in ("folder", "course", "group"):
             continue
-        sub_dir = target_dir / e["name"]
+        if sorter is not None:
+            # Mit Sorter: Ordner nur als Klassifizierungs-Kontext, nicht als Zielordner
+            sub_dir = target_dir
+            sub_ctx = f"{folder_context} {e['name']}".strip()
+        else:
+            # Ohne Sorter: ILIAS-Struktur spiegeln (altes Verhalten)
+            sub_dir = target_dir / e["name"]
+            sub_ctx = ""
         sub_dir.mkdir(parents=True, exist_ok=True)
         sub_url = resolve_folder_url(e["href"])
-        download_item_recursive(page, sub_url, sub_dir, visited, depth + 1)
+        download_item_recursive(page, sub_url, sub_dir, visited, depth + 1, sorter, sub_ctx)
 
 
 def cmd_login(pw):
@@ -558,8 +573,47 @@ def cmd_select(pw):
     browser.close()
 
 
-def cmd_sync(pw, all_courses: bool):
+def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
+    """Lädt einen Kurs direkt sortiert (sorter-Modus) herunter."""
+    import iliascore.organize as org
+
+    target_root = Path(os.path.expanduser(cfg["download_dir"]))
+    sorter = org.Sorter(fach, target_root)
+    print(f"\n=== Fach: {course['name']} ===")
+    download_item_recursive(
+        page, course["url"], sorter.cdir, visited=set(), depth=0,
+        sorter=sorter, folder_context="",
+    )
+
+
+def cmd_sync(pw, all_courses: bool, faechtner: bool = False):
     cfg = load_config()
+
+    if faechtner:
+        browser, context, page = ensure_logged_in(pw)
+        faecher = cfg.get("fach", [])
+        if not faecher:
+            print("[!] Keine Fächer konfiguriert (run.py fach add --id ... --name ...).")
+            context.close()
+            browser.close()
+            return
+        all_courses_list = get_courses(page)
+        by_id = {c["id"]: c for c in all_courses_list}
+        print(f"[i] {len(faecher)} Fach/Fächer werden sortiert heruntergeladen nach: {cfg['download_dir']}")
+        for fach in faecher:
+            course = by_id.get(int(fach["id"]))
+            if course is None:
+                print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
+                continue
+            try:
+                download_course_sorted(page, course, fach, cfg)
+            except Exception as e:
+                print(f"[fehler] Fach {course.get('name')}: {e}")
+        context.close()
+        browser.close()
+        print("\nFertig.")
+        return
+
     if all_courses:
         cfg["selected_courses"] = []
     browser, context, page = ensure_logged_in(pw)
@@ -720,6 +774,8 @@ def main():
     sub.add_parser("select", help="Kurse interaktiv auswählen")
     sp_sync = sub.add_parser("sync", help="Ausgewählte Kurse herunterladen")
     sp_sync.add_argument("--all", action="store_true", help="Alle Kurse laden")
+    sp_sync.add_argument("--faechtner", action="store_true",
+                         help="Fächer aus config.json laden und direkt sortiert speichern")
 
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
@@ -765,7 +821,7 @@ def main():
         elif args.cmd == "select":
             cmd_select(pw)
         elif args.cmd == "sync":
-            cmd_sync(pw, args.all)
+            cmd_sync(pw, args.all, args.faechtner)
 
 
 if __name__ == "__main__":
