@@ -1,0 +1,132 @@
+import SwiftUI
+
+struct FachDetailView: View {
+    @EnvironmentObject var model: AppModel
+    let fach: Fach
+
+    @State private var folieWoerter: [String] = []
+    @State private var uebungWoerter: [String] = []
+    @State private var ausschlussWoerter: [String] = []
+    @State private var plan: [String: String] = [:]
+    @State private var syncZeilen: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(fach.name)
+                    .font(.title2.bold())
+                Text("ID \(fach.id)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Entfernen", role: .destructive) {
+                    model.runFach(["fach", "remove", "--name", fach.name])
+                }
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    abschnitt("Stichworte für Folien") {
+                        RegelChips(woerter: $folieWoerter)
+                    }
+                    abschnitt("Stichworte für Übungen") {
+                        RegelChips(woerter: $uebungWoerter)
+                    }
+                    abschnitt("Ausschluss (kommen nach Sonstiges/)") {
+                        RegelChips(woerter: $ausschlussWoerter)
+                    }
+                    abschnitt("Sync-Zeitplan") {
+                        PlanEditor(plan: $plan)
+                    }
+                    abschnitt("Synchronisation") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Button {
+                                    sync()
+                                } label: {
+                                    if model.syncRunning {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Text("Jetzt synchen")
+                                    }
+                                }
+                                .disabled(model.syncRunning)
+                                .buttonStyle(.borderedProminent)
+                                Text("Lädt das Fach herunter und sortiert es nach den Regeln.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if sycLogNotEmpty {
+                                ScrollView {
+                                    Text(syncLogText)
+                                        .font(.system(.footnote, design: .monospaced))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .frame(maxHeight: 200)
+                                .background(Color(nsColor: .textBackgroundColor))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .padding(20)
+        .onAppear {
+            folieWoerter = fach.regeln.folie
+            uebungWoerter = fach.regeln.uebung
+            ausschlussWoerter = fach.regeln.ausschluss
+            plan = fach.plan
+        }
+        .onChange(of: fach) { _, _ in
+            folieWoerter = fach.regeln.folie
+            uebungWoerter = fach.regeln.uebung
+            ausschlussWoerter = fach.regeln.ausschluss
+            plan = fach.plan
+        }
+        .onDisappear {
+            speichern()
+        }
+    }
+
+    private var sycLogNotEmpty: Bool { syncZeilen.count > 1 }
+    private var syncLogText: String { syncZeilen.joined(separator: "\n") }
+
+    private func abschnitt<Content: View>(_ titel: String, @ViewBuilder inhalt: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(titel).font(.headline)
+            inhalt()
+        }
+    }
+
+    private func speichern() {
+        let args = [
+            "fach", "set-regeln", "--name", fach.name,
+            "--folie", folieWoerter.joined(separator: ", "),
+            "--uebung", uebungWoerter.joined(separator: ", "),
+            "--ausschluss", ausschlussWoerter.joined(separator: ", "),
+        ]
+        model.runFach(args) {
+            speicherePlan()
+        }
+    }
+
+    private func speicherePlan() {
+        var args = ["fach", "set-plan", "--name", fach.name]
+        for (tag, zeit) in plan {
+            args += ["--\(tag)", zeit]
+        }
+        model.runFach(args)
+    }
+
+    private func sync() {
+        // Erst Regeln/Plan speichern, dann dieses Fach synchronisieren
+        let name = fach.name
+        speichern()
+        syncZeilen = []
+        model.syncFach(name, onLine: { zeile in
+            syncZeilen.append(zeile)
+        }, completion: {})
+    }
+}

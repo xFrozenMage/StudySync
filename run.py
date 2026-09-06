@@ -586,7 +586,7 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
     )
 
 
-def cmd_sync(pw, all_courses: bool, faechtner: bool = False):
+def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_name: str | None = None):
     cfg = load_config()
 
     if faechtner:
@@ -597,6 +597,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False):
             context.close()
             browser.close()
             return
+        if not args.fach:
+            pass
+        else:
+            import iliascore.organize as _org
+            faecher = [f for f in faecher if f.get("name") == args.fach or _org.sanitize(f.get("name", "")) == args.fach]
         all_courses_list = get_courses(page)
         by_id = {c["id"]: c for c in all_courses_list}
         print(f"[i] {len(faecher)} Fach/Fächer werden sortiert heruntergeladen nach: {cfg['download_dir']}")
@@ -792,6 +797,7 @@ def main():
     sp_sync.add_argument("--all", action="store_true", help="Alle Kurse laden")
     sp_sync.add_argument("--faechtner", action="store_true",
                          help="Fächer aus config.json laden und direkt sortiert speichern")
+    sp_sync.add_argument("--fach", help="Nur dieses Fach synchen (mit --faechtner)")
 
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
@@ -839,7 +845,7 @@ def main():
         elif args.cmd == "select":
             cmd_select(pw)
         elif args.cmd == "sync":
-            cmd_sync(pw, args.all, args.faechtner)
+            cmd_sync(pw, args.all, args.faechtner, args.fach)
 
 
 if __name__ == "__main__":
