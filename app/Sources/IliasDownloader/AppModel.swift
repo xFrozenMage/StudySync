@@ -62,11 +62,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func syncFach(_ name: String, onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
+    func syncFach(id: Int, onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
         syncRunning = true
         Task {
             do {
-                try await engine.runAsync(["sync", "--faechtner", "--fach", name], onLine: onLine)
+                try await engine.runAsync(["sync", "--faechtner", "--fach-id", "\(id)"], onLine: onLine)
             } catch {
                 errorMessage = error.localizedDescription
             }

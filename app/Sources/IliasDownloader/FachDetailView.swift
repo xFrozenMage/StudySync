@@ -121,11 +121,11 @@ struct FachDetailView: View {
     }
 
     private func sync() {
-        // Erst Regeln/Plan speichern, dann dieses Fach synchronisieren
-        let name = fach.name
+        // Erst Regeln/Plan speichern, dann dieses Fach über die ID synchronisieren
+        let id = fach.id
         speichern()
         syncZeilen = []
-        model.syncFach(name, onLine: { zeile in
+        model.syncFach(id: id, onLine: { zeile in
             syncZeilen.append(zeile)
         }, completion: {})
     }

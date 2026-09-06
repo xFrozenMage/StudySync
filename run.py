@@ -586,29 +586,7 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
     )
 
 
-def fach_matches(fach: dict, fach_name: str) -> bool:
-    """Tolerantes Matching: exakt, Teilstring, Wort-Präfix, römische Ziffern -> Zahl."""
-    import re
-
-    def _norm(s: str) -> str:
-        s = s.lower()
-        s = s.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
-        s = re.sub(r"\b(i{1,3}|iv|vi{0,3})\b", lambda m: str({"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8}.get(m.group(1), 0)), s)
-        s = re.sub(r"[^a-z0-9]", " ", s)
-        return " ".join(s.split())
-
-    norm = _norm(fach.get("name", ""))
-    key = _norm(fach_name)
-    if key in norm or norm in key:
-        return True
-    key_words = key.split()
-    norm_words = norm.split()
-    if key_words and all(any(k == n or n.startswith(k) or k.startswith(n) for n in norm_words) for k in key_words):
-        return True
-    return False
-
-
-def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_name: str | None = None):
+def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None):
     cfg = load_config()
 
     if faechtner:
@@ -619,11 +597,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_name: str | No
             context.close()
             browser.close()
             return
-        if fach_name:
-            faecher = [f for f in faecher if fach_matches(f, fach_name)]
+        if fach_id is not None:
+            faecher = [f for f in faecher if int(f.get("id", 0)) == int(fach_id)]
             if not faecher:
-                namen = ", ".join(f.get("name", "?") for f in cfg.get("fach", []))
-                print(f"[!] Kein Fach passt zu '{fach_name}'. Konfiguriert: {namen}")
+                ids = ", ".join(str(f.get("id")) for f in cfg.get("fach", []))
+                print(f"[!] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
                 context.close()
                 browser.close()
                 return
@@ -822,7 +800,7 @@ def main():
     sp_sync.add_argument("--all", action="store_true", help="Alle Kurse laden")
     sp_sync.add_argument("--faechtner", action="store_true",
                          help="Fächer aus config.json laden und direkt sortiert speichern")
-    sp_sync.add_argument("--fach", help="Nur dieses Fach synchen (mit --faechtner)")
+    sp_sync.add_argument("--fach-id", type=int, help="Nur das Fach mit dieser ID synchen (mit --faechtner)")
 
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
@@ -870,7 +848,7 @@ def main():
         elif args.cmd == "select":
             cmd_select(pw)
         elif args.cmd == "sync":
-            cmd_sync(pw, args.all, args.faechtner, args.fach)
+            cmd_sync(pw, args.all, args.faechtner, args.fach_id)
 
 
 if __name__ == "__main__":
