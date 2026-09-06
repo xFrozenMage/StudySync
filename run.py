@@ -435,6 +435,15 @@ def download_one(opener, href: str, name: str, dest: Path):
     Ordner (Woche/Folien) dauerhaft überein.
     """
     try:
+        # Schneller Skip: existiert die Datei lokal schon, brauchen wir keinen
+        # HEAD-Request an den Server (der wäre sonst pro vorhandener Datei
+        # ein unnötiger Roundtrip).
+        dest = dest.with_name(sanitize(name))
+        if not dest.suffix:
+            dest = dest.with_suffix(".pdf")
+        if _is_valid_pdf(dest):
+            print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
+            return True
         meta, status, ctype = head_pdf(opener, href)
         disp = ""
         if "filename=" in meta:
@@ -473,6 +482,22 @@ def download_one(opener, href: str, name: str, dest: Path):
     return True
 
 
+def wait_for_container_items(page, timeout: float = 3.0) -> None:
+    """Wartet, bis ILIAS-Objektzeilen gerendert sind – bricht ab, sobald sie da sind.
+
+    Ersetzt den früheren Fix-Wait (2,5 s pro Seite): leere bzw. sofort gerenderte
+    Seiten werden nicht mehr künstlich ausgebremst.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if page.locator(".il_ContainerItemTitle").count() > 0:
+                return
+        except Exception:
+            return
+        page.wait_for_timeout(150)
+
+
 def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int,
                             sorter=None, folder_context: str = ""):
     if url in visited:
@@ -483,7 +508,7 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
     if not goto_with_retry(page, url):
         print(f"  [fehler] Seite nicht ladbar: {url}")
         return
-    page.wait_for_timeout(2500)
+    wait_for_container_items(page)
 
     # Alle Kopfzeilen in EINEM DOM-Pass einsammeln (viel schneller als viele Locator-Aufrufe)
     raw = page.eval_on_selector_all(
