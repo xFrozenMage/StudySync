@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UserNotifications
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -8,6 +9,8 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var syncRunning = false
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
+    /// Steigt nach jeder Bestätigung/Vorschlags-Aktion – FachDetailView lädt dann neu.
+    @Published var abgabenRevision = 0
 
     let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
@@ -28,6 +31,111 @@ final class AppModel: ObservableObject {
         leseAutoState()
         startAutoTimer()
         aktualisiereAutoInfo()
+        Benachrichtigung.actionHandler = { [weak self] response in
+            Task { @MainActor in
+                self?.verarbeiteAbgabenAktion(response)
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            self.vorschlageTermineFuerAlleFaecher()
+        }
+    }
+
+    /// Scannt beim Start alle Fächer und schlägt unbestätigte Abgabetermine einmalig
+    /// per Benachrichtigung mit "In Erinnerungen"-Aktion vor.
+    private func vorschlageTermineFuerAlleFaecher() {
+        let engine = self.engine
+        let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
+        let faecher = self.faecher
+        Task.detached(priority: .utility) {
+            var vorschlaege: [(fach: Fach, termine: [Abgabetermin])] = []
+            for fach in faecher {
+                let fachOrdner = fachOrdnerFuer(fach, engine: engine)
+                let termine = TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
+                let bestaetigt = speicher.bestaetigteQuellen(fachId: fach.id)
+                let offen = termine.filter { !bestaetigt.contains($0.quelle) }
+                guard !offen.isEmpty else { continue }
+                let fp = speicher.vorschlagsFingerprint(fachId: fach.id, termine: termine)
+                guard speicher.markiereVorgeschlagen(fachId: fach.id, fingerprint: fp) else { continue }
+                vorschlaege.append((fach, offen))
+            }
+            for (fach, offen) in vorschlaege {
+                let zeilen = offen.prefix(4).map { "• \($0.titel)" }.joined(separator: "\n")
+                let mehr = offen.count > 4 ? "\n… und \(offen.count - 4) weitere" : ""
+                Benachrichtigung.sendeAbgabenVorschlag(
+                    titel: "Abgabetermine gefunden",
+                    body: "\(fach.name):\n\(zeilen)\(mehr)",
+                    fachId: fach.id,
+                    quellen: offen.map { $0.quelle }
+                )
+            }
+        }
+    }
+
+    // MARK: - Abgabetermin-Vorschläge (aus Notification-Aktion / App)
+
+    private func verarbeiteAbgabenAktion(_ response: UNNotificationResponse) {
+        guard response.notification.request.content.categoryIdentifier == "ABGABEN" else { return }
+        if response.actionIdentifier == "BESTAETIGEN" {
+            let info = response.notification.request.content.userInfo
+            if let fachId = info["fachId"] as? Int,
+               let quellen = info["quellen"] as? [String] {
+                bestaetigeAbgaben(fachId: fachId, quellen: quellen)
+            }
+        }
+    }
+
+    func bestaetigeAbgaben(fachId: Int, quellen: [String]) {
+        let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
+        let ordner = fachOrdner(fachId: fachId)
+        let name = faecher.first { $0.id == fachId }?.name ?? "Fach \(fachId)"
+        let uebungen = ordner.appendingPathComponent("Uebungen")
+        var termine = TerminExtraktor.extrahiereUebungen(in: uebungen)
+        var betroffen = termine.filter { quellen.contains($0.quelle) }
+        if betroffen.isEmpty {
+            // Fallback: evtl. liegt der Ordner direkt anders – ganzes Fach durchsuchen.
+            termine = TerminExtraktor.extrahiereUebungen(in: ordner)
+            betroffen = termine.filter { quellen.contains($0.quelle) }
+        }
+        if betroffen.isEmpty {
+            // Ohne erkennbaren Termin nur als "bestätigt" merken (kein Reminder möglich).
+            for q in quellen { speicher.markiereBestaetigt(fachId: fachId, quelle: q) }
+        }
+        for termin in betroffen {
+            speicher.markiereBestaetigt(fachId: fachId, quelle: termin.quelle)
+            ErinnerungenStore.shared.bestaetige(
+                termin: termin,
+                fachName: name,
+                hinweisDatum: "\(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")"
+            )
+        }
+        abgabenRevision += 1
+    }
+
+    private func fachOrdner(fachId: Int) -> URL {
+        guard let fach = faecher.first(where: { $0.id == fachId }) else {
+            return engine.projectDir.appendingPathComponent("downloads")
+        }
+        if let pfad = fach.pfad, !pfad.isEmpty {
+            return URL(fileURLWithPath: pfad)
+        }
+        let base: URL
+        if let cfg = try? engine.loadConfig() {
+            base = URL(fileURLWithPath: cfg.download_dir)
+        } else {
+            base = engine.projectDir.appendingPathComponent("downloads")
+        }
+        return base.appendingPathComponent(sanitize(fach.name))
+    }
+
+    private func sanitize(_ name: String) -> String {
+        var s = name
+        for ch in "\\/:*?\"<>|" {
+            s = s.replacingOccurrences(of: String(ch), with: "_")
+        }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "kurs" : t
     }
 
     // MARK: - Deployment / Rebuild
@@ -224,4 +332,27 @@ final class AppModel: ObservableObject {
         let m = besten.minuteOfDay % 60
         autoSyncInfo = String(format: "Nächster automatischer Sync: %@ %02d:%02d", tagKurz, h, m)
     }
+}
+
+/// Datei-Funktion (nicht MainActor-gebunden) für den Fach-Zielordner.
+private func fachOrdnerFuer(_ fach: Fach, engine: EngineClient) -> URL {
+    if let pfad = fach.pfad, !pfad.isEmpty {
+        return URL(fileURLWithPath: pfad)
+    }
+    let base: URL
+    if let cfg = try? engine.loadConfig() {
+        base = URL(fileURLWithPath: cfg.download_dir)
+    } else {
+        base = engine.projectDir.appendingPathComponent("downloads")
+    }
+    return base.appendingPathComponent(dateiNameSafe(fach.name))
+}
+
+private func dateiNameSafe(_ name: String) -> String {
+    var s = name
+    for ch in "\\/:*?\"<>|" {
+        s = s.replacingOccurrences(of: String(ch), with: "_")
+    }
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    return t.isEmpty ? "kurs" : t
 }

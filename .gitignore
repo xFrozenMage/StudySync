@@ -12,4 +12,7 @@ __pycache__/
 # Automatischer Sync
 .autosync_ausgefuehrt.json
 logs/
+
+# Abgabetermin-Bestätigungen / Vorschläge
+.abgaben_bestaetigt.json
 AppIcon.icns

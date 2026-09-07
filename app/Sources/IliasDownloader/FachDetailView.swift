@@ -15,8 +15,9 @@ struct FachDetailView: View {
     @State private var suchTreffer: [SuchTreffer] = []
     @State private var suchSuche: String?
     @State private var suchtLaeuft = false
-    @State private var zeigeSuchErgebnisse = false
-    @State private var debounceTask: Task<Void, Never>?
+    @State private var zeigeSuchPopover = false
+    @State private var abgaben: [Abgabetermin] = []
+    @State private var abgabenBestaetigt: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -39,27 +40,16 @@ struct FachDetailView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 200)
                         .onSubmit { starteSuche() }
-                        .onChange(of: sucheText) { _, neu in
-                            debounceTask?.cancel()
-                            let text = neu.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !text.isEmpty else {
-                                suchTreffer = []
-                                suchSuche = nil
-                                zeigeSuchErgebnisse = false
-                                return
-                            }
-                            debounceTask = Task {
-                                try? await Task.sleep(nanoseconds: 450_000_000)
-                                if !Task.isCancelled {
-                                    starteSuche(text)
-                                }
-                            }
-                        }
                     if suchtLaeuft {
                         ProgressView().controlSize(.small)
                     }
                 }
-                .help("Durchsucht Dateinamen und PDF-Inhalte des Faches")
+                .help("Suche startet mit Enter; durchsucht Dateinamen und PDF-Inhalte des Faches")
+                .popover(isPresented: $zeigeSuchPopover, arrowEdge: .bottom) {
+                    if let suchbegriff = suchSuche {
+                        FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
+                    }
+                }
                 Button("Entfernen", role: .destructive) {
                     model.runFach(["fach", "remove", "--name", fach.name])
                 }
@@ -139,6 +129,9 @@ struct FachDetailView: View {
                             }
                         }
                     }
+                    abschnitt("Nächste Abgaben") {
+                        abgabenInhalt
+                    }
                 }
                 .padding(20)
             }
@@ -149,6 +142,7 @@ struct FachDetailView: View {
             uebungWoerter = fach.regeln.uebung
             ausschlussWoerter = fach.regeln.ausschluss
             plan = fach.plan
+            ladeAbgaben()
         }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
@@ -161,14 +155,13 @@ struct FachDetailView: View {
             uebungWoerter = fach.regeln.uebung
             ausschlussWoerter = fach.regeln.ausschluss
             plan = fach.plan
+            ladeAbgaben()
+        }
+        .onChange(of: model.abgabenRevision) { _, _ in
+            ladeAbgaben()
         }
         .onDisappear {
             speichern()
-        }
-        .sheet(isPresented: $zeigeSuchErgebnisse) {
-            if let suchbegriff = suchSuche {
-                FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
-            }
         }
     }
 
@@ -207,9 +200,13 @@ struct FachDetailView: View {
 
     private func starteSuche(_ text: String? = nil) {
         let begriff = (text ?? sucheText).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !begriff.isEmpty else { return }
+        guard !begriff.isEmpty else {
+            zeigeSuchPopover = false
+            return
+        }
         suchSuche = begriff
         suchtLaeuft = true
+        zeigeSuchPopover = true
         let ordner = fachOrdner()
         Task {
             let ergebnisse = await Task.detached(priority: .userInitiated) {
@@ -217,8 +214,101 @@ struct FachDetailView: View {
             }.value
             suchTreffer = ergebnisse
             suchtLaeuft = false
-            zeigeSuchErgebnisse = true
         }
+    }
+
+    // MARK: - Abgabetermine
+
+    @ViewBuilder
+    private var abgabenInhalt: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if abgaben.isEmpty {
+                Text("Keine Abgabetermine erkannt (durchsucht Uebungen/ der Downloads).")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(abgaben) { termin in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: abgabenBestaetigt.contains(termin.quelle) ? "checkmark.circle.fill" : "clock.badge.exclamationmark")
+                            .foregroundStyle(abgabenBestaetigt.contains(termin.quelle) ? Color.green : Color.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(termin.titel)
+                                .font(.body)
+                            Text(termin.quelle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if let hinweis = termin.hinweis, !abgabenBestaetigt.contains(termin.quelle) {
+                                Text("⚠ \(hinweis)")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        Spacer()
+                        if abgabenBestaetigt.contains(termin.quelle) {
+                            Text("In Erinnerungen")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Button("Bestätigen", action: { bestaetigeAbgabe(termin) })
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                Button {
+                    ErinnerungenStore.shared.oeffneErinnerungen()
+                } label: {
+                    Label("Erinnerungen öffnen", systemImage: "arrow.up.right")
+                }
+                .padding(.top, 4)
+            }
+            Text("Erkannte Termine nach jedem Sync. „Bestätigen“ legt eine Erinnerung an.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func ladeAbgaben() {
+        let id = fach.id
+        let ordner = fachOrdner().appendingPathComponent("Uebungen")
+        let speicher = AbgabenSpeicher(projektDir: model.engine.projectDir)
+        Task {
+            let ergebnisse = await Task.detached(priority: .userInitiated) {
+                TerminExtraktor.extrahiereUebungen(in: ordner)
+            }.value
+            abgaben = ergebnisse
+            abgabenBestaetigt = speicher.bestaetigteQuellen(fachId: id)
+            sendeAbgabeVorschlaegeWennNeu(speicher: speicher, termine: ergebnisse)
+        }
+    }
+
+    /// Benachrichtigt einmalig über neue, noch unbestätigte Termine (mit „In Erinnerungen“-Aktion).
+    private func sendeAbgabeVorschlaegeWennNeu(speicher: AbgabenSpeicher, termine: [Abgabetermin]) {
+        let offen = termine.filter { !abgabenBestaetigt.contains($0.quelle) }
+        guard !offen.isEmpty else { return }
+        let fingerprint = speicher.vorschlagsFingerprint(fachId: fach.id, termine: termine)
+        guard speicher.markiereVorgeschlagen(fachId: fach.id, fingerprint: fingerprint) else { return }
+        let quellen = offen.map { $0.quelle }
+        let zeilen = offen.prefix(4).map { "• \($0.titel)" }.joined(separator: "\n")
+        let mehr = offen.count > 4 ? "\n… und \(offen.count - 4) weitere" : ""
+        Benachrichtigung.sendeAbgabenVorschlag(
+            titel: "Abgabetermine gefunden",
+            body: "\(fach.name):\n\(zeilen)\(mehr)",
+            fachId: fach.id,
+            quellen: quellen
+        )
+    }
+
+    private func bestaetigeAbgabe(_ termin: Abgabetermin) {
+        abgabenBestaetigt.insert(termin.quelle)
+        let speicher = AbgabenSpeicher(projektDir: model.engine.projectDir)
+        speicher.markiereBestaetigt(fachId: fach.id, quelle: termin.quelle)
+        ErinnerungenStore.shared.bestaetige(
+            termin: termin,
+            fachName: fach.name,
+            hinweisDatum: "\(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")"
+        )
+        model.abgabenRevision += 1
     }
 
     private func abschnitt<Content: View>(_ titel: String, @ViewBuilder inhalt: () -> Content) -> some View {
@@ -256,7 +346,9 @@ struct FachDetailView: View {
         speichern {
             self.model.syncFach(id: id, onLine: { zeile in
                 syncZeilen.append(zeile)
-            }, completion: {})
+            }, completion: {
+                self.ladeAbgaben()
+            })
         }
     }
 }
