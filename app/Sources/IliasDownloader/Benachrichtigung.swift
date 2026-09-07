@@ -15,13 +15,13 @@ enum Benachrichtigung {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// Kategorie mit "In Erinnerungen"-Aktion für Abgabetermin-Vorschläge.
+    /// Kategorie mit "Hinzufügen"/"Löschen" für Abgabetermin-Vorschläge.
     static func registriereKategorien() {
-        let bestaetigen = UNNotificationAction(identifier: "BESTAETIGEN", title: "In Erinnerungen")
-        let ignorieren = UNNotificationAction(identifier: "IGNORIEREN", title: "Ignorieren", options: [.destructive])
+        let hinzufuegen = UNNotificationAction(identifier: "HINZUFUEGEN", title: "Hinzufügen")
+        let loeschen = UNNotificationAction(identifier: "LOESCHEN", title: "Löschen", options: [.destructive])
         let kategorie = UNNotificationCategory(
             identifier: "ABGABEN",
-            actions: [bestaetigen, ignorieren],
+            actions: [hinzufuegen, loeschen],
             intentIdentifiers: [],
             options: []
         )
@@ -36,16 +36,19 @@ enum Benachrichtigung {
         }
     }
 
-    /// Vorschlag mit "In Erinnerungen"-Aktion (immer über das Notification Center,
-    /// damit die Taste funktioniert). Auch im Vordergrund landen die Buttons dann
-    /// in der Mitteilungszentrale; zusätzlich zeigt die Detailansicht sie an.
-    static func sendeAbgabenVorschlag(titel: String, body: String, fachId: Int, quellen: [String]) {
+    /// Vorschlag für EINE Abgabe mit "Hinzufügen"/"Löschen" (immer über das
+    /// Notification Center, damit die Aktionen funktionieren).
+    static func sendeAbgabenVorschlag(fach: Fach, termin: Abgabetermin) {
         let content = UNMutableNotificationContent()
-        content.title = titel
+        content.title = "Neue Abgabe: \(fach.name)"
+        var body = "\(termin.titel)"
+        if let hinweis = termin.hinweis {
+            body += "\n⚠ \(hinweis)"
+        }
         content.body = body
         content.sound = .default
         content.categoryIdentifier = "ABGABEN"
-        content.userInfo = ["fachId": fachId, "quellen": quellen]
+        content.userInfo = ["fachId": fach.id, "quelle": termin.quelle]
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
     }

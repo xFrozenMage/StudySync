@@ -9,8 +9,6 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var syncRunning = false
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
-    /// Steigt nach jeder Bestätigung/Vorschlags-Aktion – FachDetailView lädt dann neu.
-    @Published var abgabenRevision = 0
 
     let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
@@ -42,75 +40,62 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Scannt beim Start alle Fächer und schlägt unbestätigte Abgabetermine einmalig
-    /// per Benachrichtigung mit "In Erinnerungen"-Aktion vor.
+    /// Scannt beim Start alle Fächer und schlägt neue Abgabetermine per Benachrichtigung vor.
     private func vorschlageTermineFuerAlleFaecher() {
         let engine = self.engine
         let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
         let faecher = self.faecher
         Task.detached(priority: .utility) {
-            var vorschlaege: [(fach: Fach, termine: [Abgabetermin])] = []
             for fach in faecher {
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
                 let termine = TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
-                let bestaetigt = speicher.bestaetigteQuellen(fachId: fach.id)
-                let offen = termine.filter { !bestaetigt.contains($0.quelle) }
-                guard !offen.isEmpty else { continue }
-                let fp = speicher.vorschlagsFingerprint(fachId: fach.id, termine: termine)
-                guard speicher.markiereVorgeschlagen(fachId: fach.id, fingerprint: fp) else { continue }
-                vorschlaege.append((fach, offen))
-            }
-            for (fach, offen) in vorschlaege {
-                let zeilen = offen.prefix(4).map { "• \($0.titel)" }.joined(separator: "\n")
-                let mehr = offen.count > 4 ? "\n… und \(offen.count - 4) weitere" : ""
-                Benachrichtigung.sendeAbgabenVorschlag(
-                    titel: "Abgabetermine gefunden",
-                    body: "\(fach.name):\n\(zeilen)\(mehr)",
-                    fachId: fach.id,
-                    quellen: offen.map { $0.quelle }
-                )
+                Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
             }
         }
     }
 
-    // MARK: - Abgabetermin-Vorschläge (aus Notification-Aktion / App)
+    /// Benachrichtigt für jede noch nicht erledigte Abgabe genau einmal.
+    /// (wird vom Start-Scan und nach jedem Sync aufgerufen)
+    nonisolated static func stelleNeueVorschlaegeZu(fach: Fach, termine: [Abgabetermin], speicher: AbgabenSpeicher) {
+        for termin in speicher.ausstehende(fachId: fach.id, termine: termine) {
+            guard speicher.markiereVorgeschlagen(fachId: fach.id, quelle: termin.quelle) else { continue }
+            Benachrichtigung.sendeAbgabenVorschlag(fach: fach, termin: termin)
+        }
+    }
+
+    // MARK: - Abgabetermin-Aktionen (aus Notification)
 
     private func verarbeiteAbgabenAktion(_ response: UNNotificationResponse) {
         guard response.notification.request.content.categoryIdentifier == "ABGABEN" else { return }
-        if response.actionIdentifier == "BESTAETIGEN" {
-            let info = response.notification.request.content.userInfo
-            if let fachId = info["fachId"] as? Int,
-               let quellen = info["quellen"] as? [String] {
-                bestaetigeAbgaben(fachId: fachId, quellen: quellen)
-            }
+        let info = response.notification.request.content.userInfo
+        guard let fachId = info["fachId"] as? Int,
+              let quelle = info["quelle"] as? String else { return }
+        let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
+        switch response.actionIdentifier {
+        case "HINZUFUEGEN":
+            hinzufuegenReminder(fachId: fachId, quelle: quelle, speicher: speicher)
+        case "LOESCHEN":
+            speicher.markiereVerworfen(fachId: fachId, quelle: quelle)
+        default:
+            break
         }
     }
 
-    func bestaetigeAbgaben(fachId: Int, quellen: [String]) {
-        let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
-        let ordner = fachOrdner(fachId: fachId)
+    /// Legt die Erinnerung an und öffnet die Erinnerungen-App (typisches Fenster).
+    private func hinzufuegenReminder(fachId: Int, quelle: String, speicher: AbgabenSpeicher) {
         let name = faecher.first { $0.id == fachId }?.name ?? "Fach \(fachId)"
-        let uebungen = ordner.appendingPathComponent("Uebungen")
-        var termine = TerminExtraktor.extrahiereUebungen(in: uebungen)
-        var betroffen = termine.filter { quellen.contains($0.quelle) }
-        if betroffen.isEmpty {
-            // Fallback: evtl. liegt der Ordner direkt anders – ganzes Fach durchsuchen.
-            termine = TerminExtraktor.extrahiereUebungen(in: ordner)
-            betroffen = termine.filter { quellen.contains($0.quelle) }
-        }
-        if betroffen.isEmpty {
-            // Ohne erkennbaren Termin nur als "bestätigt" merken (kein Reminder möglich).
-            for q in quellen { speicher.markiereBestaetigt(fachId: fachId, quelle: q) }
-        }
-        for termin in betroffen {
-            speicher.markiereBestaetigt(fachId: fachId, quelle: termin.quelle)
+        let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
+        let termin = TerminExtraktor.extrahiereUebungen(in: uebungen)
+            .first(where: { $0.quelle == quelle })
+        if let termin {
             ErinnerungenStore.shared.bestaetige(
                 termin: termin,
                 fachName: name,
                 hinweisDatum: "\(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")"
             )
         }
-        abgabenRevision += 1
+        speicher.markiereBestaetigt(fachId: fachId, quelle: quelle)
+        ErinnerungenStore.shared.oeffneErinnerungen()
     }
 
     private func fachOrdner(fachId: Int) -> URL {
@@ -225,10 +210,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Nach einem Sync: frische Übungsblätter scannen und bei neuen, noch unbestätigten
-    /// Abgabeterminen benachrichtigen (Fingerprint-Dedupe: nur bei Änderung).
+    /// Nach einem Sync: frische Übungsblätter scannen und neue Abgabetermine benachrichtigen.
     private func benachrichtigeBeiNeuenAbgaben(fuer faecher: [Fach]) {
-        for fach in faecher { benachrichtigeBeiNeuenAbgaben(fach: fach) }
+        let engine = engine
+        let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
+        Task.detached(priority: .utility) {
+            for fach in faecher {
+                let fachOrdner = fachOrdnerFuer(fach, engine: engine)
+                let termine = TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
+                Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
+            }
+        }
     }
 
     private func benachrichtigeBeiNeuenAbgaben(fach: Fach) {
@@ -237,19 +229,7 @@ final class AppModel: ObservableObject {
         let ordner = fachOrdnerFuer(fach, engine: engine).appendingPathComponent("Uebungen")
         Task.detached(priority: .utility) {
             let termine = TerminExtraktor.extrahiereUebungen(in: ordner)
-            let bestaetigt = speicher.bestaetigteQuellen(fachId: fach.id)
-            let offen = termine.filter { !bestaetigt.contains($0.quelle) }
-            guard !offen.isEmpty else { return }
-            let fingerprint = speicher.vorschlagsFingerprint(fachId: fach.id, termine: termine)
-            guard speicher.markiereVorgeschlagen(fachId: fach.id, fingerprint: fingerprint) else { return }
-            let zeilen = offen.prefix(4).map { "• \($0.titel)" }.joined(separator: "\n")
-            let mehr = offen.count > 4 ? "\n… und \(offen.count - 4) weitere" : ""
-            Benachrichtigung.sendeAbgabenVorschlag(
-                titel: "Abgabetermine gefunden",
-                body: "\(fach.name):\n\(zeilen)\(mehr)",
-                fachId: fach.id,
-                quellen: offen.map { $0.quelle }
-            )
+            Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
         }
     }
 
