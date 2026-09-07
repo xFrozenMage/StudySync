@@ -56,6 +56,14 @@ enum Benachrichtigung {
         }
     }
 
+    /// Bricht das Wieder-Herstellen sichtbarer Vorschläge ab (z.B. wenn der
+    /// Nutzer "Abgabetermine vorschlagen" in den Einstellungen ausschaltet).
+    static func stoppePersistenz() {
+        beobachtete.removeAll()
+        reAddTask?.cancel()
+        reAddTask = nil
+    }
+
     static func logg(_ s: String) {
         guard let p = logPfad else { return }
         let zeile = "[\(Date())] \(s)\n"

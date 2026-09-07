@@ -17,11 +17,11 @@ struct EngineClient {
     var runPy: URL { projectDir.appendingPathComponent("run.py") }
     var configUrl: URL { projectDir.appendingPathComponent("config.json") }
 
-    func runAsync(_ arguments: [String], onLine: @escaping (String) -> Void) async throws {
+    func runAsync(_ arguments: [String], stdinText: String? = nil, onLine: @escaping (String) -> Void) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             DispatchQueue.global().async {
                 do {
-                    try run(arguments) { zeile in
+                    try run(arguments, stdinText: stdinText) { zeile in
                         // onLine berührt UI-State => immer auf dem Main-Thread ankommen lassen.
                         DispatchQueue.main.async { onLine(zeile) }
                     }
@@ -34,18 +34,26 @@ struct EngineClient {
     }
 
     /// Synchron (auf Hintergrund-Thread), liest config.json zurück.
-    func run(_ arguments: [String], onLine: ((String) -> Void)? = nil) throws {
+    func run(_ arguments: [String], stdinText: String? = nil, onLine: ((String) -> Void)? = nil) throws {
         let proc = Process()
         proc.executableURL = python
         proc.arguments = [runPy.path] + arguments
         proc.currentDirectoryURL = projectDir
 
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        try proc.run()
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = outPipe
 
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        // Zugangsdaten (Auto-Login) nur über stdin übergeben – niemals als Argument.
+        let inPipe = Pipe()
+        proc.standardInput = inPipe
+        try proc.run()
+        if let stdinText {
+            inPipe.fileHandleForWriting.write(Data(stdinText.utf8))
+        }
+        inPipe.fileHandleForWriting.closeFile()
+
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
 
         if let text = String(data: data, encoding: .utf8) {

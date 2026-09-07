@@ -151,8 +151,10 @@ class WebSession:
         if status != 200:
             raise RuntimeError(f"Download {rel_path}: HTTP {status}")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not data.startswith(b"%PDF"):
-            raise ValueError(f"kein PDF-Inhalt ({len(data)} Bytes)")
+        name = Path(rel_path).name
+        suffix = Path(rel_path).suffix.lower()
+        if suffix == ".pdf" and not data.startswith(b"%PDF"):
+            raise ValueError(f"kein PDF-Inhalt ({len(data)} Bytes): {name}")
         tmp = dest.with_name(dest.name + ".part")
         with open(tmp, "wb") as fh:
             fh.write(data)
@@ -237,6 +239,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
 
     neu = 0
     skip = 0
+    fehler = 0
     for rel in baum:
         folder, _, name = rel.rpartition("/")
         dest = sorter.final_dest(folder, name)
@@ -246,7 +249,12 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
                 on_file(name, "skip", dest)
             print(f"  [überspringen] vorhanden: {name}")
             continue
-        session.download(rel, dest)
+        try:
+            session.download(rel, dest)
+        except Exception as e:
+            fehler += 1
+            print(f"  [fehler] {name}: {e}")
+            continue
         neu += 1
         if on_file:
             on_file(name, "neu", dest)
@@ -254,4 +262,4 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
         print(f"  [neu] {name} -> {rel_ziel}")
         time.sleep(0.3)
 
-    print(f"[i] {neu} neu geladen, {skip} übersprungen.")
+    print(f"[i] {neu} neu geladen, {skip} übersprungen, {fehler} Fehler.")

@@ -7,6 +7,9 @@ struct EinstellungenView: View {
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
     @State private var autoSyncAktiv = AppEinstellungen.autoSyncAktiv
     @State private var beimAnmeldenStarten = AppEinstellungen.beimAnmeldenStarten
+    @State private var autoLoginAktiv = AppEinstellungen.autoLoginAktiv
+    @State private var benutzer = AppEinstellungen.autoLoginBenutzer
+    @State private var passwort = ""
     @State private var hinweisStil: String = "…"
     @State private var stilBanner = true
 
@@ -37,6 +40,34 @@ struct EinstellungenView: View {
                 Text("Hintergrund")
             } footer: {
                 Text(AppEinstellungen.loginItemHinweis)
+            }
+
+            Section {
+                Toggle("Auto-Login bei abgelaufener Session", isOn: $autoLoginAktiv)
+                    .onChange(of: autoLoginAktiv) {
+                        AppEinstellungen.autoLoginAktiv = $0
+                        if !$0 {
+                            Schluesselbund.loesche(benutzer: benutzer)
+                            passwort = ""
+                        }
+                    }
+                if autoLoginAktiv {
+                    TextField("Benutzername", text: $benutzer)
+                        .onChange(of: benutzer) { AppEinstellungen.autoLoginBenutzer = $0 }
+                    SecureField("Passwort (Apple Schlüsselbund)", text: $passwort)
+                    if !passwort.isEmpty && !benutzer.isEmpty {
+                        Button("Passwort speichern") {
+                            AppEinstellungen.autoLoginBenutzer = benutzer
+                            if Schluesselbund.speichere(password: passwort, fuer: benutzer) {
+                                passwort = ""
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Auto-Login")
+            } footer: {
+                Text("Wenn die Session im ILIAS abläuft, meldet sich die App automatisch mit deinen gespeicherten Zugangsdaten an – ohne Browser zu öffnen. Das Passwort liegt nur im Apple Schlüsselbund und wird beim Reparieren nie im Klartext geloggt.")
             }
 
             Section {

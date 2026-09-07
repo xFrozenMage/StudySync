@@ -9,7 +9,12 @@ enum AppEinstellungen {
     /// Abgabe-Vorschläge über das Notification Center versenden.
     static var abgabenVorschlaege: Bool {
         get { defaults.object(forKey: "abgabenVorschlaege") == nil ? true : defaults.bool(forKey: "abgabenVorschlaege") }
-        set { defaults.set(newValue, forKey: "abgabenVorschlaege") }
+        set {
+            defaults.set(newValue, forKey: "abgabenVorschlaege")
+            if !newValue {
+                Benachrichtigung.stoppePersistenz()
+            }
+        }
     }
 
     /// Ton bei Benachrichtigungen abspielen.
@@ -43,6 +48,25 @@ enum AppEinstellungen {
                 print("Login-Item-Fehler: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Auto-Login bei abgelaufener Session über gespeicherte Zugangsdaten
+    /// (Passwort liegt im Apple Schlüsselbund).
+    static var autoLoginAktiv: Bool {
+        get { defaults.object(forKey: "autoLoginAktiv") == nil ? false : defaults.bool(forKey: "autoLoginAktiv") }
+        set { defaults.set(newValue, forKey: "autoLoginAktiv") }
+    }
+
+    /// Benutzername für den Auto-Login (nicht geheim → UserDefaults).
+    static var autoLoginBenutzer: String {
+        get { defaults.string(forKey: "autoLoginBenutzer") ?? "" }
+        set { defaults.set(newValue, forKey: "autoLoginBenutzer") }
+    }
+
+    /// True, wenn Benutzer + gespeichertes Passwort für den Auto-Login bereitstehen.
+    static var autoLoginVerfuegbar: Bool {
+        guard autoLoginAktiv, !autoLoginBenutzer.isEmpty else { return false }
+        return Schluesselbund.holePassword(fuer: autoLoginBenutzer) != nil
     }
 
     /// Erklärtext zum aktuellen Login-Item-Status.
@@ -86,5 +110,6 @@ enum AppEinstellungen {
         abgabenVorschlaege = true
         benachrichtigungsTon = true
         autoSyncAktiv = true
+        autoLoginAktiv = false
     }
 }

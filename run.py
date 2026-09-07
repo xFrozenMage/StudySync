@@ -106,7 +106,82 @@ def still_on_login_screen(page) -> bool:
     return False
 
 
-def ensure_logged_in(pw, storage_state_path=SESSION_FILE):
+class AutoLoginFehler(Exception):
+    """Auto-Login fehlgeschlagen und Browser-Fallback ist deaktiviert."""
+
+
+def try_auto_login(pw):
+    """Headless-Login über den Uni-Logindienst (myLogin/Shibboleth).
+
+    Fluss: ILIAS-Loginseite → Shibboleth-Submit → myLogin-IdP (2 Felder
+    ``LoginForm[username]``/``LoginForm[password]``) → zurück zu ILIAS.
+
+    Zugangsdaten kommen über stdin (Zeile 1: Benutzername, Zeile 2: Passwort),
+    NICHT über Kommandozeilen-Argumente → nichts in Prozessliste/Shell-History.
+    Gibt (browser, context, page) bei Erfolg zurück, sonst None.
+    """
+    import sys
+
+    user = sys.stdin.readline().strip()
+    passwort = sys.stdin.readline().strip()
+    if not user or not passwort:
+        print("[!] Auto-Login: Keine Zugangsdaten über stdin erhalten – manueller Login nötig.")
+        return None
+
+    browser, context = get_browser_context(pw, storage_state=None, headless=True)
+    page = context.new_page()
+    try:
+        # Schritt 1: ILIAS-Loginseite öffnen und Shibboleth-Formular absenden.
+        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+        shib = page.locator("form[name=formlogin]").nth(0)
+        if shib.count() == 0:
+            print("[!] Auto-Login: Shibboleth-Formular nicht gefunden.")
+            return None
+        shib.evaluate("f => f.submit()")
+        try:
+            page.wait_for_load_state("networkidle", timeout=45000)
+        except PlaywrightTimeoutError:
+            pass
+        try:
+            page.wait_for_url("**/authn/login**", timeout=30000)
+        except PlaywrightTimeoutError:
+            print("[!] Auto-Login: Weiterleitung zu myLogin nicht erkannt.")
+            return None
+
+        # Schritt 2: Zugangsdaten im myLogin-Formular eintragen und absenden.
+        form = page.locator("form[action*='/authn/login']")
+        if form.count() == 0:
+            print("[!] Auto-Login: myLogin-Formular nicht gefunden.")
+            return None
+        form.locator("input[name='LoginForm[username]']").fill(user)
+        form.locator("input[name='LoginForm[password]']").fill(passwort)
+        form.locator("input[type=submit]").first.click()
+        try:
+            page.wait_for_load_state("networkidle", timeout=45000)
+        except PlaywrightTimeoutError:
+            pass
+
+        # Erfolg = zurück auf ILIAS mit Login-Indikatoren.
+        try:
+            page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=15000)
+        except PlaywrightTimeoutError:
+            pass
+        if is_logged_in(page) and not still_on_login_screen(page):
+            context.storage_state(path=str(SESSION_FILE))
+            print("[ok] Auto-Login erfolgreich, Session gespeichert.")
+            return browser, context, page
+        print("[i] Auto-Login fehlgeschlagen (falsche Zugangsdaten / 2FA?) – manueller Login nötig.")
+    except Exception as e:  # noqa: BLE001
+        print(f"[fehler] Auto-Login: {e}")
+    try:
+        browser.close()
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
+                     no_browser_fallback=False):
     """Gibt eine (browser, context, page) zurück, die mit einer gültigen Session verbunden ist."""
     storage_state = None
     if storage_state_path.exists():
@@ -115,26 +190,43 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE):
         except Exception:
             storage_state = None
 
-    browser, context = get_browser_context(
-        pw, storage_state=storage_state, headless=(storage_state is not None)
-    )
-    page = context.new_page()
-
+    browser = None
+    context = None
     if storage_state is not None:
+        # Session-Prüfung headless (kein sichtbares Fenster).
+        browser, context = get_browser_context(
+            pw, storage_state=storage_state, headless=True
+        )
+        page = context.new_page()
         page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=45000)
         if is_logged_in(page):
             print("[ok] Gültige Session gefunden.")
             return browser, context, page
-        # Session abgelaufen: der manuelle Login braucht ein sichtbares Fenster.
-        print("[i] Gespeicherte Session ist nicht mehr gültig - öffne Login im sichtbaren Fenster.")
+        # Session abgelaufen.
+        print("[i] Gespeicherte Session ist nicht mehr gültig.")
         context.close()
+        context = None
         browser.close()
-        browser, context = get_browser_context(pw, storage_state=None, headless=False)
-        page = context.new_page()
+        browser = None
+
+    # Auto-Login versuchen (erst abgelaufene Session, dann ohne Session-Datei).
+    if auto_login:
+        print("[i] Auto-Login wird versucht.")
+        ergebnis = try_auto_login(pw)
+        if ergebnis is not None:
+            return ergebnis
+        if no_browser_fallback:
+            raise AutoLoginFehler(
+                "Auto-Login fehlgeschlagen – Browser-Fallback deaktiviert (Daemon/Strikt). "
+                "Kein Browser geöffnet."
+            )
+        print("[i] Fallback: manueller Login im sichtbaren Fenster.")
 
     # Manueller Login im Browserfenster (headless=False => sichtbar)
     print("[i] Bitte logge dich jetzt im geöffneten Browserfenster ein.")
     print("[i] Das Skript wartet, bis der Login erkannt wurde ...")
+    browser, context = get_browser_context(pw, storage_state=None, headless=False)
+    page = context.new_page()
     page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
     deadline = time.time() + 30 * 60  # 30 Minuten Timeout
     last_note = 0.0
@@ -675,7 +767,8 @@ def _schreibe_sync_marker(fach_id: int | None = None):
         pass
 
 
-def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None):
+def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None,
+             auto_login: bool = False, no_browser_fallback: bool = False):
     cfg = load_config()
 
     if faechtner:
@@ -698,7 +791,12 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
         if ilias_faecher:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw_ilias:
-                browser, context, page = ensure_logged_in(pw_ilias)
+                try:
+                    browser, context, page = ensure_logged_in(pw_ilias, auto_login=auto_login,
+                                                         no_browser_fallback=no_browser_fallback)
+                except AutoLoginFehler as e:
+                    print(f"[fehler] {e}")
+                    return
                 try:
                     all_courses_list = get_courses(page)
                     by_id = {c["id"]: c for c in all_courses_list}
@@ -734,11 +832,12 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
     # öffne eine eigene Playwright-Instanz, falls nicht übergeben.
     if pw is None:
         with sync_playwright() as pw_inner:
-            return cmd_sync(pw_inner, all_courses, faechtner, fach_id)
+            return cmd_sync(pw_inner, all_courses, faechtner, fach_id, auto_login, no_browser_fallback)
 
     if all_courses:
         cfg["selected_courses"] = []
-    browser, context, page = ensure_logged_in(pw)
+    browser, context, page = ensure_logged_in(pw, auto_login=auto_login,
+                                              no_browser_fallback=no_browser_fallback)
 
     if cfg["selected_courses"]:
         courses = cfg["selected_courses"]
@@ -1008,6 +1107,10 @@ def main():
     sp_sync.add_argument("--faechtner", action="store_true",
                          help="Fächer aus config.json laden und direkt sortiert speichern")
     sp_sync.add_argument("--fach-id", type=int, help="Nur das Fach mit dieser ID synchen (mit --faechtner)")
+    sp_sync.add_argument("--auto-login", action="store_true",
+                         help="Bei abgelaufener Session automatisch einloggen (Zugangsdaten über stdin: Benutzer\\nPasswort)")
+    sp_sync.add_argument("--no-browser", action="store_true",
+                         help="Bei fehlgeschlagenem Auto-Login KEIN sichtbares Browserfenster öffnen (für Daemon/Hintergrund)")
 
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
@@ -1061,7 +1164,7 @@ def main():
 
     if args.cmd == "sync":
         # Browser wird nur gestartet, wenn tatsächlich ILIAS-/Kurs-Sync nötig ist.
-        cmd_sync(None, args.all, args.faechtner, args.fach_id)
+        cmd_sync(None, args.all, args.faechtner, args.fach_id, args.auto_login, args.no_browser)
         return
 
     with sync_playwright() as pw:

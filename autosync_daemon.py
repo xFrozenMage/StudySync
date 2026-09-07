@@ -43,6 +43,30 @@ def _sigterm(_signum, _frame):
     TERMINATE = True
 
 
+def _holeAutoLoginDaten():
+    """Liest Auto-Login-Daten (falls konfiguriert): Benutzer aus UserDefaults,
+    Passwort aus dem Apple Schlüsselbund via `security` (nicht über Argumente)."""
+    import subprocess as sp
+
+    defaults = ["defaults", "read", "de.davidfeil.iliasdownloader", "autoLoginBenutzer"]
+    try:
+        user = sp.run(defaults, capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:
+        return None
+    if not user:
+        return None
+    cmd = ["security", "find-generic-password", "-s",
+           "de.davidfeil.iliasdownloader", "-a", user, "-w"]
+    try:
+        passwort = sp.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    except Exception:
+        _log("Auto-Login konfiguriert, aber Passwort nicht aus dem Schlüsselbund lesbar.")
+        return None
+    if not passwort:
+        return None
+    return user, passwort
+
+
 def _run_einmal(now: datetime | None = None) -> None:
     """Führt alle Fächer aus, deren Zeitpunkt erreicht und noch nicht erledigt ist."""
     now = now or datetime.now()
@@ -65,9 +89,19 @@ def _run_einmal(now: datetime | None = None) -> None:
         marker.write_text(now.isoformat())
         _log(f"Start Sync: {fach['name']} [{key}]")
         try:
+            args = [sys.executable, str(HERE / "run.py"),
+                    "sync", "--faechtner", "--fach-id", str(fach["id"])]
+            stdin_text = None
+            auto = _holeAutoLoginDaten()
+            if auto:
+                user, passwort = auto
+                args += ["--auto-login", "--no-browser"]
+                stdin_text = f"{user}\n{passwort}\n"
+                _log(f"Auto-Login aktiviert (Benutzer {user}) – strikt (kein sichtbarer Browser).")
             result = subprocess.run(
-                [sys.executable, str(HERE / "run.py"), "sync", "--faechtner", "--fach-id", str(fach["id"])],
+                args,
                 cwd=str(HERE),
+                input=stdin_text,
                 capture_output=True,
                 text=True,
                 timeout=3000,

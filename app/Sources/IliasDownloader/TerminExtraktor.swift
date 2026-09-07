@@ -51,8 +51,14 @@ struct Abgabetermin: Identifiable, Equatable {
 enum TerminExtraktor {
     static let wochentage = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
-    static func extrahiereUebungen(in ordner: URL) -> [Abgabetermin] {
+    /// Vollständige Extraktion inkl. On-Device-KI als Fallback. Die Regex-Stufe
+    /// läuft zuerst (schnell, deterministisch); nur bei Nicht-Treffern wird die
+    /// lokale Apple-Intelligence-Stufe (FoundationModels) befragt.
+    static func extrahiereUebungen(in ordner: URL) async -> [Abgabetermin] {
         var ergebnisse: [Abgabetermin] = []
+
+        // Pro Blatt: Regex zuerst, ggfs. parallel fürs Blatt gesammelt
+        var offeneBlätter: [(url: URL, rel: String)] = []
         for url in allePdf(in: ordner) {
             let rel = url.path.replacingOccurrences(of: ordner.path + "/", with: "")
             guard istUebungsBlatt(rel) else { continue }
@@ -60,11 +66,41 @@ enum TerminExtraktor {
             if var termin = parse(text, quelle: rel) {
                 termin.hinweis = basisHinweis(termin)
                 ergebnisse.append(termin)
+            } else {
+                offeneBlätter.append((url, rel))
             }
         }
+
+        // KI-Fallback nur für die Blätter, die die Regex nicht auflösen konnte.
+        // Modell-Laden kostet Zeit → nur dann überhaupt laden.
+        if !offeneBlätter.isEmpty, #available(macOS 26.0, *) {
+            for fall in offeneBlätter {
+                guard let text = pdfText(fall.url) else { continue }
+                if var termin = await kiTermin(text: text, quelle: fall.rel) {
+                    termin.hinweis = basisHinweis(termin)
+                    ergebnisse.append(termin)
+                    Benachrichtigung.logg("KI extrahierte Termin für \(fall.rel): \(termin.titel)")
+                }
+            }
+        }
+
         markiereJahresAnomalien(&ergebnisse)
         return ergebnisse
             .sorted { ($0.datum ?? .distantPast) < ($1.datum ?? .distantPast) }
+    }
+
+    /// Wandle ein KI-Rohergebnis in `Abgabetermin` um (gleiche Ausgabe wie Regex).
+    @available(macOS 26.0, *)
+    private static func kiTermin(text: String, quelle: String) async -> Abgabetermin? {
+        guard let roh = await KiTerminExtraktor.extrahiere(text: text) else { return nil }
+        return Abgabetermin(
+            blatt: blattAus(quelle: quelle),
+            woche: wocheAus(quelle: quelle),
+            datumKomponenten: roh.datumKomponenten,
+            wochentag: roh.wochentag,
+            quelle: quelle,
+            rohText: String(String(text.prefix(220)))
+        )
     }
 
     /// Erkennt Übungsblätter am Dateinamen: "ueblatt01"/"uebungsblatt" (ILIAS) sowie
@@ -157,6 +193,18 @@ enum TerminExtraktor {
             return termin
         }
 
+        // Technische Informatik: Termin steht am BLAtt-Ende als "Abgabe: 05. Juni 2026, 1600"
+        // (Uhrzeit als 4-stellige Zahl ohne Doppelpunkt).
+        if let termin = parseAbgabeKolonne(norm, quelle: quelle, blatt: blatt, woche: woche) {
+            return termin
+        }
+
+        // Relative Angaben wie "Abgabe: Nächsten Freitag, 1600" oder "Abgabe: Freitag, 1600":
+        // deterministisch aus dem Erscheinungsdatum im Blattkopf auflösen.
+        if let termin = parseRelativerTermin(norm, quelle: quelle, blatt: blatt, woche: woche) {
+            return termin
+        }
+
         // Fallback: Datum in der Nähe von "Abgabe"
         guard let abgabeRange = norm.range(of: "abgabetermin", options: .caseInsensitive),
               let datum = naechstesDatum(in: norm, nahe: abgabeRange) else { return nil }
@@ -208,6 +256,105 @@ enum TerminExtraktor {
             woche: woche,
             datumKomponenten: dc,
             wochentag: wochentag,
+            quelle: quelle,
+            rohText: String(norm.prefix(220))
+        )
+    }
+
+    /// "Abgabe: <Tag>. <Monatsname> <Jahr>, <HHMM>"  (Technische Informatik;
+    /// der Termin steht am Blatt-Ende, die Uhrzeit als 4-stellige Zahl ohne Doppelpunkt).
+    private static func parseAbgabeKolonne(_ norm: String, quelle: String, blatt: Int?, woche: Int?) -> Abgabetermin? {
+        guard let rx = try? NSRegularExpression(
+            pattern: #"Abgabe:\s*(\d{1,2})\.\s*([A-Za-zÄäÖöÜüß]+)\s+(\d{4})(?:,\s*(\d{2})(\d{2}))?"#,
+            options: [.caseInsensitive]
+        ) else { return nil }
+        let ns = norm as NSString
+        guard let m = rx.firstMatch(in: norm, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        guard let tag = Int(ns.substring(with: m.range(at: 1))) else { return nil }
+        let monatText = ns.substring(with: m.range(at: 2))
+            .lowercased()
+            .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "de_DE"))
+        guard let monat = monatsnamen[monatText] else { return nil }
+        guard let jahr = Int(ns.substring(with: m.range(at: 3))) else { return nil }
+        var dc = DateComponents()
+        dc.calendar = Calendar.autoupdatingCurrent
+        dc.day = tag
+        dc.month = monat
+        dc.year = jahr
+        let hatZeit = m.range(at: 4).location != NSNotFound && m.range(at: 5).location != NSNotFound
+        if hatZeit {
+            dc.hour = Int(ns.substring(with: m.range(at: 4))) ?? 0
+            dc.minute = Int(ns.substring(with: m.range(at: 5))) ?? 0
+        }
+        guard dc.isValidDate else { return nil }
+        return Abgabetermin(
+            blatt: blatt,
+            woche: woche,
+            datumKomponenten: dc,
+            wochentag: nil,
+            quelle: quelle,
+            rohText: String(norm.prefix(220))
+        )
+    }
+
+    /// Relative Abgabe-Angaben wie "Abgabe: Nächsten Freitag, 1600"/"Abgabe: Freitag, 1600"
+    /// (Technische Informatik): deterministisch auflösen. Das Erscheinungsdatum steht im
+    /// Blattkopf (z.B. "Freiburg, 8. Mai 2026"), der genannte Wochentag ist der ERSTE
+    /// passende NACH diesem Datum. Zuverlässiger als KI-Raten, da exakt berechenbar.
+    private static let wochentagIndex: [String: Int] = [
+        "montag": 2, "dienstag": 3, "mittwoch": 4, "donnerstag": 5,
+        "freitag": 6, "samstag": 7, "sonntag": 1,
+    ]
+
+    private static func parseRelativerTermin(_ norm: String, quelle: String, blatt: Int?, woche: Int?) -> Abgabetermin? {
+        guard let kopfRx = try? NSRegularExpression(
+            pattern: #"\b(\d{1,2})\.\s*([A-Za-zÄäÖöÜüß]+)\s+(\d{4})\b"#,
+            options: [.caseInsensitive]
+        ) else { return nil }
+        let ns = norm as NSString
+        let kopfBereich = min(NSString(string: norm).length, 700)
+        guard let m = kopfRx.firstMatch(in: norm, range: NSRange(location: 0, length: kopfBereich)) else { return nil }
+        guard let tag = Int(ns.substring(with: m.range(at: 1))),
+              (1...31).contains(tag) else { return nil }
+        let monatText = ns.substring(with: m.range(at: 2))
+            .lowercased()
+            .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "de_DE"))
+        guard let monat = monatsnamen[monatText] else { return nil }
+        guard let jahr = Int(ns.substring(with: m.range(at: 3))), (2000...2100).contains(jahr) else { return nil }
+
+        // Relativen Wochentag im Ende suchen ("Abgabe: [Nächsten] <Wochentag>[, HHMM]").
+        guard let relRx = try? NSRegularExpression(
+            pattern: #"Abgabe:\s*(?:Nächsten?\s+)?(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag)(?:\s*,\s*(\d{2})(\d{2}))?"#,
+            options: [.caseInsensitive]
+        ) else { return nil }
+        let endeBereich = NSRange(location: max(0, ns.length - 1000), length: min(ns.length, 1000))
+        guard let mr = relRx.firstMatch(in: norm, range: endeBereich) else { return nil }
+        let zielWort = ns.substring(with: mr.range(at: 1)).lowercased()
+        guard let ziel = wochentagIndex[zielWort] else { return nil }
+
+        let kal = Calendar.current
+        var kopfKomp = DateComponents()
+        kopfKomp.year = jahr; kopfKomp.month = monat; kopfKomp.day = tag
+        guard let kopfDatum = kal.date(from: kopfKomp) else { return nil }
+        let kopfWochentag = kal.component(.weekday, from: kopfDatum)
+        var delta = (ziel - kopfWochentag + 7) % 7
+        if delta == 0 { delta = 7 }
+        guard let abgabe = kal.date(byAdding: .day, value: delta, to: kopfDatum) else { return nil }
+        let komp = kal.dateComponents([.year, .month, .day], from: abgabe)
+        var dc = DateComponents()
+        dc.calendar = Calendar.autoupdatingCurrent
+        dc.year = komp.year; dc.month = komp.month; dc.day = komp.day
+        let hatZeit = mr.range(at: 2).location != NSNotFound && mr.range(at: 3).location != NSNotFound
+        if hatZeit {
+            dc.hour = Int(ns.substring(with: mr.range(at: 2))) ?? 0
+            dc.minute = Int(ns.substring(with: mr.range(at: 3))) ?? 0
+        }
+        guard dc.isValidDate else { return nil }
+        return Abgabetermin(
+            blatt: blatt,
+            woche: woche,
+            datumKomponenten: dc,
+            wochentag: ns.substring(with: mr.range(at: 1)),
             quelle: quelle,
             rohText: String(norm.prefix(220))
         )

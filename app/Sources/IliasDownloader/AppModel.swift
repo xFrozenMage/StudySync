@@ -61,7 +61,7 @@ final class AppModel: ObservableObject {
             for (i, fach) in faecher.enumerated() {
                 Benachrichtigung.logg("  Scan \(i): \(fach.name)")
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
-                let termine = TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
+                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
                 Benachrichtigung.logg("  Scan \(i): \(termine.count) Termine")
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
                 Benachrichtigung.logg("  Scan \(i): fertig")
@@ -104,29 +104,33 @@ final class AppModel: ObservableObject {
     private func bearbeiteReminder(fachId: Int, quelle: String) {
         guard let fach = faecher.first(where: { $0.id == fachId }) else { return }
         let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
-        guard let termin = TerminExtraktor.extrahiereUebungen(in: uebungen)
-            .first(where: { $0.quelle == quelle }) else { return }
-        let zugabe = "\(termin.datumKurz)\(termin.zeitKurz.isEmpty ? "" : " \(termin.zeitKurz)")"
-        ErinnerungenStore.shared.oeffneNeueErinnerung(
-            titel: "\(fach.name): \(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")",
-            datum: zugabe
-        )
+        Task {
+            guard let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen)
+                .first(where: { $0.quelle == quelle }) else { return }
+            let zugabe = "\(termin.datumKurz)\(termin.zeitKurz.isEmpty ? "" : " \(termin.zeitKurz)")"
+            ErinnerungenStore.shared.oeffneNeueErinnerung(
+                titel: "\(fach.name): \(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")",
+                datum: zugabe
+            )
+        }
     }
 
     /// Legt die Erinnerung an und öffnet die Erinnerungen-App (typisches Fenster).
     private func hinzufuegenReminder(fachId: Int, quelle: String, speicher: AbgabenSpeicher) {
         let name = faecher.first { $0.id == fachId }?.name ?? "Fach \(fachId)"
         let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
-        let termin = TerminExtraktor.extrahiereUebungen(in: uebungen)
-            .first(where: { $0.quelle == quelle })
-        if let termin {
-            ErinnerungenStore.shared.bestaetige(
-                termin: termin,
-                fachName: name,
-                hinweisDatum: "\(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")"
-            )
+        Task {
+            let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen)
+                .first(where: { $0.quelle == quelle })
+            if let termin {
+                ErinnerungenStore.shared.bestaetige(
+                    termin: termin,
+                    fachName: name,
+                    hinweisDatum: "\(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")"
+                )
+            }
+            speicher.markiereBestaetigt(fachId: fachId, quelle: quelle)
         }
-        speicher.markiereBestaetigt(fachId: fachId, quelle: quelle)
     }
 
     private func fachOrdner(fachId: Int) -> URL {
@@ -208,7 +212,7 @@ final class AppModel: ObservableObject {
         Task {
             var fehler: String?
             do {
-                try await engine.runAsync(["sync", "--faechtner"], onLine: onLine)
+                try await engine.runAsync(syncArgumente(), stdinText: stdinZugangsdaten(), onLine: onLine)
             } catch {
                 fehler = error.localizedDescription
                 errorMessage = fehler
@@ -229,7 +233,7 @@ final class AppModel: ObservableObject {
         Task {
             var fehler: String?
             do {
-                try await engine.runAsync(["sync", "--faechtner", "--fach-id", "\(id)"], onLine: onLine)
+                try await engine.runAsync(syncArgumente(fachId: id), stdinText: stdinZugangsdaten(), onLine: onLine)
             } catch {
                 fehler = error.localizedDescription
                 errorMessage = fehler
@@ -254,7 +258,7 @@ final class AppModel: ObservableObject {
         Task.detached(priority: .utility) {
             for fach in faecher {
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
-                let termine = TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
+                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
             }
         }
@@ -265,7 +269,7 @@ final class AppModel: ObservableObject {
         let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
         let ordner = fachOrdnerFuer(fach, engine: engine).appendingPathComponent("Uebungen")
         Task.detached(priority: .utility) {
-            let termine = TerminExtraktor.extrahiereUebungen(in: ordner)
+            let termine = await TerminExtraktor.extrahiereUebungen(in: ordner)
             Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
         }
     }
@@ -331,6 +335,28 @@ final class AppModel: ObservableObject {
 
     private func markeSyncBearbeitet() {
         bearbeiteterSyncMarker = liesSyncMarker()
+    }
+
+    /// Sync-Aufruf: bei aktivem Auto-Login zusätzlich das Flag setzen.
+    private func syncArgumente(fachId: Int? = nil) -> [String] {
+        var args = ["sync", "--faechtner"]
+        if let fachId {
+            args += ["--fach-id", "\(fachId)"]
+        }
+        if AppEinstellungen.autoLoginVerfuegbar {
+            args += ["--auto-login"]
+        }
+        return args
+    }
+
+    /// Zugangsdaten für den Auto-Login (gibt das Passwort nur über stdin weiter,
+    /// nie als Argument). Retour: nil wenn Auto-Login nicht verfügbar.
+    private func stdinZugangsdaten() -> String? {
+        guard AppEinstellungen.autoLoginVerfuegbar, !AppEinstellungen.autoLoginBenutzer.isEmpty,
+              let passwort = Schluesselbund.holePassword(fuer: AppEinstellungen.autoLoginBenutzer) else {
+            return nil
+        }
+        return "\(AppEinstellungen.autoLoginBenutzer)\n\(passwort)\n"
     }
 
     private var stateUrl: URL {
