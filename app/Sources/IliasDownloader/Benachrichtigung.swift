@@ -51,6 +51,11 @@ enum Benachrichtigung {
         content.userInfo = ["fachId": fach.id, "quelle": termin.quelle]
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+        // Wenn die App im Vordergrund ist, zeigt macOS kein Banner – dann zusätzlich
+        // einen AppleScript-Banner werfen. Die Aktionen bleiben über die Mitteilungszentrale nutzbar.
+        if NSApp.isActive {
+            benachrichtigeViaAppleScript(titel: content.title, body: content.body)
+        }
     }
 
     private static func benachrichtigeViaNotificationCenter(titel: String, body: String) {
