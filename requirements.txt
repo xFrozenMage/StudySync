@@ -4,3 +4,4 @@
 #   venv/bin/playwright install chromium
 playwright==1.62.0
 greenlet==3.5.5
+certifi

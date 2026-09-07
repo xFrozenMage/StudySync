@@ -14,6 +14,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import tls
+
 NEXTCLOUD_TOKEN_RE = re.compile(r"/s/([A-Za-z0-9_-]+)")
 
 # Nur diese Endungen werden heruntergeladen (kein Video, Audio, etc.)
@@ -46,7 +48,7 @@ def _http(host: str, path: str, method: str = "GET",
     req.add_header("User-Agent", "IliasDownloader/0.1")
     for k, v in (headers or {}).items():
         req.add_header(k, v)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with tls.urlopen(req, timeout=timeout) as resp:
         data = resp.read()
         return resp.status, data, dict(resp.headers)
 

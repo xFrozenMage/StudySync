@@ -16,6 +16,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import tls
+
 PDF_SUFFIX = ".pdf"
 
 _HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -29,7 +31,7 @@ def is_supported(link: str) -> bool:
 def _page_html(link: str, timeout: float = 60.0) -> str:
     req = urllib.request.Request(link, method="GET")
     req.add_header("User-Agent", "IliasDownloader/0.1")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with tls.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", "replace")
 
 
@@ -85,7 +87,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> byt
     req.add_header("User-Agent", "IliasDownloader/0.1")
     if referer:
         req.add_header("Referer", referer)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with tls.urlopen(req, timeout=timeout) as resp:
         data = resp.read()
     if not data.startswith(b"%PDF"):
         raise ValueError(f"kein PDF-Inhalt")
