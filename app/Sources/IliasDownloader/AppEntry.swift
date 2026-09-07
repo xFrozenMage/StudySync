@@ -2,33 +2,167 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSWindowDelegate, NSMenuDelegate {
+    let model: AppModel
+
+    private var statusItem: NSStatusItem?
+    private let menue = NSMenu()
+    private var infoAutoSync: NSMenuItem?
+    private var infoLetzterSync: NSMenuItem?
+    private var infoFaecher: NSMenuItem?
+    private var hauptFenster: NSWindow?
+
+    override init() {
+        model = AppModel()
+        super.init()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Benachrichtigung.anfragen()
         Benachrichtigung.registriereKategorien()
         UNUserNotificationCenter.current().delegate = self
+        baueHauptfenster()
+        baueStatusItem()
+        // Hintergrundstart (Login-Item): Fenster nach kurzer Zeit verstecken,
+        // damit die App unsichtbar läuft. Ohne Fächer bleibt es offen (Erst-Start).
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if !self.model.faecher.isEmpty {
+                self.hauptFenster?.orderOut(nil)
+            }
+        }
     }
+
+    // MARK: - Hauptfenster (von AppKit verwaltet, bleibt garantiert existent)
+
+    private func baueHauptfenster() {
+        let fenster = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        fenster.title = "ILIAS Downloader"
+        fenster.center()
+        fenster.isReleasedWhenClosed = false
+        fenster.delegate = self
+        let host = NSHostingController(rootView: FachListeView().environmentObject(model))
+        fenster.contentViewController = host
+        // NSHostingController schrumpft das Fenster auf die View-Größe →
+        // explizite Fenstergröße setzen (damit die Fächerliste groß erscheint).
+        fenster.setContentSize(NSSize(width: 1000, height: 640))
+        fenster.setFrameAutosaveName("Hauptfenster")
+        fenster.center()
+        hauptFenster = fenster
+        fenster.orderOut(nil)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === hauptFenster else { return true }
+        sender.orderOut(nil)
+        NSApp.setActivationPolicy(.accessory)
+        return false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            appOeffnen()
+        }
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // App-Status ruhig beenden; Erinnerungen bleiben bestehen.
+    }
+
+    // MARK: - Menüleisten-Icon (NSStatusItem, auf macOS 26 zuverlässig)
+
+    private func baueStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            let bild = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
+                               accessibilityDescription: "IliasDownloader")
+            bild?.isTemplate = true
+            button.image = bild
+            button.toolTip = "IliasDownloader"
+        }
+
+        infoAutoSync = NSMenuItem(title: model.autoSyncInfo, action: nil, keyEquivalent: "")
+        infoLetzterSync = NSMenuItem(title: model.letzterSyncInfo, action: nil, keyEquivalent: "")
+        infoFaecher = NSMenuItem(title: fachZeile, action: nil, keyEquivalent: "")
+        menue.addItem(infoAutoSync ?? NSMenuItem())
+        menue.addItem(infoLetzterSync ?? NSMenuItem())
+        menue.addItem(infoFaecher ?? NSMenuItem())
+        menue.addItem(.separator())
+        menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
+        menue.addItem(.separator())
+        menue.addItem(menueEintrag(#selector(beenden), titel: "Beenden", taste: "q"))
+
+        menue.delegate = self
+        item.menu = menue
+        statusItem = item
+    }
+
+    private func menueEintrag(_ sel: Selector, titel: String, taste: String) -> NSMenuItem {
+        let eintrag = NSMenuItem(title: titel, action: sel, keyEquivalent: taste)
+        eintrag.target = self
+        return eintrag
+    }
+
+    private var fachZeile: String {
+        "\(model.faecher.count) Fach/Fächer konfiguriert"
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        infoAutoSync?.title = model.autoSyncInfo
+        infoLetzterSync?.title = model.letzterSyncInfo
+        infoFaecher?.title = fachZeile
+    }
+
+    // MARK: - Menü-Aktionen
+
+    @objc private func appOeffnen() {
+        NSApp.setActivationPolicy(.regular)
+        hauptFenster?.makeKeyAndOrderFront(nil)
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
+
+    @objc private func beenden() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - Benachrichtigungen
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        Benachrichtigung.notifikationAbgeschlossen(response.notification.request.identifier)
         Benachrichtigung.actionHandler?(response)
         completionHandler()
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didDismissNotification notification: UNNotification) {
+        // Nutzer hat die Benachrichtigung weggeklickt → nicht mehr wiederholen.
+        Benachrichtigung.notifikationAbgeschlossen(notification.request.identifier)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // Auch im Vordergrund anzeigen, damit die "bleibt bis abgeschlossen"-Logik greift.
+        completionHandler([.banner, .sound])
     }
 }
 
 @main
 struct IliasDownloaderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup(id: "main") {
-            FachListeView()
-                .environmentObject(model)
-                .frame(minWidth: 820, minHeight: 520)
+        Settings {
+            EinstellungenView()
         }
-        .windowStyle(.titleBar)
-        .defaultSize(width: 1000, height: 640)
     }
 }

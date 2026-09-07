@@ -659,6 +659,22 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
     )
 
 
+def _schreibe_sync_marker(fach_id: int | None = None):
+    """Meldet einen abgeschlossenen Sync über logs/letzter_sync.txt an die App.
+
+    Die App (Menüleisten-Beobachter) nutzt die Datei, um nach einem extern
+    gestarteten Sync (LaunchAgent/Daemon) automatisch die Übungsblätter zu
+    scannen und neue Abgabetermine vorzuschlagen.
+    """
+    try:
+        HERE.joinpath("logs").mkdir(exist_ok=True)
+        marker = HERE.joinpath("logs/letzter_sync.txt")
+        teil = f" fach={fach_id}" if fach_id else ""
+        marker.write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%S')}{teil}\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None):
     cfg = load_config()
 
@@ -710,6 +726,7 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                     weblink.sync_fach(fach, Path(cfg["download_dir"]))
             except Exception as e:
                 print(f"[fehler] Link-Fach {fach.get('name')}: {e}")
+        _schreibe_sync_marker(fach_id)
         print("\nFertig.")
         return
 

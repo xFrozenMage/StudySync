@@ -11,17 +11,77 @@ enum Benachrichtigung {
     /// Wird vom AppDelegate gesetzt, wenn der Nutzer auf eine Aktion klickt.
     static var actionHandler: ((UNNotificationResponse) -> Void)?
 
-    static func anfragen() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    /// Debug-Log (Datei) für die Benachrichtigungs-Zustellung.
+    static var logPfad: URL? {
+        didSet { logg("=== App gestartet ===") }
     }
 
-    /// Kategorie mit "Hinzufügen"/"Löschen" für Abgabetermin-Vorschläge.
+    /// Vorschläge, die bis zur Interaktion des Nutzers sichtbar bleiben sollen.
+    private static var beobachtete: [String: UNNotificationRequest] = [:]
+    private static var reAddTask: Task<Void, Never>?
+
+    /// Hält eine vorgeschlagene Abgabe sichtbar, bis sie per Aktion oder Dismiss
+    /// abgeschlossen wurde. Bei Benachrichtigungsstil "Alerts" (Wecker-Verhalten,
+    /// in den Systemeinstellungen einstellbar) bleibt die Benachrichtigung von
+    /// sich aus stehen – dann ist kein Nachstücken nötig. Bei "Banners" (die
+    /// verschwinden automatisch nach wenigen Sekunden) wird alle ~10 Sekunden
+    /// erneut zugestellt.
+    static func halteSichtbarBisAbgeschlossen(_ req: UNNotificationRequest) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            if settings.alertStyle == .alert {
+                logg("persistenz: style=alert, kein re-add noetig")
+                return
+            }
+            logg("persistenz: style=banner, re-add aktiv")
+            beobachtete[req.identifier] = req
+            guard reAddTask == nil else { return }
+            reAddTask = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                    let aktuell = beobachtete
+                    for (id, r) in aktuell where beobachtete[id] != nil {
+                        try? await UNUserNotificationCenter.current().add(r)
+                        logg("re-add \(id)")
+                    }
+                }
+            }
+        }
+    }
+
+    static func notifikationAbgeschlossen(_ id: String) {
+        beobachtete.removeValue(forKey: id)
+        if beobachtete.isEmpty {
+            reAddTask?.cancel()
+            reAddTask = nil
+        }
+    }
+
+    static func logg(_ s: String) {
+        guard let p = logPfad else { return }
+        let zeile = "[\(Date())] \(s)\n"
+        if let handle = try? FileHandle(forWritingTo: p) {
+            handle.seekToEndOfFile()
+            handle.write(Data(zeile.utf8))
+            try? handle.close()
+        } else {
+            try? zeile.write(to: p, atomically: true, encoding: .utf8)
+        }
+    }
+
+    static func anfragen() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, err in
+            logg("anfragen granted=\(granted) err=\(err?.localizedDescription ?? "nil")")
+        }
+    }
+
+    /// Kategorie mit "Hinzufügen"/"Bearbeiten"/"Löschen" für Abgabetermin-Vorschläge.
     static func registriereKategorien() {
         let hinzufuegen = UNNotificationAction(identifier: "HINZUFUEGEN", title: "Hinzufügen")
+        let bearbeiten = UNNotificationAction(identifier: "BEARBEITEN", title: "Bearbeiten")
         let loeschen = UNNotificationAction(identifier: "LOESCHEN", title: "Löschen", options: [.destructive])
         let kategorie = UNNotificationCategory(
             identifier: "ABGABEN",
-            actions: [hinzufuegen, loeschen],
+            actions: [hinzufuegen, bearbeiten, loeschen],
             intentIdentifiers: [],
             options: []
         )
@@ -39,6 +99,10 @@ enum Benachrichtigung {
     /// Vorschlag für EINE Abgabe mit "Hinzufügen"/"Löschen" (immer über das
     /// Notification Center, damit die Aktionen funktionieren).
     static func sendeAbgabenVorschlag(fach: Fach, termin: Abgabetermin) {
+        guard AppEinstellungen.abgabenVorschlaege else {
+            logg("Abgabe-Vorschlag unterdrückt (Einstellung aus): \(termin.titel)")
+            return
+        }
         let content = UNMutableNotificationContent()
         content.title = "Neue Abgabe: \(fach.name)"
         var body = "\(termin.titel)"
@@ -46,16 +110,24 @@ enum Benachrichtigung {
             body += "\n⚠ \(hinweis)"
         }
         content.body = body
-        content.sound = .default
+        if AppEinstellungen.benachrichtigungsTon {
+            content.sound = .default
+        }
         content.categoryIdentifier = "ABGABEN"
         content.userInfo = ["fachId": fach.id, "quelle": termin.quelle]
-        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
-        // Wenn die App im Vordergrund ist, zeigt macOS kein Banner – dann zusätzlich
-        // einen AppleScript-Banner werfen. Die Aktionen bleiben über die Mitteilungszentrale nutzbar.
-        if NSApp.isActive {
-            benachrichtigeViaAppleScript(titel: content.title, body: content.body)
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            logg("sendeAbgabenVorschlag status=\(settings.authorizationStatus.rawValue) zwar: \(Bundle.main.bundleIdentifier ?? "?")")
         }
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        center.add(req) { err in
+            if let err {
+                logg("add Fehler: \(err.localizedDescription)")
+            } else {
+                logg("add ok \(req.identifier)")
+            }
+        }
+        halteSichtbarBisAbgeschlossen(req)
     }
 
     private static func benachrichtigeViaNotificationCenter(titel: String, body: String) {

@@ -53,8 +53,11 @@ cat > "$CONTENT/Info.plist" <<EOF
     <key>CFBundleIconName</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>LSUIElement</key><false/>
+    <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSRemindersFullAccessUsageDescription</key><string>IliasDownloader legt deine bestätigten Abgabetermine als Erinnerung an.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Für die Anlage von Abgabeterminen als Erinnerung.</string>
+    <key>NSAppleEventsUsageDescription</key><string>Zum Öffnen der Erinnerungen-App.</string>
     <key>ILIASProjectDir</key><string>$ESCAPED</string>
 </dict>
 </plist>
@@ -73,7 +76,27 @@ else
 fi
 rm -rf "$TARGET"
 cp -R "$BUNDLE" "$TARGET"
+# Cleanup vor dem Signieren: xattr/resource-forks und .DS_Store verhindern sonst
+# die Codesignierung ("resource fork ... not allowed").
+xattr -cr "$TARGET" >/dev/null 2>&1 || true
+find "$TARGET" -name ".DS_Store" -delete 2>/dev/null || true
+# Ohne gültige Signatur verweigert das Benachrichtigungs- und Berechtigungs-
+# system die Zustellung (UN- und EventKit/TCC-Anfragen). Bevorzugt Developer-
+# Zertifikat, sonst ad-hoc.
+DEV_ZERT="Apple Development: davidfeil@icloud.com (88A39Z628N)"
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "Apple Development: davidfeil@icloud.com (88A39Z628N)"; then
+    if codesign --force --deep --sign "$DEV_ZERT" "$TARGET" >/dev/null 2>&1 && codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1; then
+        echo "   signiert mit Developer-Zertifikat"
+    else
+        codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1 || true
+        echo "   Signatur fehlgeschlagen => ad-hoc signiert"
+    fi
+else
+    codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1 || true
+    echo "   kein Zertifikat => ad-hoc signiert"
+fi
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+"$lsregister" -u "$TARGET" >/dev/null 2>&1 || true
 "$lsregister" -f "$TARGET" >/dev/null 2>&1 || true
 
 echo "[3/3] Fertig: $BUNDLE"

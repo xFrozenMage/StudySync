@@ -16,3 +16,7 @@ logs/
 # Abgabetermin-Bestätigungen / Vorschläge
 .abgaben_bestaetigt.json
 AppIcon.icns
+
+# App-Log & macOS
+.abgaben_log.txt
+.DS_Store

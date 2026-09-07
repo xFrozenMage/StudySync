@@ -9,12 +9,15 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var syncRunning = false
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
+    @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
 
     let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
     private var autoTimer: Timer?
+    private var markerTimer: Timer?
     private var autoLaeuft = false
     private var autoState: [String: String] = [:]
+    private var bearbeiteterSyncMarker: String?
 
     private let tage = [
         "sonntag", "montag", "dienstag", "mittwoch",
@@ -25,9 +28,13 @@ final class AppModel: ObservableObject {
     ]
 
     init() {
+        Benachrichtigung.logPfad = engine.projectDir.appendingPathComponent(".abgaben_log.txt")
         reloadAll()
+        AppEinstellungen.initialisiereLoginItemEinmal()
         leseAutoState()
+        bearbeiteterSyncMarker = liesSyncMarker()
         startAutoTimer()
+        startMarkerBeobachter()
         aktualisiereAutoInfo()
         Benachrichtigung.actionHandler = { [weak self] response in
             Task { @MainActor in
@@ -38,6 +45,10 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             self.vorschlageTermineFuerAlleFaecher()
         }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            ErinnerungenStore.shared.voranmelden()
+        }
     }
 
     /// Scannt beim Start alle Fächer und schlägt neue Abgabetermine per Benachrichtigung vor.
@@ -45,12 +56,17 @@ final class AppModel: ObservableObject {
         let engine = self.engine
         let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
         let faecher = self.faecher
+        Benachrichtigung.logg("Start-Scan beginnt (Fächer: \(faecher.count))")
         Task.detached(priority: .utility) {
-            for fach in faecher {
+            for (i, fach) in faecher.enumerated() {
+                Benachrichtigung.logg("  Scan \(i): \(fach.name)")
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
                 let termine = TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
+                Benachrichtigung.logg("  Scan \(i): \(termine.count) Termine")
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
+                Benachrichtigung.logg("  Scan \(i): fertig")
             }
+            Benachrichtigung.logg("Start-Scan Ende")
         }
     }
 
@@ -74,11 +90,27 @@ final class AppModel: ObservableObject {
         switch response.actionIdentifier {
         case "HINZUFUEGEN":
             hinzufuegenReminder(fachId: fachId, quelle: quelle, speicher: speicher)
+        case "BEARBEITEN":
+            bearbeiteReminder(fachId: fachId, quelle: quelle)
         case "LOESCHEN":
             speicher.markiereVerworfen(fachId: fachId, quelle: quelle)
         default:
             break
         }
+    }
+
+    /// Öffnet das "Neue Erinnerung"-Menü mit vorausgefülltem Titel und Fälligkeit,
+    /// damit der Nutzer es vor dem Übernehmen prüfen/anpassen kann.
+    private func bearbeiteReminder(fachId: Int, quelle: String) {
+        guard let fach = faecher.first(where: { $0.id == fachId }) else { return }
+        let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
+        guard let termin = TerminExtraktor.extrahiereUebungen(in: uebungen)
+            .first(where: { $0.quelle == quelle }) else { return }
+        let zugabe = "\(termin.datumKurz)\(termin.zeitKurz.isEmpty ? "" : " \(termin.zeitKurz)")"
+        ErinnerungenStore.shared.oeffneNeueErinnerung(
+            titel: "\(fach.name): \(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")",
+            datum: zugabe
+        )
     }
 
     /// Legt die Erinnerung an und öffnet die Erinnerungen-App (typisches Fenster).
@@ -95,7 +127,6 @@ final class AppModel: ObservableObject {
             )
         }
         speicher.markiereBestaetigt(fachId: fachId, quelle: quelle)
-        ErinnerungenStore.shared.oeffneErinnerungen()
     }
 
     private func fachOrdner(fachId: Int) -> URL {
@@ -186,8 +217,10 @@ final class AppModel: ObservableObject {
             completion()
             benachrichtigeSync(id: nil, fehler: fehler)
             if fehler == nil {
+                letzterSyncInfo = "Letzter Sync: \(Self.jetztZeitString())"
                 benachrichtigeBeiNeuenAbgaben(fuer: faecher)
             }
+            markeSyncBearbeitet()
         }
     }
 
@@ -204,9 +237,13 @@ final class AppModel: ObservableObject {
             syncRunning = false
             completion()
             benachrichtigeSync(id: id, fehler: fehler)
-            if fehler == nil, let fach = faecher.first(where: { $0.id == id }) {
-                benachrichtigeBeiNeuenAbgaben(fach: fach)
+            if fehler == nil {
+                letzterSyncInfo = "Letzter Sync: \(Self.jetztZeitString())"
+                if let fach = faecher.first(where: { $0.id == id }) {
+                    benachrichtigeBeiNeuenAbgaben(fach: fach)
+                }
             }
+            markeSyncBearbeitet()
         }
     }
 
@@ -259,6 +296,43 @@ final class AppModel: ObservableObject {
         autoTimer = t
     }
 
+    // MARK: - Sync-Marker (externer Sync via LaunchAgent/Daemon)
+
+    private var syncMarkerUrl: URL {
+        engine.projectDir.appendingPathComponent("logs/letzter_sync.txt")
+    }
+
+    private func liesSyncMarker() -> String? {
+        guard let s = try? String(contentsOf: syncMarkerUrl, encoding: .utf8) else { return nil }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func startMarkerBeobachter() {
+        let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.pruefeSyncMarker()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        markerTimer = t
+    }
+
+    /// Fremder Sync erkannt → Übungsblätter scannen und neue Abgabetermine vorschlagen.
+    private func pruefeSyncMarker() {
+        guard let inhalt = liesSyncMarker() else { return }
+        guard inhalt != bearbeiteterSyncMarker else { return }
+        bearbeiteterSyncMarker = inhalt
+        let zeit = inhalt.split(separator: " ").first.map(String.init) ?? "?"
+        letzterSyncInfo = "Letzter Sync: \(zeit)"
+        Benachrichtigung.logg("Externer Sync erkannt (Markierer \(inhalt)) – Scan startet")
+        benachrichtigeBeiNeuenAbgaben(fuer: faecher)
+        aktualisiereAutoInfo()
+    }
+
+    private func markeSyncBearbeitet() {
+        bearbeiteterSyncMarker = liesSyncMarker()
+    }
+
     private var stateUrl: URL {
         engine.projectDir.appendingPathComponent(".autosync_ausgefuehrt.json")
     }
@@ -300,7 +374,7 @@ final class AppModel: ObservableObject {
     }
 
     private func pruefeAutomatik() {
-        guard !syncRunning && !autoLaeuft else { return }
+        guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         let heute = heuteKey()
         let kandidaten = faelligeFaecher().filter { autoState[String($0.id)] != heute }
         guard let fach = kandidaten.first else { return }
@@ -345,6 +419,12 @@ final class AppModel: ObservableObject {
         let h = besten.minuteOfDay / 60
         let m = besten.minuteOfDay % 60
         autoSyncInfo = String(format: "Nächster automatischer Sync: %@ %02d:%02d", tagKurz, h, m)
+    }
+
+    private static func jetztZeitString() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f.string(from: Date())
     }
 }
 

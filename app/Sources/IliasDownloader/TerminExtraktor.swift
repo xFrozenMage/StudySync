@@ -55,7 +55,7 @@ enum TerminExtraktor {
         var ergebnisse: [Abgabetermin] = []
         for url in allePdf(in: ordner) {
             let rel = url.path.replacingOccurrences(of: ordner.path + "/", with: "")
-            guard rel.contains("ueblatt") else { continue }
+            guard istUebungsBlatt(rel) else { continue }
             guard let text = pdfText(url) else { continue }
             if var termin = parse(text, quelle: rel) {
                 termin.hinweis = basisHinweis(termin)
@@ -65,6 +65,17 @@ enum TerminExtraktor {
         markiereJahresAnomalien(&ergebnisse)
         return ergebnisse
             .sorted { ($0.datum ?? .distantPast) < ($1.datum ?? .distantPast) }
+    }
+
+    /// Erkennt Übungsblätter am Dateinamen: "ueblatt01"/"uebungsblatt" (ILIAS) sowie
+    /// "blatt-01"/"blatt01" (z. B. Wikisource/HTML-Seiten).
+    private static func istUebungsBlatt(_ rel: String) -> Bool {
+        let s = rel.lowercased()
+        if s.contains("ueblatt") || s.contains("uebungsblatt") { return true }
+        guard let name = s.split(separator: "/").last else { return false }
+        guard let rx = try? NSRegularExpression(pattern: #"^blatt[_\-]?\d"#) else { return false }
+        let nname = String(name)
+        return rx.firstMatch(in: nname, range: NSRange(location: 0, length: (nname as NSString).length)) != nil
     }
 
     /// Pro-Blatt-Prüfung ohne Kontext: Wochentag passt zum Datum?
@@ -140,6 +151,12 @@ enum TerminExtraktor {
             }
         }
 
+        // Ein weiteres verbreitetes Format: "Abgabe bis Dienstag, den 16. Juni 2026 um 12:00 Uhr"
+        // (deutsche Monatsnamen; die Jahreszahl kann fehlen, z. B. Wikisource-Vorlesungsseiten).
+        if let termin = parseMonatsname(norm, quelle: quelle, blatt: blatt, woche: woche) {
+            return termin
+        }
+
         // Fallback: Datum in der Nähe von "Abgabe"
         guard let abgabeRange = norm.range(of: "abgabetermin", options: .caseInsensitive),
               let datum = naechstesDatum(in: norm, nahe: abgabeRange) else { return nil }
@@ -148,6 +165,49 @@ enum TerminExtraktor {
             woche: woche,
             datumKomponenten: datum,
             wochentag: nil,
+            quelle: quelle,
+            rohText: String(norm.prefix(220))
+        )
+    }
+
+    /// "Abgabe bis <Wochentag>, den <Tag>. <Monatsname> [<Jahr>] um <HH>:<MM> Uhr"
+    private static let monatsnamen: [String: Int] = [
+        "januar": 1, "februar": 2, "maerz": 3, "märz": 3, "marz": 3,
+        "april": 4, "mai": 5, "juni": 6, "juli": 7, "august": 8,
+        "september": 9, "oktober": 10, "november": 11, "dezember": 12,
+    ]
+
+    private static func parseMonatsname(_ norm: String, quelle: String, blatt: Int?, woche: Int?) -> Abgabetermin? {
+        guard let rx = try? NSRegularExpression(
+            pattern: #"Abgabe\s+bis\s+(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),\s*den\s+(\d{1,2})\.\s+([A-Za-zÄäÖöÜüß]+)(?:\s+(\d{4}))?\s+um\s+(\d{1,2}):(\d{2})\s*Uhr"#,
+            options: [.caseInsensitive]
+        ) else { return nil }
+        let ns = norm as NSString
+        guard let m = rx.firstMatch(in: norm, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let wochentag = ns.substring(with: m.range(at: 1))
+        guard let tag = Int(ns.substring(with: m.range(at: 2))) else { return nil }
+        let monatText = ns.substring(with: m.range(at: 3))
+            .lowercased()
+            .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "de_DE"))
+        guard let monat = monatsnamen[monatText] else { return nil }
+        let hatJahr = m.range(at: 4).location != NSNotFound
+        let jahr = hatJahr
+            ? (Int(ns.substring(with: m.range(at: 4))) ?? 0)
+            : Calendar.current.component(.year, from: Date())
+
+        var dc = DateComponents()
+        dc.calendar = Calendar.autoupdatingCurrent
+        dc.day = tag
+        dc.month = monat
+        dc.year = jahr
+        dc.hour = Int(ns.substring(with: m.range(at: 5))) ?? 0
+        dc.minute = Int(ns.substring(with: m.range(at: 6))) ?? 0
+        guard dc.isValidDate else { return nil }
+        return Abgabetermin(
+            blatt: blatt,
+            woche: woche,
+            datumKomponenten: dc,
+            wochentag: wochentag,
             quelle: quelle,
             rohText: String(norm.prefix(220))
         )
