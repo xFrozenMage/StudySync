@@ -11,6 +11,12 @@ struct FachDetailView: View {
     @State private var plan: [String: String] = [:]
     @State private var syncZeilen: [String] = []
     @State private var zeigeOrdnerPicker = false
+    @State private var sucheText = ""
+    @State private var suchTreffer: [SuchTreffer] = []
+    @State private var suchSuche: String?
+    @State private var suchtLaeuft = false
+    @State private var zeigeSuchErgebnisse = false
+    @State private var debounceTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -26,6 +32,34 @@ struct FachDetailView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Dateien durchsuchen …", text: $sucheText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                        .onSubmit { starteSuche() }
+                        .onChange(of: sucheText) { _, neu in
+                            debounceTask?.cancel()
+                            let text = neu.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !text.isEmpty else {
+                                suchTreffer = []
+                                suchSuche = nil
+                                zeigeSuchErgebnisse = false
+                                return
+                            }
+                            debounceTask = Task {
+                                try? await Task.sleep(nanoseconds: 450_000_000)
+                                if !Task.isCancelled {
+                                    starteSuche(text)
+                                }
+                            }
+                        }
+                    if suchtLaeuft {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .help("Durchsucht Dateinamen und PDF-Inhalte des Faches")
                 Button("Entfernen", role: .destructive) {
                     model.runFach(["fach", "remove", "--name", fach.name])
                 }
@@ -131,6 +165,11 @@ struct FachDetailView: View {
         .onDisappear {
             speichern()
         }
+        .sheet(isPresented: $zeigeSuchErgebnisse) {
+            if let suchbegriff = suchSuche {
+                FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
+            }
+        }
     }
 
     private var sycLogNotEmpty: Bool { syncZeilen.count > 1 }
@@ -142,6 +181,44 @@ struct FachDetailView: View {
         }
         let base = model.engine.projectDir.appendingPathComponent("downloads")
         return base.appendingPathComponent(fach.name).path
+    }
+
+    private func fachOrdner() -> URL {
+        if let pfad = fach.pfad, !pfad.isEmpty {
+            return URL(fileURLWithPath: pfad)
+        }
+        let base: URL
+        if let cfg = try? model.engine.loadConfig() {
+            base = URL(fileURLWithPath: cfg.download_dir)
+        } else {
+            base = model.engine.projectDir.appendingPathComponent("downloads")
+        }
+        return base.appendingPathComponent(sanitize(fach.name))
+    }
+
+    private func sanitize(_ name: String) -> String {
+        var s = name
+        for ch in "\\/:*?\"<>|" {
+            s = s.replacingOccurrences(of: String(ch), with: "_")
+        }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "kurs" : t
+    }
+
+    private func starteSuche(_ text: String? = nil) {
+        let begriff = (text ?? sucheText).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !begriff.isEmpty else { return }
+        suchSuche = begriff
+        suchtLaeuft = true
+        let ordner = fachOrdner()
+        Task {
+            let ergebnisse = await Task.detached(priority: .userInitiated) {
+                SuchService().begriffeSuche(in: ordner, begriff: begriff)
+            }.value
+            suchTreffer = ergebnisse
+            suchtLaeuft = false
+            zeigeSuchErgebnisse = true
+        }
     }
 
     private func abschnitt<Content: View>(_ titel: String, @ViewBuilder inhalt: () -> Content) -> some View {

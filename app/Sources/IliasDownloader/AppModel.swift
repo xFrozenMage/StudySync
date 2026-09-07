@@ -82,26 +82,46 @@ final class AppModel: ObservableObject {
     func syncAlle(onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
         syncRunning = true
         Task {
+            var fehler: String?
             do {
                 try await engine.runAsync(["sync", "--faechtner"], onLine: onLine)
             } catch {
-                errorMessage = error.localizedDescription
+                fehler = error.localizedDescription
+                errorMessage = fehler
             }
             syncRunning = false
             completion()
+            benachrichtigeSync(id: nil, fehler: fehler)
         }
     }
 
     func syncFach(id: Int, onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
         syncRunning = true
         Task {
+            var fehler: String?
             do {
                 try await engine.runAsync(["sync", "--faechtner", "--fach-id", "\(id)"], onLine: onLine)
             } catch {
-                errorMessage = error.localizedDescription
+                fehler = error.localizedDescription
+                errorMessage = fehler
             }
             syncRunning = false
             completion()
+            benachrichtigeSync(id: id, fehler: fehler)
+        }
+    }
+
+    private func benachrichtigeSync(id: Int?, fehler: String?) {
+        let name: String
+        if let id, let fach = faecher.first(where: { $0.id == id }) {
+            name = fach.name
+        } else {
+            name = "Alle Fächer"
+        }
+        if let fehler {
+            Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: "\(name)\n\(fehler)")
+        } else {
+            Benachrichtigung.senden(titel: "Sync abgeschlossen", body: name)
         }
     }
 
