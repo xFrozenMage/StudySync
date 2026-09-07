@@ -278,25 +278,7 @@ struct FachDetailView: View {
             }.value
             abgaben = ergebnisse
             abgabenBestaetigt = speicher.bestaetigteQuellen(fachId: id)
-            sendeAbgabeVorschlaegeWennNeu(speicher: speicher, termine: ergebnisse)
         }
-    }
-
-    /// Benachrichtigt einmalig über neue, noch unbestätigte Termine (mit „In Erinnerungen“-Aktion).
-    private func sendeAbgabeVorschlaegeWennNeu(speicher: AbgabenSpeicher, termine: [Abgabetermin]) {
-        let offen = termine.filter { !abgabenBestaetigt.contains($0.quelle) }
-        guard !offen.isEmpty else { return }
-        let fingerprint = speicher.vorschlagsFingerprint(fachId: fach.id, termine: termine)
-        guard speicher.markiereVorgeschlagen(fachId: fach.id, fingerprint: fingerprint) else { return }
-        let quellen = offen.map { $0.quelle }
-        let zeilen = offen.prefix(4).map { "• \($0.titel)" }.joined(separator: "\n")
-        let mehr = offen.count > 4 ? "\n… und \(offen.count - 4) weitere" : ""
-        Benachrichtigung.sendeAbgabenVorschlag(
-            titel: "Abgabetermine gefunden",
-            body: "\(fach.name):\n\(zeilen)\(mehr)",
-            fachId: fach.id,
-            quellen: quellen
-        )
     }
 
     private func bestaetigeAbgabe(_ termin: Abgabetermin) {

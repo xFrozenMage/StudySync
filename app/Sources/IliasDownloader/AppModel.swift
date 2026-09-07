@@ -200,6 +200,9 @@ final class AppModel: ObservableObject {
             syncRunning = false
             completion()
             benachrichtigeSync(id: nil, fehler: fehler)
+            if fehler == nil {
+                benachrichtigeBeiNeuenAbgaben(fuer: faecher)
+            }
         }
     }
 
@@ -216,6 +219,37 @@ final class AppModel: ObservableObject {
             syncRunning = false
             completion()
             benachrichtigeSync(id: id, fehler: fehler)
+            if fehler == nil, let fach = faecher.first(where: { $0.id == id }) {
+                benachrichtigeBeiNeuenAbgaben(fach: fach)
+            }
+        }
+    }
+
+    /// Nach einem Sync: frische Übungsblätter scannen und bei neuen, noch unbestätigten
+    /// Abgabeterminen benachrichtigen (Fingerprint-Dedupe: nur bei Änderung).
+    private func benachrichtigeBeiNeuenAbgaben(fuer faecher: [Fach]) {
+        for fach in faecher { benachrichtigeBeiNeuenAbgaben(fach: fach) }
+    }
+
+    private func benachrichtigeBeiNeuenAbgaben(fach: Fach) {
+        let engine = engine
+        let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
+        let ordner = fachOrdnerFuer(fach, engine: engine).appendingPathComponent("Uebungen")
+        Task.detached(priority: .utility) {
+            let termine = TerminExtraktor.extrahiereUebungen(in: ordner)
+            let bestaetigt = speicher.bestaetigteQuellen(fachId: fach.id)
+            let offen = termine.filter { !bestaetigt.contains($0.quelle) }
+            guard !offen.isEmpty else { return }
+            let fingerprint = speicher.vorschlagsFingerprint(fachId: fach.id, termine: termine)
+            guard speicher.markiereVorgeschlagen(fachId: fach.id, fingerprint: fingerprint) else { return }
+            let zeilen = offen.prefix(4).map { "• \($0.titel)" }.joined(separator: "\n")
+            let mehr = offen.count > 4 ? "\n… und \(offen.count - 4) weitere" : ""
+            Benachrichtigung.sendeAbgabenVorschlag(
+                titel: "Abgabetermine gefunden",
+                body: "\(fach.name):\n\(zeilen)\(mehr)",
+                fachId: fach.id,
+                quellen: offen.map { $0.quelle }
+            )
         }
     }
 
