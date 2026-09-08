@@ -1079,6 +1079,7 @@ def cmd_fach(args):
                 print(f"       Ziel: {f['pfad']}")
             print(f"       Plan: {cfgmod.plan_text(f)}")
             print(f"       {cfgmod.regeln_text(f)}")
+            print(f"       Abgabe-Stichworte: {cfgmod.extraktion_text(f)}")
 
     elif args.fach_cmd == "remove":
         if not (args.id or args.name):
@@ -1113,6 +1114,18 @@ def cmd_fach(args):
         print(f"[ok] Plan für '{f['name']}':")
         print("     ", cfgmod.plan_text(f) or "kein Plan")
 
+    elif args.fach_cmd == "set-extraktion":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        e = cfgmod.set_extraktion(cfg, f, args.woerter)
+        cfgmod.save_config(cfg)
+        if e is None:
+            print(f"[ok] Abgabe-Stichworte für '{f['name']}' entfernt – Extraktion nutzt wieder nur Regex + KI.")
+        else:
+            print(f"[ok] Abgabe-Stichworte für '{f['name']}':")
+            print("     ", cfgmod.extraktion_text(f))
+
     elif args.fach_cmd == "set-pfad":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
@@ -1123,6 +1136,25 @@ def cmd_fach(args):
             print(f"[ok] Zielordner für '{f['name']}': {pfad}")
         else:
             print(f"[ok] Zielordner für '{f['name']}' zurückgesetzt (Standard: downloads/<Fachname>).")
+
+    elif args.fach_cmd == "set-all":
+        # Ein kombinierter Schreibvorgang (Regeln + Extraktion + Plan) statt drei
+        # getrennten Python-Prozessen – die Fachansicht ruft genau diesen auf.
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        cfgmod.set_regeln(
+            cfg, f,
+            folie=args.folie, uebung=args.uebung, ausschluss=args.ausschluss,
+        )
+        cfgmod.set_extraktion(cfg, f, args.woerter)
+        days = {d: getattr(args, d) for d in cfgmod.WOCHENTAGE}
+        cfgmod.set_plan(cfg, f, days)
+        cfgmod.save_config(cfg)
+        print(f"[ok] Fach '{f['name']}' gespeichert:")
+        print("     ", cfgmod.regeln_text(f))
+        print(f"       Abgabe-Stichworte: {cfgmod.extraktion_text(f)}")
+        print(f"       Plan: {cfgmod.plan_text(f) or 'kein Plan'}")
 
 
 def _find_fach_arg(cfgmod, cfg, args):
@@ -1289,10 +1321,23 @@ def main():
     p_plan.add_argument("--name", help="Fach per Name")
     for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
         p_plan.add_argument(f"--{day}", help="Uhrzeit HH:MM, leer = Tag entfernen")
+    p_extraktion = fsub.add_parser("set-extraktion", help="Suchworte für die Abgabedatum-Extraktion setzen")
+    p_extraktion.add_argument("--id", type=int, help="Fach per ID")
+    p_extraktion.add_argument("--name", help="Fach per Name")
+    p_extraktion.add_argument("--woerter", help="Worte, nach denen das Abgabedatum steht (kommagetrennt); leer = entfernen")
     p_pfad = fsub.add_parser("set-pfad", help="Eigenen Zielordner pro Fach setzen")
     p_pfad.add_argument("--id", type=int, help="Fach per ID")
     p_pfad.add_argument("--name", help="Fach per Name")
     p_pfad.add_argument("--pfad", help="Absoluter Ordnerpfad; leer = Standard (downloads/<Fachname>)")
+    p_all = fsub.add_parser("set-all", help="Regeln + Abgabe-Stichworte + Plan in einem Schreibvorgang setzen")
+    p_all.add_argument("--id", type=int, help="Fach per ID")
+    p_all.add_argument("--name", help="Fach per Name")
+    p_all.add_argument("--folie", help="Stichworte für Folien (kommagetrennt)")
+    p_all.add_argument("--uebung", help="Stichworte für Übungen (kommagetrennt)")
+    p_all.add_argument("--ausschluss", help="Stichworte zum Ausschließen (kommagetrennt)")
+    p_all.add_argument("--woerter", help="Worte, nach denen das Abgabedatum steht (kommagetrennt)")
+    for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
+        p_all.add_argument(f"--{day}", help="Uhrzeit HH:MM; leer = Tag entfernen, fehlend = unverändert")
 
     sp_sort = sub.add_parser("sortieren", help="Downloads nach Stichworten sortieren")
     sp_sort.add_argument("--fach", help="Nur dieses Fach sortieren (Name)")

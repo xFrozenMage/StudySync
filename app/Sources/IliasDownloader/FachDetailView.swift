@@ -11,6 +11,7 @@ struct FachDetailView: View {
     @State private var folieWoerter: [String] = []
     @State private var uebungWoerter: [String] = []
     @State private var ausschlussWoerter: [String] = []
+    @State private var abgabeWoerter: [String] = []
     @State private var plan: [String: String] = [:]
     @State private var syncZeilen: [String] = []
     @State private var zeigeOrdnerPicker = false
@@ -85,6 +86,12 @@ struct FachDetailView: View {
                     abschnitt("Stichworte für Übungen") {
                         RegelChips(woerter: $uebungWoerter)
                     }
+                    abschnitt("Stichworte für das Abgabedatum") {
+                        RegelChips(woerter: $abgabeWoerter)
+                        Text("Worte, nach denen das Abgabedatum steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt; die 5 Wörter davor und danach gehen an die Extraktion.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     abschnitt("Ausschluss (kommen nach Sonstiges/)") {
                         RegelChips(woerter: $ausschlussWoerter)
                     }
@@ -153,6 +160,7 @@ struct FachDetailView: View {
             folieWoerter = fach.regeln.folie
             uebungWoerter = fach.regeln.uebung
             ausschlussWoerter = fach.regeln.ausschluss
+            abgabeWoerter = fach.extraktion?.suchbegriffe ?? []
             plan = fach.plan
         }
         .onChange(of: fach) { _, neuerFach in
@@ -162,6 +170,7 @@ struct FachDetailView: View {
             folieWoerter = neuerFach.regeln.folie
             uebungWoerter = neuerFach.regeln.uebung
             ausschlussWoerter = neuerFach.regeln.ausschluss
+            abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
             plan = neuerFach.plan
         }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
@@ -233,22 +242,19 @@ struct FachDetailView: View {
     }
 
     private func speichern(kette: (() -> Void)? = nil) {
-        let args = [
-            "fach", "set-regeln", "--id", "\(fach.id)",
+        // Ein kombinierter Python-Aufruf statt drei getrennten (set-regeln →
+        // set-extraktion → set-plan): Die Fachansicht schreibt alles in einem
+        // Schreibvorgang (run.py fach set-all), das macht Speichern spürbar
+        // flüssiger und vermeidet drei reloadAll()-Zyklen.
+        var args = [
+            "fach", "set-all", "--id", "\(fach.id)",
             "--folie", folieWoerter.joined(separator: ", "),
             "--uebung", uebungWoerter.joined(separator: ", "),
             "--ausschluss", ausschlussWoerter.joined(separator: ", "),
+            "--woerter", abgabeWoerter.joined(separator: ", "),
         ]
-        model.runFach(args) {
-            speicherePlan(kette: kette)
-        }
-    }
-
-    private func speicherePlan(kette: (() -> Void)? = nil) {
-        var args = ["fach", "set-plan", "--id", "\(fach.id)"]
         // Alle 7 Tage explizit übergeben – deaktivierte (leere) Tage erhalten
-        // ein leeres "" und werden so in der config.json entfernt. Nur die
-        // vorhandenen Tage zu übergeben würde sie über die UI unentfernbar machen.
+        // ein leeres "" und werden so in der config.json entfernt.
         for tag in WOCHENTAGE_KEYS {
             args += ["--\(tag)", plan[tag] ?? ""]
         }

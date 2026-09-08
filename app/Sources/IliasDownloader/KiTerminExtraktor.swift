@@ -45,11 +45,27 @@ enum KiTerminExtraktor {
         // Kontext ("context window exceeded"). Der Termin steht praktisch immer
         // im Kopfbereich des Blattes.
         let fokus = fokussiere(text)
-        guard !fokus.isEmpty else { return nil }
+        return await holeDatum(fokus)
+    }
+
+    /// Konfig-geführte Extraktion (Per-Fach-Stichworte): Der Aufrufer reicht
+    /// bereits einen kleinen, zugeschnittenen Text mit, und zwar den Blattkopf
+    /// (Erscheinungsdatum für relative Termine) plus die Kontext-Ausschnitte um
+    /// die Stichworte des Nutzers. Kein `fokussiere`, der Text ist schon klein.
+    static func extrahiere(konfigKopf kopf: String, kontext: String) async -> Rohergebnis? {
+        let text = "Kopf des Blattes (für das Erscheinungsdatum):\n\(kopf)\n\n" +
+                   "Kontext-Ausschnitte um die vom Nutzer gesetzten Stichworte " +
+                   "(dort steht der Abgabetermin vermutlich nahe bei):\n\(kontext)"
+        return await holeDatum(text)
+    }
+
+    /// Gemeinsamer Kern: prompt + Modell-Antwort auswerten.
+    private static func holeDatum(_ text: String) async -> Rohergebnis? {
+        guard !text.isEmpty else { return nil }
 
         do {
             let session = LanguageModelSession(model: .default)
-            let antwort = try await session.respond(to: bauePrompt(fokus), generating: KiDatum.self)
+            let antwort = try await session.respond(to: bauePrompt(text), generating: KiDatum.self)
             let inhalt = antwort.content
             guard let datumString = inhalt.datum?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !datumString.isEmpty else { return nil }
@@ -104,9 +120,10 @@ enum KiTerminExtraktor {
     /// Ende des Blattes, getrennt durch [...]. So deckt er beide typischen
     /// Positionen ab: Termine stehen bei den meisten Vorlesungen im Kopfbereich,
     /// bei "Technische Informatik" (Rechnerarchitektur) aber ausdrücklich am Ende
-    /// des Blattes. Die Begrenzung hält den Prompt sicher unterhalb des
-    /// Kontext-Windows des Modells.
-    static func fokussiere(_ text: String, radius: Int = 700) -> String {
+    /// des Blattes. Der Radius ist großzügig (1800), weil lange Instituts-Header
+    /// (Uni, Professur, Betreuer, Semesterhinweise) sonst den Frist-Satz aus dem
+    /// Fenster schieben; das Modell verarbeitet diese Größe ohne Latenzverlust.
+    static func fokussiere(_ text: String, radius: Int = 1800) -> String {
         let np = text as NSString
         let länge = np.length
         guard länge > 0 else { return "" }

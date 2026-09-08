@@ -71,7 +71,7 @@ final class AppModel: ObservableObject {
             for (i, fach) in faecher.enumerated() {
                 Benachrichtigung.logg("  Scan \(i): \(fach.name)")
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
-                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
+                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"), fach: fach)
                 Benachrichtigung.logg("  Scan \(i): \(termine.count) Termine")
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
                 Benachrichtigung.logg("  Scan \(i): fertig")
@@ -115,8 +115,9 @@ final class AppModel: ObservableObject {
         guard let fach = faecher.first(where: { $0.id == fachId }) else { return }
         let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
         Task {
-            guard let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen)
-                .first(where: { $0.quelle == quelle }) else { return }
+            // Nur das eine Blatt auswerten (nicht den ganzen Ordner erneut scannen).
+            guard let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen, fach: fach, nurDatei: quelle)
+                .first else { return }
             let zugabe = "\(termin.datumKurz)\(termin.zeitKurz.isEmpty ? "" : " \(termin.zeitKurz)")"
             ErinnerungenStore.shared.oeffneNeueErinnerung(
                 titel: "\(fach.name): \(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")",
@@ -127,11 +128,13 @@ final class AppModel: ObservableObject {
 
     /// Legt die Erinnerung an und öffnet die Erinnerungen-App (typisches Fenster).
     private func hinzufuegenReminder(fachId: Int, quelle: String, speicher: AbgabenSpeicher) {
-        let name = faecher.first { $0.id == fachId }?.name ?? "Fach \(fachId)"
+        guard let fach = faecher.first(where: { $0.id == fachId }) else { return }
+        let name = fach.name
         let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
         Task {
-            let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen)
-                .first(where: { $0.quelle == quelle })
+            // Nur das eine Blatt auswerten (nicht den ganzen Ordner erneut scannen).
+            let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen, fach: fach, nurDatei: quelle)
+                .first
             if let termin {
                 ErinnerungenStore.shared.bestaetige(
                     termin: termin,
@@ -404,7 +407,7 @@ final class AppModel: ObservableObject {
         Task.detached(priority: .utility) {
             for fach in faecher {
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
-                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"))
+                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"), fach: fach)
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
             }
         }
@@ -415,7 +418,7 @@ final class AppModel: ObservableObject {
         let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
         let ordner = fachOrdnerFuer(fach, engine: engine).appendingPathComponent("Uebungen")
         Task.detached(priority: .utility) {
-            let termine = await TerminExtraktor.extrahiereUebungen(in: ordner)
+            let termine = await TerminExtraktor.extrahiereUebungen(in: ordner, fach: fach)
             Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
         }
     }

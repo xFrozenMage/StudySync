@@ -38,6 +38,7 @@ DEFAULT_REGELN = {
     "uebung": ["uebung", "übung", "blatt", "aufgabe", "exercise"],
     "ausschluss": [],
 }
+DEFAULT_EXTRAKTION = {"suchbegriffe": []}
 
 
 def load_config() -> dict:
@@ -119,6 +120,7 @@ def add_fach(cfg: dict, fach_id, name: str, quelle: str = "ilias", link: str | N
         "plan": {},
         "regeln": deepcopy(DEFAULT_REGELN),
         "ziel": deepcopy(DEFAULT_ZIEL),
+        "extraktion": deepcopy(DEFAULT_EXTRAKTION),
     }
     if link:
         fach["link"] = link
@@ -190,6 +192,25 @@ def set_plan(cfg: dict, fach: dict, days: dict) -> dict:
     return plan
 
 
+def set_extraktion(cfg: dict, fach: dict, woerter: str | None) -> dict | None:
+    """Setzt die Suchworte für die Abgabedatum-Extraktion eines Faches.
+
+    Leere Woerter entfernen den Eintrag (der Extraktor nutzt dann wieder
+    ausschließlich die globale Regex + KI). Rückgabe: geändertes Objekt
+    oder None, wenn der Eintrag entfernt wurde.
+    """
+    worte = _split_words(woerter or "")
+    if not worte:
+        fach.pop("extraktion", None)
+        return None
+    e = fach.get("extraktion")
+    if not e or not isinstance(e, dict):
+        e = deepcopy(DEFAULT_EXTRAKTION)
+        fach["extraktion"] = e
+    e["suchbegriffe"] = worte
+    return e
+
+
 def regeln_text(fach: dict) -> str:
     r = fach.get("regeln") or {}
     folie = ", ".join(r.get("folie", [])) or "-"
@@ -203,3 +224,9 @@ def plan_text(fach: dict) -> str:
     if not plan:
         return "kein Plan"
     return ", ".join(f"{day} {time}" for day, time in plan.items())
+
+
+def extraktion_text(fach: dict) -> str:
+    e = fach.get("extraktion") or {}
+    worte = e.get("suchbegriffe") or []
+    return ", ".join(worte) or "-"

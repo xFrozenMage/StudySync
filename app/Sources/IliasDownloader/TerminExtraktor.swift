@@ -51,21 +51,49 @@ struct Abgabetermin: Identifiable, Equatable {
 enum TerminExtraktor {
     static let wochentage = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
+    /// Wörter vor/nach einem Fach-Stichwort, die als Kontext gezogen werden.
+    /// 12 statt 5: Im akademischen Deutsch stehen oft Füllphrasen zwischen
+    /// Signalwort und Datum ("Die Abgabe für dieses Übungsblatt erfolgt bis
+    /// spätestens ..."). 12 Wörter fangen solche Nebensätze sicher ein.
+    static let kontextWoerter = 12
+
     /// Vollständige Extraktion inkl. On-Device-KI als Fallback. Die Regex-Stufe
     /// läuft zuerst (schnell, deterministisch); nur bei Nicht-Treffern wird die
     /// lokale Apple-Intelligence-Stufe (FoundationModels) befragt.
-    static func extrahiereUebungen(in ordner: URL) async -> [Abgabetermin] {
+    ///
+    /// `fach` kann Per-Fach-Suchworte (`extraktion.suchbegriffe`) mitbringen.
+    /// Sind welche gesetzt, gilt deren deterministisches Ergebnis vor der
+    /// globalen Regex; erst danach die Konfig-KI (Kontext + Blattkopf).
+    static func extrahiereUebungen(in ordner: URL, fach: Fach? = nil, nurDatei: String? = nil) async -> [Abgabetermin] {
         var ergebnisse: [Abgabetermin] = []
+        let suchbegriffe = fach?.extraktion?.suchbegriffe ?? []
 
-        // Pro Blatt: Regex zuerst, ggfs. parallel fürs Blatt gesammelt
+        // Pro Blatt: Konfig-deterministisch > globale Regex > Konfig-KI > KI aufs ganze Blatt.
+        // Die Konfig-KI läuft bewusst HINTER der (deterministischen) Regex: Formulierungen wie
+        // "Abgabe: Nächsten Freitag, 1600" löst `parseRelativerTermin` exakt aus dem Blattkopf;
+        // ein KI-Raten darf diese sichere Auflösung nicht überstimmen.
         var offeneBlätter: [(url: URL, rel: String)] = []
         for url in allePdf(in: ordner) {
             let rel = url.path.replacingOccurrences(of: ordner.path + "/", with: "")
+            if let nurDatei, rel != nurDatei { continue }
             guard istUebungsBlatt(rel) else { continue }
             guard let text = pdfText(url) else { continue }
-            if var termin = parse(text, quelle: rel) {
-                termin.hinweis = basisHinweis(termin)
-                ergebnisse.append(termin)
+            let norm = normalisiere(text)
+
+            var termin: Abgabetermin?
+            if !suchbegriffe.isEmpty {
+                termin = await terminMitStichwortenDeterministisch(norm, suchbegriffe: suchbegriffe, quelle: rel)
+            }
+            if termin == nil, let regexTermin = parse(norm, quelle: rel) {
+                termin = regexTermin
+            }
+            if termin == nil, !suchbegriffe.isEmpty {
+                termin = await terminMitStichwortenKI(norm, suchbegriffe: suchbegriffe, quelle: rel)
+            }
+            // basisHinweis zentral für ALLE Stufen setzen (Konfig-Treffer haben sonst keinen).
+            if var t = termin {
+                if t.hinweis == nil { t.hinweis = basisHinweis(t) }
+                ergebnisse.append(t)
             } else {
                 offeneBlätter.append((url, rel))
             }
@@ -73,9 +101,15 @@ enum TerminExtraktor {
 
         // KI-Fallback nur für die Blätter, die die Regex nicht auflösen konnte.
         // Modell-Laden kostet Zeit → nur dann überhaupt laden.
+        // Zusätzlicher Schutz gegen ERFUNDENE Termine: Nur wenn der Text überhaupt
+        // einen Frist-Hinweis (Abgabe/Frist/bis …) oder ein datumsartiges Token
+        // enthält, darf die KI überhaupt einen Termin liefern – sonst halluziniert
+        // das Modell auf datumsfreien Blättern (z. B. "Wiederholungsaufgaben") gern
+        // einen pauschalen Termin, den es dann vor dem Lehrstuhltext nicht mehr prüft.
         if !offeneBlätter.isEmpty, #available(macOS 26.0, *) {
             for fall in offeneBlätter {
                 guard let text = pdfText(fall.url) else { continue }
+                guard kiIstSinnvoll(normalisiere(text)) else { continue }
                 if var termin = await kiTermin(text: text, quelle: fall.rel) {
                     termin.hinweis = basisHinweis(termin)
                     ergebnisse.append(termin)
@@ -87,6 +121,16 @@ enum TerminExtraktor {
         markiereJahresAnomalien(&ergebnisse)
         return ergebnisse
             .sorted { ($0.datum ?? .distantPast) < ($1.datum ?? .distantPast) }
+    }
+
+    /// Verhindert ausgedachte Termine: Die ganze-Blatt-KI läuft nur, wenn der Text
+    /// einen Frist-Hinweis (Abgabe/Frist/Deadline/Rückgabe/Abzugeben/bis …) enthält.
+    /// Eine bloße Datumsangabe reicht dafür NICHT – sonst erfindet das Modell etwa
+    /// bei Präsenzaufgaben ("Woche vom 20.10.–27.10.2025") einen Abgabetermin.
+    private static func kiIstSinnvoll(_ norm: String) -> Bool {
+        let muster = #"(?i)(abgabe|abgabetermin|abgabefrist|abgabe-frist|frist|deadline|rückgab|abzugeben|einzureichen|einwerfen|einwurf|briefkasten|bis\s+(?:zum?|am|den)?\s*(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|morgen|übermorgen)|bis\s*(?:zum?|am|den)?\s*\d{1,2}\.\s*\d{1,2}\.(?:\s*(?:20)\d{2})?)"#
+        guard let rx = try? NSRegularExpression(pattern: muster) else { return false }
+        return rx.firstMatch(in: norm, range: NSRange(location: 0, length: (norm as NSString).length)) != nil
     }
 
     /// Wandle ein KI-Rohergebnis in `Abgabetermin` um (gleiche Ausgabe wie Regex).
@@ -174,6 +218,15 @@ enum TerminExtraktor {
         return text
     }
 
+    /// Normiert den PDF-Text: NBSP → Leerzeichen, alle Whitespace-Folgen zu
+    /// einem einzigen Leerzeichen. Gleiche Normierung wie `parse`.
+    private static func normalisiere(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
     private static func allePdf(in dir: URL) -> [URL] {
         let fm = FileManager.default
         guard let ents = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
@@ -198,10 +251,7 @@ enum TerminExtraktor {
     }
 
     static func parse(_ text: String, quelle: String) -> Abgabetermin? {
-        let norm = text
-            .replacingOccurrences(of: "\u{00A0}", with: " ")
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
+        let norm = normalisiere(text)
         let blatt = blattAus(quelle: quelle)
         let woche = wocheAus(quelle: quelle)
 
@@ -248,6 +298,188 @@ enum TerminExtraktor {
             quelle: quelle,
             rohText: String(norm.prefix(220))
         )
+    }
+
+    // MARK: - Konfig-Stufe (Per-Fach-Suchworte)
+
+    /// Stufe 0-Deterministik: der Nutzer hat pro Fach Worte hinterlegt, NACH denen
+    /// das Abgabedatum steht (z. B. "Abgabe" oder "Deadline"). Zu jedem Treffer
+    /// werden `kontextWoerter` Wörter davor/danach gezogen und darin ein Literal-
+    /// Datum gesucht (TT.MM.JJJJ oder Tag. Monat Jahr). Liefert kein deterministisches
+    /// Datum, folgt danach die globale Regex; erst wenn auch diese scheitert, geht
+    /// der Kontext (samt Blattkopf) an die KI (siehe `terminMitStichwortenKI`).
+    private static func terminMitStichwortenDeterministisch(_ norm: String, suchbegriffe: [String], quelle: String) async -> Abgabetermin? {
+        let blatt = blattAus(quelle: quelle)
+        let woche = wocheAus(quelle: quelle)
+        let kontext = kontexte(norm, suchbegriffe: suchbegriffe)
+        guard !kontext.isEmpty else { return nil }
+
+        for (suchwort, snippet) in kontext {
+            guard let dc = datumImKontext(snippet, suchwort: suchwort) else { continue }
+            return Abgabetermin(
+                blatt: blatt,
+                woche: woche,
+                datumKomponenten: dc,
+                wochentag: wochentagImKontext(snippet),
+                quelle: quelle,
+                rohText: String(norm.prefix(220))
+            )
+        }
+        return nil
+    }
+
+    /// Stufe 0-KI: der deterministische Konfig-Treffer und die globale Regex haben
+    /// kein Datum geliefert → die Ausschnitte samt Blattkopf an die lokale KI geben.
+    private static func terminMitStichwortenKI(_ norm: String, suchbegriffe: [String], quelle: String) async -> Abgabetermin? {
+        let blatt = blattAus(quelle: quelle)
+        let woche = wocheAus(quelle: quelle)
+        let kontext = kontexte(norm, suchbegriffe: suchbegriffe)
+        guard !kontext.isEmpty, #available(macOS 26.0, *) else { return nil }
+
+        // Kein Literal-Datum im Kontext → die Ausschnitte samt Blattkopf der
+        // KI geben. Der Kopf erlaubt das Auflösen relativer Termine.
+        let kopf = String(norm.prefix(500))
+        let kontextText = kontext.map { "\($0.suchwort): \($0.snippet)" }.joined(separator: "\n")
+        guard let roh = await KiTerminExtraktor.extrahiere(konfigKopf: kopf, kontext: kontextText) else { return nil }
+        return Abgabetermin(
+            blatt: blatt,
+            woche: woche,
+            datumKomponenten: roh.datumKomponenten,
+            wochentag: roh.wochentag,
+            quelle: quelle,
+            rohText: String(norm.prefix(220))
+        )
+    }
+
+/// Alle Vorkommen jedes Suchworts, je mit ±`kontextWoerter` Wörtern.
+    /// Ein Token trifft nur bei exakter Übereinstimmung (nach Trimmen der
+    /// Satzzeichen) — so erfasst "Abgabe" nicht ungewollt "Abgabetermin",
+    /// und die globale Regex kann an dessen Stelle greifen.
+    /// VERNEINTE Vorkommen werden übersprungen: In "keine Abgabe" steht der
+    /// Termin nicht dahinter, aber der ±12-Wörter-Ausschnitt enthält leicht
+    /// eine fremde Datumsangabe (z. B. den Feiertag "Am 4. Juni …"), die die
+    /// Stufe 0 sonst als Abgabetermin verkaufen würde.
+    private static func kontexte(_ norm: String, suchbegriffe: [String]) -> [(suchwort: String, snippet: String)] {
+        let tokens = norm.split(separator: " ").map(String.init)
+        let verneinungen: Set<String> = ["kein", "keine", "keinen", "keiner", "keinem", "keines", "nicht", "nichts", "no"]
+        var ergebnisse: [(String, String)] = []
+        for such in suchbegriffe {
+            let ziel = such.lowercased()
+            for (i, token) in tokens.enumerated() {
+                let t = token.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                guard t == ziel else { continue }
+                if i > 0 {
+                    let vor = tokens[i - 1].lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                    if verneinungen.contains(vor) { continue }
+                }
+                let von = max(0, i - TerminExtraktor.kontextWoerter)
+                let bis = min(tokens.count - 1, i + TerminExtraktor.kontextWoerter)
+                ergebnisse.append((such, tokens[von...bis].joined(separator: " ")))
+            }
+        }
+        return ergebnisse
+    }
+
+    /// Deterministische Datumssuche im Kontext-Ausschnitt: zuerst TT.MM.JJJJ
+    /// (nahe am Suchwort), dann "Tag. Monatsname Jahr".
+    /// Wichtig: Der Anker wird per WORTGRENZEN-Regex gesetzt, nicht per
+    /// `range(of:)` – sonst trifft etwa "Abgabe" das Präfix in "Abgabetermin"
+    /// und das Datum wird am falschen Wort gemessen. Ebenso wichtig: Bei einer
+    /// relativen Formulierung ("Abgabe: [Nächsten] Freitag, 1600") liefert der
+    /// Monatsname-Pfad sonst das ERSCHEINUNGSDATUM aus dem Blattkopf als Termin;
+    /// dann gibt der deterministische Pfad bewusst nach (die Regex/KI löst den
+    /// relativen Termin über den Wochentag korrekt auf).
+    private static func datumImKontext(_ snippet: String, suchwort: String) -> DateComponents? {
+        let klein = snippet.lowercased()
+        let musterText = "\\b" + NSRegularExpression.escapedPattern(for: suchwort.lowercased()) + "\\b"
+        guard let rx = try? NSRegularExpression(pattern: musterText) else { return nil }
+        guard let m = rx.firstMatch(in: klein, range: NSRange(location: 0, length: (klein as NSString).length)) else { return nil }
+        let wb = Range(m.range(at: 0), in: klein) ?? snippet.startIndex..<snippet.startIndex
+        if let dc = naechstesDatum(in: snippet, nahe: wb) { return dc }
+        if hatRelativenWochentagDirektNach(snippet, suchwort: suchwort) { return nil }
+        return datumMitMonatsname(in: snippet, nahe: wb)
+    }
+
+    /// Relative Signatur wie "Abgabe: Nächsten Freitag" bzw. "Abgabe, Montag"?
+    /// Nur der WOCHTAGSNAME direkt (nach Komma/Doppelpunkt) hinter dem Suchwort
+    /// zählt – "Abgabetermin" zählt nicht (Wortgrenze), "Abgabe am Freitag" auch
+    /// nicht (dazwischen steht ein Wort).
+    private static func hatRelativenWochentagDirektNach(_ snippet: String, suchwort: String) -> Bool {
+        let tag = "(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag)"
+        let musterText = "\\b" + NSRegularExpression.escapedPattern(for: suchwort.lowercased()) +
+            "\\W*(?:Nächsten?\\W*)?\\b" + tag + "\\b"
+        guard let rx = try? NSRegularExpression(pattern: musterText, options: [.caseInsensitive]) else { return false }
+        let klein = snippet.lowercased()
+        return rx.firstMatch(in: klein, range: NSRange(location: 0, length: (klein as NSString).length)) != nil
+    }
+
+    /// "TT. Monatsname JJJJ" (Jahr optional) nahe dem Suchwort. Eine direkt
+    /// darauf folgende Uhrzeit wird über `uhrzeitNach` mitgenommen – Formate
+    /// "…, 16:00 Uhr", "… 16.00" UND die vierstellige TI-Konvention "…, 1600".
+    private static func datumMitMonatsname(in snippet: String, nahe range: Range<String.Index>) -> DateComponents? {
+        let re = #"(\d{1,2})\.\s*([A-Za-zÄäÖöÜüß]+)(?:\s+(\d{4}))?"#
+        guard let rx = try? NSRegularExpression(pattern: re, options: [.caseInsensitive]) else { return nil }
+        let ns = snippet as NSString
+        let zielOffset = range.lowerBound.utf16Offset(in: snippet)
+        var bester: (Int, DateComponents)?
+        rx.enumerateMatches(in: snippet, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+            guard let m else { return }
+            guard let tag = Int(ns.substring(with: m.range(at: 1))), (1...31).contains(tag) else { return }
+            let monatText = ns.substring(with: m.range(at: 2))
+                .lowercased()
+                .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "de_DE"))
+            guard let monat = monatsnamen[monatText] else { return }
+            var jahr = 0
+            if m.range(at: 3).location != NSNotFound {
+                jahr = Int(ns.substring(with: m.range(at: 3))) ?? 0
+            }
+            if jahr == 0 { jahr = Calendar.current.component(.year, from: Date()) }
+            var dc = DateComponents()
+            dc.calendar = Calendar.autoupdatingCurrent
+            dc.day = tag; dc.month = monat; dc.year = jahr
+            if let zeit = uhrzeitNach(snippet, ab: m.range(at: 0)) {
+                dc.hour = zeit.hour; dc.minute = zeit.minute
+            }
+            guard dc.isValidDate else { return }
+            let abstand = abs(m.range(at: 0).location - zielOffset)
+            if bester == nil || abstand < bester!.0 { bester = (abstand, dc) }
+        }
+        return bester?.1
+    }
+
+    /// Optional direkt hinter einer Datumsangabe stehende Uhrzeit. Formate:
+    /// "16:00", "16.00", "1600" (vierstellig, Konvention Technische Informatik),
+    /// jeweils optional "Uhr" danach; davor wahlweise ", ", "um", "bis" oder
+    /// "bis um".
+    /// Der Ausschnitt ist bewusst kurz (16 Zeichen), damit keine weiter entfernte
+    /// Jahreszahl als Uhrzeit missdeutet wird.
+    private static func uhrzeitNach(_ text: String, ab range: NSRange) -> (hour: Int, minute: Int)? {
+        let rest = (text as NSString).substring(from: range.location + range.length)
+        let probe = String(rest.prefix(16))
+        let re = #"^\s*(?:,\s+)?(?:um\s+|bis(?:\s*um)?\s+)?(?:(\d{1,2}):(\d{2})|(\d{1,2})\.(\d{2})|(\d{1,2})(\d{2}))(?:\s*Uhr)?"#
+        guard let rx = try? NSRegularExpression(pattern: re),
+              let m = rx.firstMatch(in: probe, range: NSRange(location: 0, length: (probe as NSString).length)) else { return nil }
+        let ns = probe as NSString
+        if m.range(at: 1).location != NSNotFound, m.range(at: 2).location != NSNotFound,
+           let h = Int(ns.substring(with: m.range(at: 1))),
+           let mi = Int(ns.substring(with: m.range(at: 2))),
+           (0...23).contains(h), (0...59).contains(mi) {
+            return (h, mi)
+        }
+        if m.range(at: 5).location != NSNotFound, m.range(at: 6).location != NSNotFound,
+           let h = Int(ns.substring(with: m.range(at: 5))),
+           let mi = Int(ns.substring(with: m.range(at: 6))),
+           (0...23).contains(h), (0...59).contains(mi) {
+            return (h, mi)
+        }
+        return nil
+    }
+
+    /// Erster Wochentagsname im Kontext (für `basisHinweis`).
+    private static func wochentagImKontext(_ s: String) -> String? {
+        let tage = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"]
+        for t in tage where s.range(of: t, options: .caseInsensitive) != nil { return t }
+        return nil
     }
 
     /// "Abgabe bis <Wochentag>, [den] <Tag>. <Monatsname> [<Jahr>] um <HH>:<MM> Uhr"
@@ -365,13 +597,15 @@ enum TerminExtraktor {
         }
         guard let kopfDatumKomp = kopf else { return nil }
 
-        // Relativen Wochentag im Ende suchen ("Abgabe: [Nächsten] <Wochentag>[, HHMM]").
+        // Relativen Wochentag im Dokument suchen ("Abgabe: [Nächsten] <Wochentag>[, HHMM]").
+        // Über das GESAMTE Dokument statt nur am Ende: Manche Vorlesungen setzen die
+        // relative Angabe direkt in den Kopfbereich; bei langen Blättern läge sie sonst
+        // außerhalb des letzten 1000-Zeichen-Fensters.
         guard let relRx = try? NSRegularExpression(
             pattern: #"Abgabe:\s*(?:Nächsten?\s+)?(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag)(?:\s*,\s*(\d{2})(\d{2}))?"#,
             options: [.caseInsensitive]
         ) else { return nil }
-        let endeBereich = NSRange(location: max(0, ns.length - 1000), length: min(ns.length, 1000))
-        guard let mr = relRx.firstMatch(in: norm, range: endeBereich) else { return nil }
+        guard let mr = relRx.firstMatch(in: norm, range: NSRange(location: 0, length: ns.length)) else { return nil }
         let zielWort = ns.substring(with: mr.range(at: 1)).lowercased()
         guard let ziel = wochentagIndex[zielWort] else { return nil }
 
@@ -406,12 +640,14 @@ enum TerminExtraktor {
     }
 
     /// Reihenfolge: volle Form (Wochentag + Datum + Zeit) zuerst, dann Datum+Zeit, dann nur Datum.
+    /// Präfix flexibel: "Abgabetermin:"/ "Abgabe:" oder ohne Doppelpunkt – damit greifen
+    /// auch Formulierungen wie "Abgabe: 15.05.2026" oder "Abgabetermin 15.05.2026".
     private static let muster: [NSRegularExpression] = {
         let rau = [
-            #"Abgabetermin:\s*(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),\s*(\d{1,2})\.(\d{1,2})\.(\d{4}),?\s*bis(?:\s*um)?\s*(\d{1,2}):(\d{2})\s*Uhr"#,
-            #"Abgabetermin:\s*(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),\s*(\d{1,2})\.(\d{1,2})\.(\d{4})"#,
-            #"Abgabetermin:\s*(\d{1,2})\.(\d{1,2})\.(\d{4}),?\s*bis(?:\s*um)?\s*(\d{1,2}):(\d{2})\s*Uhr"#,
-            #"Abgabetermin:\s*(\d{1,2})\.(\d{1,2})\.(\d{4})"#,
+            #"(?:Abgabetermin|Abgabe):?\s*(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),\s*(\d{1,2})\.(\d{1,2})\.(\d{4}),?\s*bis(?:\s*um)?\s*(\d{1,2}):(\d{2})\s*Uhr"#,
+            #"(?:Abgabetermin|Abgabe):?\s*(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),\s*(\d{1,2})\.(\d{1,2})\.(\d{4})"#,
+            #"(?:Abgabetermin|Abgabe):?\s*(\d{1,2})\.(\d{1,2})\.(\d{4}),?\s*bis(?:\s*um)?\s*(\d{1,2}):(\d{2})\s*Uhr"#,
+            #"(?:Abgabetermin|Abgabe):?\s*(\d{1,2})\.(\d{1,2})\.(\d{4})"#,
         ]
         return rau.compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
     }()
@@ -468,6 +704,11 @@ enum TerminExtraktor {
         return wochentage.first { $0.caseInsensitiveCompare(wert) == .orderedSame } ?? nil
     }
 
+    /// Nächstes Datum (TT.MM.JJJJ) zum gegebenen Bereich. Eine direkt dahinter
+    /// stehende Uhrzeit ("15.05.2026, 14:00 Uhr" / "15.05.2026 14:00" /
+    /// "15.05.2026, 1600") wird über `uhrzeitNach` mitgenommen; ohne Uhrzeit
+    /// bleiben hour/minute NIL, damit die UI "ganztags" statt "00:00 Uhr" zeigt
+    /// (gleiche Regel wie `auswerten`).
     private static func naechstesDatum(in text: String, nahe range: Range<String.Index>) -> DateComponents? {
         let re = #"(\d{1,2})\.(\d{1,2})\.(\d{4})"#
         guard let rx = try? NSRegularExpression(pattern: re) else { return nil }
@@ -481,7 +722,10 @@ enum TerminExtraktor {
                   let jahr = Int(ns.substring(with: m.range(at: 3))) else { return }
             var dc = DateComponents()
             dc.calendar = Calendar.autoupdatingCurrent
-            dc.day = tag; dc.month = monat; dc.year = jahr; dc.hour = 0; dc.minute = 0
+            dc.day = tag; dc.month = monat; dc.year = jahr
+            if let zeit = uhrzeitNach(text, ab: m.range(at: 0)) {
+                dc.hour = zeit.hour; dc.minute = zeit.minute
+            }
             guard dc.isValidDate else { return }
             let abstand = abs(m.range(at: 0).location - zielOffset)
             if best == nil || abstand < best!.0 { best = (abstand, dc) }

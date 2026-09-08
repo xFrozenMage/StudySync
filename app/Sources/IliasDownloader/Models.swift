@@ -9,11 +9,18 @@ struct Fach: Identifiable, Codable, Equatable {
     var plan: [String: String]
     var regeln: Regeln
     var ziel: [String: String]
+    var extraktion: Extraktion?
 
     struct Regeln: Codable, Equatable {
         var folie: [String]
         var uebung: [String]
         var ausschluss: [String]
+    }
+
+    /// Per-Fach-Suchworte für die Abgabedatum-Extraktion. Wenn gesetzt, wird
+    /// vor der globalen Regex gesucht, wann das Fach selbst die Abgabe nennt.
+    struct Extraktion: Codable, Equatable {
+        var suchbegriffe: [String]
     }
 }
 
