@@ -125,6 +125,26 @@ class AutoLoginFehler(Exception):
     """Auto-Login fehlgeschlagen und Browser-Fallback ist deaktiviert."""
 
 
+class SessionAbgelaufenFehler(Exception):
+    """Mitten im Download lieferte ILIAS eine Login- bzw. Fehlerseite statt der
+    Datei (Session abgelaufen). Der Sync muss dann ABBRECHEN – er darf nicht
+    stillschweigend alle restlichen Dateien überspringen und "Fertig" melden."""
+
+
+def _sieht_aus_wie_login_seite(body: bytes | None) -> bool:
+    """True, wenn die Antwort keine Datei, sondern eine ILIAS-Login-/Weiterleitungs-
+    seite ist (typisch für eine abgelaufene Session). Nur (kleine) HTML-Seiten
+    mit Login-Anzeichen zählen – niemals echte Datei-Inhalte."""
+    if not body or len(body) >= 300_000:
+        return False
+    return any(h in body for h in (
+        b"login.php",
+        b"cmd=force_login",
+        b"formlogin",
+        b"gm_loginform",
+    )) and b"<" in body
+
+
 def try_auto_login(pw):
     """Headless-Login über den Uni-Logindienst (myLogin/Shibboleth).
 
@@ -620,6 +640,10 @@ def download_one(opener, href: str, name: str, dest: Path):
                 os.replace(tmp, dest)
                 print(f"  [ok] {dest.name} (via GET-Fallback)", flush=True)
                 return True
+            if _sieht_aus_wie_login_seite(body):
+                raise SessionAbgelaufenFehler(
+                    "ILIAS lieferte eine Login-/Fehlerseite statt der Datei (Session abgelaufen)."
+                )
             print(f"  [überspringen] keine PDF: {cname or name} ({ctype or sfx or 'unbekannt'})", flush=True)
             return True
         dest = dest.with_name(cname)
@@ -633,6 +657,10 @@ def download_one(opener, href: str, name: str, dest: Path):
         if body is None:
             print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
             return True
+        if _sieht_aus_wie_login_seite(body):
+            raise SessionAbgelaufenFehler(
+                "ILIAS lieferte eine Login-/Fehlerseite statt der Datei (Session abgelaufen)."
+            )
         if not body.startswith(b"%PDF"):
             print(f"  [überspringen] keine gültige PDF (Inhalt, {len(body)} Bytes): {dest.name}", flush=True)
             return True
@@ -643,6 +671,10 @@ def download_one(opener, href: str, name: str, dest: Path):
             os.fsync(fh.fileno())
         os.replace(tmp, dest)
         print(f"  [ok] {dest.name}", flush=True)
+    except SessionAbgelaufenFehler:
+        # Nach oben durchreichen: Der Sync muss abbrechen, nicht stillschweigend
+        # weitermachen, wenn die Session mitten im Download abgelaufen ist.
+        raise
     except Exception as ex:
         print(f"  [fehler] Download '{name}': {ex}", flush=True)
     return True
@@ -721,17 +753,26 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
                 file_url = resolve_folder_url(e["href"])
                 r = download_one(opener, file_url, name, dest)
                 q.put(("ok", r))
+            except SessionAbgelaufenFehler as ex:
+                # Session weg => sofort den ganzen Sync abbrechen (kein Weiter-
+                # rattern durch alle restlichen Dateien). Der Haupt-Thread führt
+                # die Exception weiter nach oben.
+                q.put(("abort", ex))
             except Exception as ex:
                 q.put(("err", str(ex)))
         t = threading.Thread(target=worker, daemon=True)
         t.start()
+        status = "timeout"
         try:
-            q.get(timeout=60)
+            status, wert = q.get(timeout=60)
         except queue.Empty:
+            status = "timeout"
             print(f"  [überspringen] Download '{name}' dauerte zu lange (Timeout)", flush=True)
             # Kurz auf den Rest warten; falls der Thread danach weiterläuft,
             # kann er nur noch eine .part-Datei hinterlassen (niemals eine fertige).
             t.join(timeout=10)
+        if status == "abort":
+            raise wert
         time.sleep(0.2)
 
     # Phase 3: Ordner rekursiv
@@ -846,8 +887,9 @@ def _schreibe_sync_marker(fach_id: int | None = None):
 
 
 def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None,
-             auto_login: bool = False, no_browser_fallback: bool = False):
+             auto_login: bool = False, no_browser_fallback: bool = False) -> int:
     cfg = load_config()
+    gescheitert = False
 
     if faechtner:
         faecher = cfg.get("fach", [])
@@ -889,8 +931,15 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                                 continue
                             try:
                                 download_course_sorted(page, course, fach, cfg)
+                            except SessionAbgelaufenFehler as e:
+                                # Session mitten im Download abgelaufen: abbrechen –
+                                # alle übrigen Fächer nutzen dieselbe Session.
+                                print(f"[fehler] Session abgelaufen bei '{course.get('name')}': {e}")
+                                gescheitert = True
+                                break
                             except Exception as e:
                                 print(f"[fehler] Fach {course.get('name')}: {e}")
+                                gescheitert = True
                     finally:
                         context.close()
                         browser.close()
@@ -906,9 +955,14 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                     weblink.sync_fach(fach, Path(cfg["download_dir"]))
             except Exception as e:
                 print(f"[fehler] Link-Fach {fach.get('name')}: {e}")
-        _schreibe_sync_marker(fach_id)
+                gescheitert = True
+        # Erfolgs-Marker nur bei einem fehlerfreien Lauf: Der App-/Daemon-Dedup
+        # (".autosync_ausgefuehrt.json") verlässt sich auf den Exit-Code 0, und
+        # "Letzter Sync" darf bei einem abgebrochenen Lauf nicht als Erfolg gelten.
+        if not gescheitert:
+            _schreibe_sync_marker(fach_id)
         print("\nFertig.")
-        return
+        return 1 if gescheitert else 0
 
     # Ohne --faechtner (ausgewählte Kurse) wird ein Browser gebraucht;
     # öffne eine eigene Playwright-Instanz, falls nicht übergeben.
@@ -1264,7 +1318,9 @@ def main():
 
     if args.cmd == "sync":
         # Browser wird nur gestartet, wenn tatsächlich ILIAS-/Kurs-Sync nötig ist.
-        cmd_sync(None, args.all, args.faechtner, args.fach_id, args.auto_login, args.no_browser)
+        # Exit-Code ≠ 0 bei fehlerhaftem Lauf (Session-Ablauf o. ä.), damit
+        # Daemon/autosync den Sync NICHT als erledigt markieren.
+        sys.exit(cmd_sync(None, args.all, args.faechtner, args.fach_id, args.auto_login, args.no_browser))
         return
 
     with sync_playwright() as pw:

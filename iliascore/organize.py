@@ -95,7 +95,14 @@ def plan_file(fach: dict, src: Path, target_root: Path) -> Path | None:
 
 
 def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:
-    """Sammelt alle noch nicht sortierten Dateien mit ihren Zielpfaden."""
+    """Sammelt alle noch nicht sortierten Dateien mit ihren Zielpfaden.
+
+    Es werden nur LOSE Dateien direkt im Fachordner berücksichtigt. Dateien in
+    Unterordnern (außerhalb von Folien/Uebungen/Sonstiges) bleiben unangetastet:
+    Bei einem eigenen `pfad`-Zielordner sind darin enthaltene Unterordner (z. B.
+    Notizen/, Zusammenfassungen/, Altklausuren/) private Daten des Nutzers und
+    dürfen nicht automatisch verschoben werden.
+    """
     cdir = course_dir(target_root, fach)
     if not cdir.exists():
         return []
@@ -107,6 +114,10 @@ def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:
             rel = p.relative_to(cdir)
         except ValueError:
             continue
+        if len(rel.parts) > 1:
+            # Nur lose Dateien auf der obersten Ebene einsammeln – Unterordner
+            # (private Ordner, aber auch Woche-XX-Unterordner) nicht anfassen.
+            continue
         if already_sorted(rel, fach):
             continue
         dst = plan_file(fach, p, target_root)
@@ -117,6 +128,15 @@ def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:
 
 def move_file(src: Path, dst: Path) -> str:
     """Kopiert sicher, prüft die Größe und löscht erst dann die Quelle."""
+    try:
+        # src und dst sind DIESELBE Datei (gleicher Pfad, oder nur andere
+        # Groß-/Kleinschreibung auf dem case-insensitiven macOS-Dateisystem) –
+        # dann gibt es nichts zu tun und vor allem nichts zu löschen: os.unlink
+        # würde die einzige Kopie physisch entfernen.
+        if src.samefile(dst):
+            return "skip"
+    except OSError:
+        pass  # gleiche Datei nicht ermittelbar (z. B. dst existiert nicht)
     if dst.exists():
         if dst.stat().st_size == src.stat().st_size:
             # Ziel ist identisch (gleiche Größe) – die Quelldatei ist ein

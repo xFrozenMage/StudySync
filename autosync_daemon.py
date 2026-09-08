@@ -24,6 +24,7 @@ from autosync import (
     MARKER_DIR,
     STATE,
     WOCHENTAGE,
+    _holeAutoLoginDaten,
     _log,
     _marker,
     _write_state,
@@ -41,43 +42,6 @@ MIN_SCHLAF = 30
 def _sigterm(_signum, _frame):
     global TERMINATE
     TERMINATE = True
-
-
-def _holeAutoLoginDaten():
-    """Liest Auto-Login-Daten (falls konfiguriert): Benutzer aus UserDefaults,
-    Passwort aus dem Apple Schlüsselbund via `security` (nicht über Argumente)."""
-    import subprocess as sp
-
-    # Auto-Login muss in den Einstellungen aktiv sein – sonst bleibt zwar oft der
-    # Benutzer gespeichert, aber wir würden sonst alle 5 Minuten einen nutzlosen
-    # Schlüsselbund-Zugriff machen und Fehler ins Log schreiben (Log-Spam).
-    try:
-        aktiv = sp.run(
-            ["defaults", "read", "de.iliasdownloader", "autoLoginAktiv"],
-            capture_output=True, text=True, check=True,
-        ).stdout.strip()
-    except Exception:
-        return None
-    if aktiv != "1":
-        return None
-
-    defaults = ["defaults", "read", "de.iliasdownloader", "autoLoginBenutzer"]
-    try:
-        user = sp.run(defaults, capture_output=True, text=True, check=True).stdout.strip()
-    except Exception:
-        return None
-    if not user:
-        return None
-    cmd = ["security", "find-generic-password", "-s",
-           "de.iliasdownloader", "-a", user, "-w"]
-    try:
-        passwort = sp.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()[0]
-    except Exception:
-        _log("Auto-Login konfiguriert, aber Passwort nicht aus dem Schlüsselbund lesbar.")
-        return None
-    if not passwort:
-        return None
-    return user, passwort
 
 
 def _run_einmal(now: datetime | None = None) -> None:

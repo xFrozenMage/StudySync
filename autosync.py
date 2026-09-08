@@ -39,6 +39,42 @@ def _marker(fach_id) -> Path:
     return MARKER_DIR / f"running-{fach_id}"
 
 
+def _holeAutoLoginDaten():
+    """Liest Auto-Login-Daten (falls konfiguriert): Benutzer aus UserDefaults,
+    Passwort aus dem Apple Schlüsselbund via `security` (nicht über Argumente).
+
+    Geteilt mit autosync_daemon.py, damit die CLI-Variante (run.py autosync run)
+    genauso strikt einloggen kann wie der LaunchAgent.
+    """
+    try:
+        aktiv = subprocess.run(
+            ["defaults", "read", "de.iliasdownloader", "autoLoginAktiv"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except Exception:
+        return None
+    if aktiv != "1":
+        return None
+
+    defaults = ["defaults", "read", "de.iliasdownloader", "autoLoginBenutzer"]
+    try:
+        user = subprocess.run(defaults, capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:
+        return None
+    if not user:
+        return None
+    cmd = ["security", "find-generic-password", "-s",
+           "de.iliasdownloader", "-a", user, "-w"]
+    try:
+        passwort = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    except Exception:
+        _log("Auto-Login konfiguriert, aber Passwort nicht aus dem Schlüsselbund lesbar.")
+        return None
+    if not passwort:
+        return None
+    return user, passwort
+
+
 def faellig(fach: dict, weekday: str, now: datetime) -> bool:
     """True, wenn das Fach für weekday eine feste Zeit hat und diese erreicht ist."""
     zeit = (fach.get("plan") or {}).get(weekday)
@@ -77,9 +113,21 @@ def main() -> int:
         _log(f"Start Sync: {fach['name']} [{key}]")
         ok = False
         try:
+            args = [sys.executable, str(HERE / "run.py"), "sync", "--faechtner", "--fach-id", str(fach["id"])]
+            stdin_text = None
+            auto = _holeAutoLoginDaten()
+            if auto:
+                user, passwort = auto
+                args += ["--auto-login", "--no-browser"]
+                stdin_text = f"{user}\n{passwort}\n"
+                _log(f"Auto-Login aktiviert (Benutzer {user}) – strikt (kein sichtbarer Browser).")
+            else:
+                # Ohne Auto-Login nie ein sichtbares Browserfenster öffnen (Hintergrund).
+                args += ["--no-browser"]
             result = subprocess.run(
-                [sys.executable, str(HERE / "run.py"), "sync", "--faechtner", "--fach-id", str(fach["id"]), "--no-browser"],
+                args,
                 cwd=str(HERE),
+                input=stdin_text,
                 capture_output=True,
                 text=True,
                 timeout=3000,

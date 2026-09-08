@@ -107,13 +107,23 @@ enum TerminExtraktor {
         #endif
     }
 
-    /// Erkennt Übungsblätter am Dateinamen: "ueblatt01"/"uebungsblatt" (ILIAS) sowie
-    /// "blatt-01"/"blatt01" (z. B. Wikisource/HTML-Seiten).
+    /// Erkennt Übungsblätter am Dateinamen. Akzeptiert dieselben Begriffe, die
+    /// auch classify.py in den Übungsordner sortiert: "ueblatt"/"uebungsblatt"
+    /// (ILIAS), "blatt-01"/"blatt01" sowie "uebung"/"übung"/"aufgabe"/"exercise"
+    /// (ggf. mit Nummer, z. B. uebung_01.pdf, exercise01.pdf). Umlaute werden
+    /// vorher auf die ae/ue/oe-Form normalisiert, damit "Übungsblatt 3" passt.
     private static func istUebungsBlatt(_ rel: String) -> Bool {
-        let s = rel.lowercased()
+        var s = rel.lowercased()
+        s = s
+            .replacingOccurrences(of: "ä", with: "ae")
+            .replacingOccurrences(of: "ö", with: "oe")
+            .replacingOccurrences(of: "ü", with: "ue")
+            .replacingOccurrences(of: "ß", with: "ss")
         if s.contains("ueblatt") || s.contains("uebungsblatt") { return true }
         guard let name = s.split(separator: "/").last else { return false }
-        guard let rx = try? NSRegularExpression(pattern: #"^blatt[_\-]?\d"#) else { return false }
+        guard let rx = try? NSRegularExpression(
+            pattern: #"^(blatt|ueblatt|uebungsblatt|uebung|aufgabe|exercise)[ _\-]?\d"#
+        ) else { return false }
         let nname = String(name)
         return rx.firstMatch(in: nname, range: NSRange(location: 0, length: (nname as NSString).length)) != nil
     }

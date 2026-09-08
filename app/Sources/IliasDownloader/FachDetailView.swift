@@ -257,17 +257,19 @@ struct FachDetailView: View {
 
     /// Speichert den Plan sofort (debounced), damit ein schnelles Fach-Wechseln
     /// den Zustand nicht verliert – nicht erst im onDisappear warten.
+    ///
+    /// Wichtig: Dabei werden auch die Stichworte (folieWoerter/uebungWoerter/
+    /// ausschlussWoerter) mitgespeichert. runFach ruft nach jedem Schreiben
+    /// reloadAll() auf, und `.onChange(of: fach)` überschreibt die @State-Felder
+    /// mit dem Stand von der Platte – ein reines set-plan würde also die noch
+    /// NICHT gespeicherten Stichwort-Änderungen des Nutzers verwerfen.
     private func speicherePlanSofort() {
         planSpeicherTimer?.invalidate()
-        let fach = self.fach
-        let plan = self.plan
+        // Struktur (kein weak möglich); @State liest über die State-Storage
+        // immer die AKTUELLEN Werte, und onDisappear invalidiert den Timer.
         planSpeicherTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
             Task { @MainActor in
-var args = ["fach", "set-plan", "--id", "\(fach.id)"]
-                for tag in WOCHENTAGE_KEYS {
-                    args += ["--\(tag)", plan[tag] ?? ""]
-                }
-                model.runFach(args)
+                self.speichern()
             }
         }
     }

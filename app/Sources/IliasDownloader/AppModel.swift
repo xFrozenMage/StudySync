@@ -343,6 +343,8 @@ final class AppModel: ObservableObject {
 
     func syncAlle(onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
         syncRunning = true
+        let fachIds = faecher.map { $0.id }
+        for fachId in fachIds { markiereSyncLaeuft(fuer: fachId) }
         Task {
             var fehler: String?
             do {
@@ -364,11 +366,13 @@ final class AppModel: ObservableObject {
             // aufnehmen – der Watcher wird nur für bereits existierende Pfade
             // gesetzt (open() schlägt sonst fehl).
             erneuereOrdnerWatching()
+            for fachId in fachIds { entmarkiereSync(fuer: fachId) }
         }
     }
 
     func syncFach(id: Int, onLine: @escaping (String) -> Void, completion: @escaping (String?) -> Void) {
         syncRunning = true
+        markiereSyncLaeuft(fuer: id)
         Task {
             var fehler: String?
             do {
@@ -389,6 +393,7 @@ final class AppModel: ObservableObject {
             markeSyncBearbeitet()
             aktualisiereLeereFaecher()
             erneuereOrdnerWatching()
+            entmarkiereSync(fuer: id)
         }
     }
 
@@ -545,6 +550,23 @@ final class AppModel: ObservableObject {
     /// Sync anlegt und nach Abschluss entfernt (`logs/running-<fach_id>`).
     private func runningMarker(fuer fachId: Int) -> URL {
         engine.projectDir.appendingPathComponent("logs/running-\(fachId)")
+    }
+
+    /// Solange dieser Marker existiert, synct die App das Fach gerade – der
+    /// Daemon prüft ihn (logs/running-<id>, mtime < 1 h) und überspringt das
+    /// Fach dann. So starten App und Daemon nie gleichzeitig run.py für dasselbe
+    /// Fach (klare .part-Kollisionen und doppelte Synchronisation).
+    private func markiereSyncLaeuft(fuer fachId: Int) {
+        let url = runningMarker(fuer: fachId)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? Date().timeIntervalSince1970.description.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func entmarkiereSync(fuer fachId: Int) {
+        try? FileManager.default.removeItem(at: runningMarker(fuer: fachId))
     }
 
     /// True, wenn der Daemon dieses Fach gerade (oder innerhalb der letzten
