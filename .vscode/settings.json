@@ -1,0 +1,9 @@
+{
+  "files.associations": {
+    "**/*.swift": "plaintext",
+    "**/Package.swift": "plaintext"
+  },
+  "swift.sourcekit-lsp.disable": true,
+  "sourcekit-lsp.disable": true,
+  "swift.disableSwiftPackageManagerIntegration": true
+}

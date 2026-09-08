@@ -19,7 +19,7 @@ UID_="$(id -u)"
 echo "Deinstalliere ILIAS-Downloader aus: $HERE"
 
 # 1) LaunchAgent stoppen + entfernen
-LABEL="de.davidfeil.iliasdownloader.autosync"
+LABEL="de.iliasdownloader.autosync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 if [ -f "$PLIST" ]; then
     echo "[1/6] Stoppe Auto-Sync-Daemon ..."

@@ -26,7 +26,7 @@ cd IliasDownloader
 
 1. **Python-Umgebung**: `python3 -m venv venv`, `pip install -r requirements.txt`, `venv/bin/playwright install chromium`
 2. **App bauen & installieren**: `app/build_app.sh` → `swift build -c release`, App-Bundle mit Icon und Info.plist erstellen, signieren (Developer-Zertifikat, sonst ad-hoc), nach `/Applications` kopieren
-3. **Auto-Sync-Daemon**: LaunchAgent anlegen und laden (`~/Library/LaunchAgents/de.davidfeil.iliasdownloader.autosync.plist`)
+3. **Auto-Sync-Daemon**: LaunchAgent anlegen und laden (`~/Library/LaunchAgents/de.iliasdownloader.autosync.plist`)
 
 > Voraussetzung am Ziel-Mac: **Xcode** bzw. die Command-Line-Tools (für `swift build`, `sips`, `iconutil`, `codesign`).
 
@@ -196,7 +196,7 @@ run.py fach set-pfad --name "Technik" --pfad "/Users/du/Studium/Technik"   # lee
 Falls gewünscht, kann die App eine abgelaufene Session **automatisch und ohne sichtbaren Browser** erneuern:
 
 1. In der App: **Einstellungen → Auto-Login aktivieren**, Benutzername eingeben, Passwort speichern.
-2. Das Passwort landet **ausschließlich im Apple-Schlüsselbund** (Service `de.davidfeil.iliasdownloader`).
+2. Das Passwort landet **ausschließlich im Apple-Schlüsselbund** (Service `de.iliasdownloader`).
 3. Beim Ablaufen übernimmt die App die Anmeldung über den Uni-Login (Shibboleth), komplett headless.
 
 **Sicherheitsdesign (verifiziert):**

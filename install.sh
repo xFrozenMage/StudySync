@@ -30,7 +30,7 @@ echo "[2/4] Baue App ..."
 "$HERE/app/build_app.sh"
 
 # 3) LaunchAgent (Auto-Sync-Daemon) einrichten
-LABEL="de.davidfeil.iliasdownloader.autosync"
+LABEL="de.iliasdownloader.autosync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 if [ ! -f "$PLIST" ]; then
     echo "[3/4] Richte Auto-Sync-Daemon ein ..."

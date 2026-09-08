@@ -1,6 +1,4 @@
 .build/
 build/
 .DS_Store
-icon/AppIcon-1024.png
-icon/AppIcon.iconset/
 icon/make_icon

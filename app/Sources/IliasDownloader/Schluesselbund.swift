@@ -5,7 +5,7 @@ import Security
 /// (nur dieses Gerät, nach dem ersten Entsperren lesbar – auch beim
 /// Hintergrundstart über das Login-Item).
 enum Schluesselbund {
-    private static let service = "de.davidfeil.iliasdownloader"
+    private static let service = "de.iliasdownloader"
 
     static func speichere(password: String, fuer benutzer: String) -> Bool {
         let base: [String: Any] = [

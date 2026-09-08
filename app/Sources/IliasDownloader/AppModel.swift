@@ -26,7 +26,7 @@ final class AppModel: ObservableObject {
     /// sonst gegenseitig überschreiben (Lost Update, z.B. Plan vs. Regeln).
     private var runFachKette: Task<Void, Never>?
 
-    private var ordnerWatchQueue = DispatchQueue(label: "de.davidfeil.ordnerwatch")
+    private var ordnerWatchQueue = DispatchQueue(label: "de.iliasdownloader.ordnerwatch")
     private var watchDick: [URL: DispatchSourceFileSystemObject] = [:]
 
     private let tage = [
@@ -539,7 +539,7 @@ final class AppModel: ObservableObject {
         for fach in faecher {
             for (tag, zeit) in fach.plan where !zeit.isEmpty {
                 let idx = tage.firstIndex(of: tag) ?? 0
-                let daysAhead = (idx + 7 - weekday) % 7
+                let daysAhead = (idx + 8 - weekday) % 7
                 let parts = zeit.split(separator: ":")
                 let minute = (Int(parts.first ?? "0") ?? 0) * 60 + (Int(parts.count > 1 ? parts[1] : "0") ?? 0)
                 if beste == nil || daysAhead < beste!.daysAhead || (daysAhead == beste!.daysAhead && minute < beste!.minuteOfDay) {

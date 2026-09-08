@@ -45,7 +45,7 @@ cat > "$CONTENT/Info.plist" <<EOF
 <dict>
     <key>CFBundleName</key><string>IliasDownloader</string>
     <key>CFBundleDisplayName</key><string>IliasDownloader</string>
-    <key>CFBundleIdentifier</key><string>de.davidfeil.iliasdownloader</string>
+    <key>CFBundleIdentifier</key><string>de.iliasdownloader</string>
     <key>CFBundleVersion</key><string>0.1</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleExecutable</key><string>IliasDownloader</string>
@@ -81,10 +81,10 @@ cp -R "$BUNDLE" "$TARGET"
 xattr -cr "$TARGET" >/dev/null 2>&1 || true
 find "$TARGET" -name ".DS_Store" -delete 2>/dev/null || true
 # Ohne gültige Signatur verweigert das Benachrichtigungs- und Berechtigungs-
-# system die Zustellung (UN- und EventKit/TCC-Anfragen). Bevorzugt Developer-
-# Zertifikat, sonst ad-hoc.
-DEV_ZERT="Apple Development: davidfeil@icloud.com (88A39Z628N)"
-if security find-identity -v -p codesigning 2>/dev/null | grep -q "Apple Development: davidfeil@icloud.com (88A39Z628N)"; then
+# system die Zustellung (UN- und EventKit/TCC-Anfragen). Bevorzugt ein
+# vorhandenes Apple-Development-Zertifikat, sonst ad-hoc.
+DEV_ZERT="$(security find-identity -v -p codesigning 2>/dev/null | grep -o '"[^"]*Apple Development[^"]*"' | head -1 | tr -d '"')"
+if [ -n "$DEV_ZERT" ]; then
     if codesign --force --deep --sign "$DEV_ZERT" "$TARGET" >/dev/null 2>&1 && codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1; then
         echo "   signiert mit Developer-Zertifikat"
     else

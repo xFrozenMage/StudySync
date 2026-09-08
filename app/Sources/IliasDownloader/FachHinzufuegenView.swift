@@ -5,8 +5,6 @@ struct FachHinzufuegenView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var gewaehlt: Kurs.ID?
-    @State private var eigenerID = ""
-    @State private var eigenerName = ""
     @State private var webLink = ""
     @State private var webName = ""
     @State private var modus = 0
@@ -20,8 +18,7 @@ struct FachHinzufuegenView: View {
 
             Picker("Quelle", selection: $modus) {
                 Text("Kursliste").tag(0)
-                Text("Manuell").tag(1)
-                Text("Von anderer Website").tag(2)
+                Text("Von anderer Website").tag(1)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -41,11 +38,6 @@ struct FachHinzufuegenView: View {
                             }
                         }
                         .frame(height: 220)
-                    }
-                } else if modus == 1 {
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField("Kurs-ID (aus run.py list)", text: $eigenerID)
-                        TextField("Name", text: $eigenerName)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
@@ -78,20 +70,16 @@ struct FachHinzufuegenView: View {
                 Button("Hinzufügen") {
                     if modus == 0, let id = gewaehlt, let kurs = kurse.first(where: { $0.id == id }) {
                         model.runFach(["fach", "add", "--id", "\(kurs.id)", "--name", kurs.name])
-                    } else if modus == 1, let id = Int(eigenerID), !eigenerName.isEmpty {
-                        model.runFach(["fach", "add", "--id", "\(id)", "--name", eigenerName])
-                    } else if modus == 2, !webName.isEmpty, !webLink.isEmpty {
+                    } else {
                         model.addFachWeb(name: webName, link: webLink)
                     }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(modus == 0 ? gewaehlt == nil
-                         : modus == 1 ? eigenerID.isEmpty || eigenerName.isEmpty
-                         : webName.isEmpty || webLink.isEmpty)
+                .disabled(modus == 0 ? gewaehlt == nil : webName.isEmpty || webLink.isEmpty)
             }
         }
         .padding(20)
-        .frame(width: 560, height: 460)
+        .frame(width: 520, height: 420)
     }
 }
