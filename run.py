@@ -80,6 +80,21 @@ def get_browser_context(pw, storage_state=None, headless=False):
     return browser, context
 
 
+def _valid_session(path) -> bool:
+    """True, wenn die Session-Datei gültiges, nicht-leeres JSON enthält.
+
+    Eine geleerte/kaputte session.json (z.B. 0 Bytes) würde Playwright sonst
+    mit JSONDecodeError crashen lassen; sie wird stattdessen als 'keine
+    Session' behandelt.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return isinstance(data, dict) and bool(data)
+    except Exception:
+        return False
+
+
 def is_logged_in(page) -> bool:
     try:
         page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=2500)
@@ -184,11 +199,8 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
                      no_browser_fallback=False):
     """Gibt eine (browser, context, page) zurück, die mit einer gültigen Session verbunden ist."""
     storage_state = None
-    if storage_state_path.exists():
-        try:
-            storage_state = storage_state_path
-        except Exception:
-            storage_state = None
+    if storage_state_path.exists() and _valid_session(storage_state_path):
+        storage_state = storage_state_path
 
     browser = None
     context = None
