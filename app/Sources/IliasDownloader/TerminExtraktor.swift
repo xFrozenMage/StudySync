@@ -419,7 +419,7 @@ enum TerminExtraktor {
 
         switch (hatWochentag, pattern.numberOfCaptureGroups) {
         case (true, 6): setzeDatumUndZeit(tagG: 2, monatG: 3, jahrG: 4, stundeG: 5, minuteG: 6)
-        case (true, 3): setzeDatum(tagG: 2, monatG: 3, jahrG: 4)
+        case (true, 4): setzeDatum(tagG: 2, monatG: 3, jahrG: 4)
         case (false, 5): setzeDatumUndZeit(tagG: 1, monatG: 2, jahrG: 3, stundeG: 4, minuteG: 5)
         default: setzeDatum(tagG: 1, monatG: 2, jahrG: 3)
         }

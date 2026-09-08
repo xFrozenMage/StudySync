@@ -38,17 +38,17 @@ enum Benachrichtigung {
             logg("persistenz: style=banner, re-add aktiv")
             beobachteteQueue.sync {
                 beobachtete[req.identifier] = req
-            }
-            guard reAddTask == nil else { return }
-            reAddTask = Task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 10_000_000_000)
-                    let aktuell = beobachteteQueue.sync {
-                        beobachtete
-                    }
-                    for (id, r) in aktuell {
-                        try? await UNUserNotificationCenter.current().add(r)
-                        logg("re-add \(id)")
+                guard reAddTask == nil else { return }
+                reAddTask = Task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 10_000_000_000)
+                        let aktuell = beobachteteQueue.sync {
+                            beobachtete
+                        }
+                        for (id, r) in aktuell {
+                            try? await UNUserNotificationCenter.current().add(r)
+                            logg("re-add \(id)")
+                        }
                     }
                 }
             }
@@ -56,13 +56,12 @@ enum Benachrichtigung {
     }
 
     static func notifikationAbgeschlossen(_ id: String) {
-        let leer = beobachteteQueue.sync { () -> Bool in
+        beobachteteQueue.sync {
             beobachtete.removeValue(forKey: id)
-            return beobachtete.isEmpty
-        }
-        if leer {
-            reAddTask?.cancel()
-            reAddTask = nil
+            if beobachtete.isEmpty {
+                reAddTask?.cancel()
+                reAddTask = nil
+            }
         }
     }
 
@@ -71,9 +70,9 @@ enum Benachrichtigung {
     static func stoppePersistenz() {
         beobachteteQueue.sync {
             beobachtete.removeAll()
+            reAddTask?.cancel()
+            reAddTask = nil
         }
-        reAddTask?.cancel()
-        reAddTask = nil
     }
 
     static func logg(_ s: String) {

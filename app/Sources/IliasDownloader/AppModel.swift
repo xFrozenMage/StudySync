@@ -532,10 +532,13 @@ final class AppModel: ObservableObject {
             if fehler != nil {
                 // Sync fehlgeschlagen (Netz, Session, Crash): Markierung zurücknehmen,
                 // damit das Fach beim nächsten Timer-Durchlauf erneut versucht wird.
+                // Kein sofortiger Neuaufruf – sonst Endlos-Spam solange der Fehler besteht.
                 self.leseAutoState()
                 self.autoState.removeValue(forKey: String(fach.id))
                 self.schreibeAutoState()
+                return
             }
+            // Nur bei Erfolg direkt das nächste fällige Fach abarbeiten.
             self.pruefeAutomatik()
         })
     }
