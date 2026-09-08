@@ -1,6 +1,14 @@
 import SwiftUI
 import UserNotifications
 
+/// Status des im Schlüsselbund hinterlegten Auto-Login-Passworts.
+enum PasswortStatus: Equatable {
+    case unbekannt
+    case gespeichert(benutzer: String)
+    case nichtGespeichert
+    case fehler
+}
+
 /// Einstellungen-Fenster (erreichbar über „IliasDownloader → Einstellungen…“).
 struct EinstellungenView: View {
     @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
@@ -12,6 +20,7 @@ struct EinstellungenView: View {
     @State private var passwort = ""
     @State private var hinweisStil: String = "…"
     @State private var stilBanner = true
+    @State private var passwortStatus: PasswortStatus = .unbekannt
 
     var body: some View {
         Form {
@@ -49,20 +58,39 @@ struct EinstellungenView: View {
                         if !$0 {
                             Schluesselbund.loesche(benutzer: benutzer)
                             passwort = ""
+                            passwortStatus = .nichtGespeichert
+                        } else {
+                            pruefePasswortStatus()
                         }
                     }
                 if autoLoginAktiv {
                     TextField("Benutzername", text: $benutzer)
-                        .onChange(of: benutzer) { AppEinstellungen.autoLoginBenutzer = $0 }
+                        .onChange(of: benutzer) {
+                            AppEinstellungen.autoLoginBenutzer = $0
+                            passwortStatus = .unbekannt
+                        }
+                        .onSubmit { pruefePasswortStatus() }
                     SecureField("Passwort (Apple Schlüsselbund)", text: $passwort)
-                    if !passwort.isEmpty && !benutzer.isEmpty {
+                    HStack(spacing: 8) {
                         Button("Passwort speichern") {
-                            AppEinstellungen.autoLoginBenutzer = benutzer
-                            if Schluesselbund.speichere(password: passwort, fuer: benutzer) {
+                            AppEinstellungen.autoLoginBenutzer = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if Schluesselbund.speichere(password: passwort, fuer: benutzer.trimmingCharacters(in: .whitespacesAndNewlines)) {
                                 passwort = ""
+                                passwortStatus = .gespeichert(benutzer: benutzer.trimmingCharacters(in: .whitespacesAndNewlines))
+                            } else {
+                                passwortStatus = .fehler
+                            }
+                        }
+                        .disabled(passwort.isEmpty || benutzer.isEmpty)
+                        if let belegt = belegterBenutzer, belegt.isEmpty == false {
+                            Button("Entfernen") {
+                                Schluesselbund.loesche(benutzer: belegt)
+                                passwort = ""
+                                passwortStatus = .nichtGespeichert
                             }
                         }
                     }
+                    statusAnzeige
                 }
             } header: {
                 Text("Auto-Login")
@@ -86,7 +114,66 @@ struct EinstellungenView: View {
         }
         .formStyle(.grouped)
         .frame(width: 460, height: 360)
-        .onAppear { aktualisiereStil() }
+        .onAppear {
+            aktualisiereStil()
+            if autoLoginAktiv {
+                pruefePasswortStatus()
+            }
+        }
+    }
+
+    /// Benutzer, für den aktuell ein Passwort im Schlüsselbund liegt (falls einer).
+    private var belegterBenutzer: String? {
+        guard autoLoginAktiv, !benutzer.isEmpty,
+              Schluesselbund.holePassword(fuer: benutzer) != nil else { return nil }
+        return benutzer
+    }
+
+    /// Anzeige des Auto-Login-Status (gespeichert / nicht gespeichert / Fehler).
+    @ViewBuilder
+    private var statusAnzeige: some View {
+        switch passwortStatus {
+        case .unbekannt:
+            EmptyView()
+        case .gespeichert(let b):
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Zugangsdaten für „\(b)“ sind im Schlüsselbund gespeichert.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .nichtGespeichert:
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(.orange)
+                Text("Noch keine Zugangsdaten gespeichert.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .fehler:
+            HStack(spacing: 6) {
+                Image(systemName: "xmark.circle")
+                    .foregroundStyle(.red)
+                Text("Speichern fehlgeschlagen. Bitte erneut versuchen.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Prüft beim Öffnen / Benutzerwechsel, ob ein Passwort hinterlegt ist.
+    private func pruefePasswortStatus() {
+        let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !b.isEmpty else {
+            passwortStatus = .nichtGespeichert
+            return
+        }
+        if Schluesselbund.holePassword(fuer: b) != nil {
+            passwortStatus = .gespeichert(benutzer: b)
+        } else {
+            passwortStatus = .nichtGespeichert
+        }
     }
 
     private func aktualisiereStil() {
