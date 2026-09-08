@@ -234,6 +234,12 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
             )
         print("[i] Fallback: manueller Login im sichtbaren Fenster.")
 
+    if no_browser_fallback:
+            raise AutoLoginFehler(
+                "Nicht eingeloggt und Browser-Fallback deaktiviert (Daemon/Strikt). "
+                "Kein sichtbarer Browser geöffnet."
+            )
+
     # Manueller Login im Browserfenster (headless=False => sichtbar)
     print("[i] Bitte logge dich jetzt im geöffneten Browserfenster ein.")
     print("[i] Das Skript wartet, bis der Login erkannt wurde ...")
@@ -455,7 +461,11 @@ def http_opener():
                         version=0, name=c.get("name"), value=c.get("value"),
                         port=None, port_specified=False,
                         domain=c.get("domain", ""),
-                        domain_specified=True, domain_initial_dot=False,
+                        # Domain-Cookies (".uni-freiburg.de") müssen auch für
+                        # Subdomains (ilias.uni-freiburg.de) gelten – sonst wirft
+                        # der CookieJar sie weg und der Download muss sich neu einloggen.
+                        domain_specified=True,
+                        domain_initial_dot=str(c.get("domain", "")).startswith("."),
                         path=c.get("path", "/"), path_specified=True,
                         secure=c.get("secure", True), expires=None,
                         discard=False, comment=None, comment_url=None,
@@ -1023,11 +1033,12 @@ def cmd_autosync(args):
     log_dir = HERE / "logs"
     log_dir.mkdir(exist_ok=True)
 
-    def launchctl(*args):
+    def launchctl(*args, check=False) -> bool:
         try:
-            subprocess.run(["launchctl", *args], capture_output=True, text=True, timeout=30)
+            r = subprocess.run(["launchctl", *args], capture_output=True, text=True, timeout=30)
+            return r.returncode == 0
         except Exception:
-            pass
+            return False
 
     if args.autosync_cmd == "uninstall":
         launchctl("bootout", f"gui/{os.getuid()}", str(plist))
@@ -1060,8 +1071,9 @@ def cmd_autosync(args):
     agent_dir.mkdir(exist_ok=True)
     plist.write_text(content)
     launchctl("bootout", f"gui/{os.getuid()}", str(plist))
-    launchctl("bootstrap", f"gui/{os.getuid()}", str(plist))
-    launchctl("load", str(plist))
+    if not launchctl("bootstrap", f"gui/{os.getuid()}", str(plist)):
+        # Ältere macOS-Versionen ohne bootstrap/legacy-Setups → load als Fallback.
+        launchctl("load", str(plist))
     print(f"[ok] LaunchAgent installiert (Daemon): {plist}")
     print("     schläft zwischen den Terminen und wacht nur zum nächsten Termin auf.")
     print("     Logs: logs/launchagent.log und logs/autosync.log")

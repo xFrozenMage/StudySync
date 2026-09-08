@@ -74,6 +74,7 @@ def main() -> int:
             continue  # wurde gerade erst gestartet bzw. läuft noch
         marker.write_text(now.isoformat())
         _log(f"Start Sync: {fach['name']} [{key}]")
+        ok = False
         try:
             result = subprocess.run(
                 [sys.executable, str(HERE / "run.py"), "sync", "--faechtner", "--fach-id", str(fach["id"])],
@@ -84,12 +85,16 @@ def main() -> int:
             )
             ausgabe = result.stdout or result.stderr
             _log(ausgabe[-2000:])
+            ok = result.returncode == 0
         except Exception as e:  # noqa: BLE001
             _log(f"Fehler bei {fach['name']}: {e}")
         finally:
             marker.unlink(missing_ok=True)
-            state[key] = heute
-            _write_state(state)
+            if ok:
+                # Nur bei Erfolg für heute als erledigt markieren – sonst wird der
+                # Sync beim nächsten Lauf erneut versucht (stabil bei Netz/503).
+                state[key] = heute
+                _write_state(state)
         anzahl += 1
 
     return 0

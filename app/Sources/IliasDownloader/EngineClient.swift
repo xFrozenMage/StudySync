@@ -63,17 +63,12 @@ struct EngineClient {
         let out = outPipe.fileHandleForReading
         var puffer: String = ""
         var kompletteAusgabe: String = ""
+        var roh = Data()
         let lock = NSLock()
-        out.readabilityHandler = { handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
-            lock.lock()
-            guard let neu = String(bytes: data, encoding: .utf8) else {
-                lock.unlock()
-                return
-            }
-            puffer += neu
-            kompletteAusgabe += neu
+
+        func verarbeite(_ text: String) {
+            puffer += text
+            kompletteAusgabe += text
             var start = puffer.startIndex
             while let nl = puffer[start...].firstIndex(of: "\n") {
                 let zeile = String(puffer[start..<nl])
@@ -83,6 +78,30 @@ struct EngineClient {
             if start != puffer.startIndex {
                 puffer.removeSubrange(puffer.startIndex..<start)
             }
+        }
+
+        func dekodiere() {
+            // Nur vollständige UTF-8-Sequenzen verarbeiten: Wird ein Mehrbyte-
+            // Zeichen (z.B. Umlaut) von einer Chunk-Grenze zerteilt, liefert
+            // String(bytes:encoding:) nil – den Rest bis zum nächsten Chunk
+            // aufheben, statt den ganzen Chunk zu verwerfen.
+            if let text = String(bytes: roh, encoding: .utf8) {
+                verarbeite(text)
+                roh.removeAll(keepingCapacity: true)
+            } else if roh.count >= 262_144 {
+                // Nicht nur ein angebrochenes Schluss-Zeichen: tolerant fallen
+                // lassen gegen ein Ewighängen (defekter Stream).
+                verarbeite(String(decoding: roh, as: UTF8.self))
+                roh.removeAll(keepingCapacity: true)
+            }
+        }
+
+        out.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            lock.lock()
+            roh.append(data)
+            dekodiere()
             lock.unlock()
         }
 
@@ -94,10 +113,13 @@ struct EngineClient {
         // bis EOF nachlesen, sonst geht der Schluss verloren. Blockiert nur kurz,
         // da der Prozess bereits beendet ist (EOF erreicht).
         lock.lock()
-        let restDaten = out.readDataToEndOfFile()
-        if !restDaten.isEmpty, let neu = String(bytes: restDaten, encoding: .utf8) {
-            puffer += neu
-            kompletteAusgabe += neu
+        roh.append(out.readDataToEndOfFile())
+        dekodiere()
+        // Verbliebener, an einer Byte-Grenze abgeschnittener Rest: tolerant
+        // dekodieren (letztes Zeichen ggf. als Ersatzzeichen) statt verwerfen.
+        if !roh.isEmpty {
+            verarbeite(String(decoding: roh, as: UTF8.self))
+            roh.removeAll(keepingCapacity: true)
         }
 
         var start = puffer.startIndex

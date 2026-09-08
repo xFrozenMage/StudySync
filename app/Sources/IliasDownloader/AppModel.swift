@@ -27,7 +27,7 @@ final class AppModel: ObservableObject {
     private var runFachKette: Task<Void, Never>?
 
     private var ordnerWatchQueue = DispatchQueue(label: "de.iliasdownloader.ordnerwatch")
-    private var watchDick: [URL: DispatchSourceFileSystemObject] = [:]
+    private var watchDict: [URL: DispatchSourceFileSystemObject] = [:]
 
     private let tage = [
         "sonntag", "montag", "dienstag", "mittwoch",
@@ -197,10 +197,10 @@ final class AppModel: ObservableObject {
 
     /// Watcher annullieren und neu auf die Zielordner ALLER aktuellen Fächer setzen.
     private func erneuereOrdnerWatching() {
-        for (_, source) in watchDick {
+        for (_, source) in watchDict {
             source.cancel()
         }
-        watchDick.removeAll()
+        watchDict.removeAll()
 
         var ziele = Set<URL>()
         let fm = FileManager.default
@@ -238,7 +238,7 @@ final class AppModel: ObservableObject {
                 close(fd)
             }
             source.resume()
-            watchDick[url] = source
+            watchDict[url] = source
         }
     }
 

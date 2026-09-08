@@ -103,7 +103,8 @@ class WebSession:
         root = self._dav_base()
         dates = []
         ordner = []
-        for href in re.findall(r"<d:href>([^<]*)</d:href>", xml):
+        # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>".
+        for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
             if not href.startswith(root + "/"):
                 continue
             rel = href[len(root):].lstrip("/")
@@ -125,7 +126,8 @@ class WebSession:
         xml = self.propfind("/", depth="infinity")
         root = self._dav_base()
         dates = []
-        for href in re.findall(r"<d:href>([^<]*)</d:href>", xml):
+        # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>".
+        for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
             if not href.startswith(root + "/"):
                 continue
             rel = href[len(root):].lstrip("/")

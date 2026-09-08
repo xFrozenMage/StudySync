@@ -427,7 +427,9 @@ enum TerminExtraktor {
         var dc = DateComponents()
         dc.calendar = Calendar.autoupdatingCurrent
         dc.day = tag; dc.month = monat; dc.year = jahr
-        if hatZeit { dc.hour = stunde; dc.minute = minute } else { dc.hour = 0; dc.minute = 0 }
+        // Ohne Uhrzeit hour/minute bei nil lassen → `zeitKurz` bleibt leer
+        // (UI zeigt dann "ganztags" statt "00:00 Uhr").
+        if hatZeit { dc.hour = stunde; dc.minute = minute }
         return dc.isValidDate ? dc : nil
     }
 
@@ -460,7 +462,9 @@ enum TerminExtraktor {
     }
 
     private static func blattAus(quelle: String) -> Int? {
-        if let m = eineFee(#"ueblatt(?:0)?(\d{1,2})"#, in: quelle) {
+        // Wie weekdetect.py: "uebungsblatt01"/"ueblatt01"/"blatt-01" (auch mit
+        // _ oder - als Trenner und optionaler führender 0).
+        if let m = eineFee(#"(?:uebungsblatt|ueblatt|blatt)[\s_\-]*0?(\d{1,2})"#, in: quelle) {
             return Int(m)
         }
         return nil

@@ -129,7 +129,7 @@ struct FachDetailView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
-                            if sycLogNotEmpty {
+                            if syncLogNotEmpty {
                                 ScrollView {
                                     Text(syncLogText)
                                         .font(.system(.footnote, design: .monospaced))
@@ -165,7 +165,7 @@ struct FachDetailView: View {
         }
     }
 
-    private var sycLogNotEmpty: Bool { syncZeilen.count > 1 }
+    private var syncLogNotEmpty: Bool { !syncZeilen.isEmpty }
     private var syncLogText: String { syncZeilen.joined(separator: "\n") }
 
     private var zielText: String {

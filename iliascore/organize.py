@@ -37,8 +37,16 @@ def course_dir(target_root: Path, fach: dict) -> Path:
     return target_root / sanitize(fach.get("name", ""))
 
 
-def already_sorted(rel: Path) -> bool:
-    return bool(rel.parts and rel.parts[0] in SORTIER_ORDNER)
+def already_sorted(rel: Path, fach: dict | None = None) -> bool:
+    if not (rel.parts and rel.parts[0] in SORTIER_ORDNER):
+        # Fach-eigene Zielordner (fach['ziel']-Folie/-Uebung) ebenfalls als
+        # "sortiert" werten – sonst werden bereits verschobene Dateien erneut
+        # als Kandidat zum Verschieben vorgeschlagen.
+        ziel = (fach or {}).get("ziel") or {}
+        if rel.parts and rel.parts[0] in {ziel.get("folie", "Folien"), ziel.get("uebung", "Uebungen")}:
+            return True
+        return False
+    return True
 
 
 def build_kind(fach: dict) -> dict:
@@ -99,7 +107,7 @@ def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:
             rel = p.relative_to(cdir)
         except ValueError:
             continue
-        if already_sorted(rel):
+        if already_sorted(rel, fach):
             continue
         dst = plan_file(fach, p, target_root)
         if dst and dst != p:

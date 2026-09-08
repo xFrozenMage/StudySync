@@ -76,7 +76,10 @@ struct SuchService {
         // Range direkt auf dem Originaltext (case-insensitiv) ermitteln: Die Indizes
         // von text.lowercased() sind nach einer Fall-Umwandlung nicht immer auf text
         // anwendbar (z. B. "ß" → "ss"), das würde zum Crash führen.
-        guard let word = woerter.first(where: { text.range(of: $0, options: .caseInsensitive) != nil }),
+        // Alle Suchbegriffe müssen vorkommen (AND), wie auch bei der Titelsuche –
+        // nur "2026" in einem Treffer reicht sonst für "Klausur 2026".
+        guard woerter.allSatisfy({ text.range(of: $0, options: .caseInsensitive) != nil }),
+              let word = woerter.first,
               let r = text.range(of: word, options: .caseInsensitive) else { return nil }
         let from = text.index(r.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
         let to = text.index(r.upperBound, offsetBy: 40, limitedBy: text.endIndex) ?? text.endIndex

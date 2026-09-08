@@ -178,6 +178,10 @@ def set_plan(cfg: dict, fach: dict, days: dict) -> dict:
     for day, value in days.items():
         if day not in WOCHENTAGE:
             continue
+        if value is None:
+            # Nicht angegebener Tag (CLI) → bestehenden Eintrag unangetastet lassen.
+            # Nur ein explizit leerer Wert ("--montag ''") entfernt den Tag.
+            continue
         value = (value or "").strip()
         if value:
             plan[day] = value
