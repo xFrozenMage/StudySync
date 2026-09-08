@@ -527,26 +527,38 @@ final class AppModel: ObservableObject {
         try? data.write(to: stateUrl, options: .atomic)
     }
 
-    private func faelligeFaecher() -> [Fach] {
-        let now = Date()
+    /// Plan-Slots des Faches: für jeden Plan-Tag der jüngste erreichte Slot
+    /// (≤ jetzt). Ist der heutige Slot noch nicht erreicht, ist es der der
+    /// Vorwoche. So bleiben verpasste Termine offen und werden nachgeholt.
+    private func erreichteSlots(_ fach: Fach) -> [Date] {
         let cal = Calendar.current
-        let heute = tage[cal.component(.weekday, from: now) - 1]
-        return faecher.compactMap { fach in
-            guard let zeit = fach.plan[heute], !zeit.isEmpty else { return nil }
+        let jetzt = Date()
+        let nowIdx = (cal.component(.weekday, from: jetzt) - 1 + 7) % 7
+        var treffer: [Date] = []
+        for (tag, zeit) in fach.plan where !zeit.isEmpty {
+            guard let tagIdx = tage.firstIndex(of: tag) else { continue }
             let parts = zeit.split(separator: ":")
-            let h = Int(parts.first ?? "0") ?? 0
-            let m = Int(parts.count > 1 ? parts[1] : "0") ?? 0
-            if let ziel = cal.date(bySettingHour: h, minute: m, second: 0, of: now), now >= ziel {
-                return fach
+            guard let h = Int(parts.first ?? ""), let m = Int(parts.count > 1 ? parts[1] : "") else { continue }
+            guard (0...23).contains(h), (0...59).contains(m) else { continue }
+            let rueck = (nowIdx - tagIdx + 7) % 7
+            guard var occ = cal.date(byAdding: .day, value: -rueck, to: jetzt),
+                  let slot = cal.date(bySettingHour: h, minute: m, second: 0, of: occ) else { continue }
+            occ = slot
+            if occ > jetzt {
+                guard let vorher = cal.date(byAdding: .day, value: -7, to: occ) else { continue }
+                occ = vorher
             }
-            return nil
+            treffer.append(occ)
         }
+        return treffer
     }
 
-    private func heuteKey() -> String {
+    /// Stabiler Marker für einen Termin-Slot (z. B. "2026-09-08T21:57") – geteilt
+    /// mit dem Python-Daemon (autosync.py/_erledigt_key).
+    private func erledigtKey(_ datum: Date) -> String {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date())
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return f.string(from: datum)
     }
 
     /// Marker-Datei, die der Hintergrund-Daemon (autosync_daemon.py) vor einem
@@ -586,15 +598,24 @@ final class AppModel: ObservableObject {
     private func pruefeAutomatik() {
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         leseAutoState()
-        let heute = heuteKey()
-        let kandidaten = faelligeFaecher().filter {
-            autoState[String($0.id)] != heute && !daemonLaeuftFuer(fachId: $0.id)
+        struct Kandidat { let fach: Fach; let occ: Date }
+        let kandidaten: [Kandidat] = faecher.compactMap { fach in
+            for occ in erreichteSlots(fach) {
+                let id = String(fach.id)
+                // Verpasste Termine verfallen nicht: Der Vergleich läuft auf den
+                // Plan-Slot, nicht auf "heute" – war der Laptop am Termintag zu,
+                // wird der Sync beim nächsten Lauf nachgeholt.
+                if autoState[id] != erledigtKey(occ), !daemonLaeuftFuer(fachId: fach.id) {
+                    return Kandidat(fach: fach, occ: occ)
+                }
+            }
+            return nil
         }
-        guard let fach = kandidaten.first else { return }
+        guard let kandidat = kandidaten.first else { return }
         autoLaeuft = true
-        autoState[String(fach.id)] = heute
+        autoState[String(kandidat.fach.id)] = erledigtKey(kandidat.occ)
         schreibeAutoState()
-        syncFach(id: fach.id, onLine: { _ in }, completion: { [weak self] fehler in
+        syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
             guard let self else { return }
             self.autoLaeuft = false
             if fehler != nil {
@@ -602,7 +623,7 @@ final class AppModel: ObservableObject {
                 // damit das Fach beim nächsten Timer-Durchlauf erneut versucht wird.
                 // Kein sofortiger Neuaufruf – sonst Endlos-Spam solange der Fehler besteht.
                 self.leseAutoState()
-                self.autoState.removeValue(forKey: String(fach.id))
+                self.autoState.removeValue(forKey: String(kandidat.fach.id))
                 self.schreibeAutoState()
                 return
             }

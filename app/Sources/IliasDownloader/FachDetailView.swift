@@ -86,14 +86,14 @@ struct FachDetailView: View {
                     abschnitt("Stichworte für Übungen") {
                         RegelChips(woerter: $uebungWoerter)
                     }
+                    abschnitt("Ausschluss (kommen nach Sonstiges/)") {
+                        RegelChips(woerter: $ausschlussWoerter)
+                    }
                     abschnitt("Stichworte für das Abgabedatum") {
                         RegelChips(woerter: $abgabeWoerter)
                         Text("Worte, nach denen das Abgabedatum steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt; die 5 Wörter davor und danach gehen an die Extraktion.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    }
-                    abschnitt("Ausschluss (kommen nach Sonstiges/)") {
-                        RegelChips(woerter: $ausschlussWoerter)
                     }
                     abschnitt("Sync-Zeitplan") {
                         PlanEditor(plan: $plan, onAenderung: speicherePlanSofort)

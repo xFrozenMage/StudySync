@@ -1,31 +1,61 @@
 import unittest
 from datetime import datetime
 
-from autosync import faellig
+from autosync import _erledigt_key, offener_slot, setze_erledigt
 
 
-class FaelligTest(unittest.TestCase):
-    def now(self, h, m):
-        return datetime(2026, 9, 6, h, m)  # Sonntag
+def plan(**tage):
+    return {"id": 1, "plan": tage}
+
+
+class OffenerSlotTest(unittest.TestCase):
+    """Slot-basierte Fälligkeit: verpasste Termine verfallen nicht."""
 
     def test_ohne_plan_nie(self):
-        self.assertFalse(faellig({"plan": {}}, "sonntag", self.now(8, 0)))
+        sonntag = datetime(2026, 9, 6, 8, 0)
+        self.assertIsNone(offener_slot(plan(), {}, sonntag))
 
-    def test_kein_eintrag_fuer_tag(self):
-        self.assertFalse(faellig({"plan": {"montag": "08:00"}}, "sonntag", self.now(8, 0)))
+    def test_kaputte_zeit_kein_slot(self):
+        sonntag = datetime(2026, 9, 6, 8, 0)
+        self.assertIsNone(offener_slot(plan(sonntag="08"), {}, sonntag))
+        self.assertIsNone(offener_slot(plan(sonntag="99:99"), {}, sonntag))
 
-    def test_falscher_wochentag_zahl(self):
-        # Plan-Zeiten sind "HH:MM"; falsch formatiert -> kein Auslösen
-        self.assertFalse(faellig({"plan": {"sonntag": "08"}}, "sonntag", self.now(8, 1)))
+    def test_slot_erreicht_ist_offen(self):
+        now = datetime(2026, 9, 6, 12, 30)  # Sonntag
+        occ = offener_slot(plan(sonntag="09:00"), {}, now)
+        self.assertEqual(occ, datetime(2026, 9, 6, 9, 0))
 
-    def test_vor_zeit_nicht_faellig(self):
-        self.assertFalse(faellig({"plan": {"sonntag": "09:00"}}, "sonntag", self.now(8, 59)))
+    def test_vor_zeit_mit_erledigtem_vorherigen_slot(self):
+        # Sonntag 08:00, Slot ist 09:00 → Vorwochen-Slot; erledigt → nichts offen
+        state = {"1": _erledigt_key(datetime(2026, 8, 30, 9, 0))}
+        now = datetime(2026, 9, 6, 8, 0)
+        self.assertIsNone(offener_slot(plan(sonntag="09:00"), state, now))
 
-    def test_genau_zeit_faellig(self):
-        self.assertTrue(faellig({"plan": {"sonntag": "09:00"}}, "sonntag", self.now(9, 0)))
+    def test_verschlafter_slot_wird_nachgeholt(self):
+        # Montag 09:00, Plan war Sonntag 09:00, nicht erledigt → offen
+        now = datetime(2026, 9, 7, 9, 0)  # Montag
+        occ = offener_slot(plan(sonntag="09:00"), {}, now)
+        self.assertEqual(occ, datetime(2026, 9, 6, 9, 0))
 
-    def test_nach_zeit_faellig(self):
-        self.assertTrue(faellig({"plan": {"sonntag": "09:00"}}, "sonntag", self.now(12, 30)))
+    def test_erledigter_slot_kein_nachholen(self):
+        now = datetime(2026, 9, 7, 9, 0)  # Montag
+        state = {"1": _erledigt_key(datetime(2026, 9, 6, 9, 0))}
+        self.assertIsNone(offener_slot(plan(sonntag="09:00"), state, now))
+
+    def test_mehrere_tage_nur_offener_slot(self):
+        # Do 2026-09-10: Mi-Slot (09.09.) erledigt, Mo-Slot (07.09.) offen
+        state = {"1": _erledigt_key(datetime(2026, 9, 9, 8, 0))}
+        now = datetime(2026, 9, 10, 9, 0)
+        occ = offener_slot(plan(montag="08:00", mittwoch="08:00"), state, now)
+        self.assertEqual(occ, datetime(2026, 9, 7, 8, 0))
+
+    def test_setze_erledigt_wieder_zerstoert(self):
+        now = datetime(2026, 9, 7, 9, 0)
+        state = {}
+        occ = offener_slot(plan(sonntag="09:00"), state, now)
+        setze_erledigt(state, 1, occ)
+        self.assertEqual(state["1"], _erledigt_key(datetime(2026, 9, 6, 9, 0)))
+        self.assertIsNone(offener_slot(plan(sonntag="09:00"), state, now))
 
 
 if __name__ == "__main__":

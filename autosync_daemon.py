@@ -5,7 +5,7 @@ Wacht nur zum jeweils nächsten Termin eines Faches auf (plus alle 5 Minuten,
 um Plan-Änderungen in der config.json zu bemerken). Zwischen den Terminen
 liegt er still - kein minütlicher Prozess-Spawn.
 
-Nach dem Aufwachen läuft sofort die Fälligkeits-Prüfung (faellig()), sodass
+Nach dem Aufwachen läuft sofort die Fälligkeits-Prüfung (offener_slot()), sodass
 auch ein verschlafener Zeitpunkt beim nächsten Aufwachen nachgeholt wird.
 Die Dedup-State-Datei wird mit der App geteilt (kein Doppel-Sync).
 """
@@ -28,7 +28,8 @@ from autosync import (
     _log,
     _marker,
     _write_state,
-    faellig,
+    offener_slot,
+    setze_erledigt,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -44,27 +45,36 @@ def _sigterm(_signum, _frame):
     TERMINATE = True
 
 
+def _nachzuholen(now: datetime | None = None) -> bool:
+    """True, wenn irgendein Fach einen erreichten, aber noch nicht erledigten
+    Plan-Slot hat (verpasster Termin vom Vortag o. ä.). Dann schläft der Daemon
+    nur minimal und holt ihn umgehend nach."""
+    now = now or datetime.now()
+    if not CONFIG.exists():
+        return False
+    cfg = json.loads(CONFIG.read_text())
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    return any(offener_slot(fach, state, now) is not None for fach in cfg.get("fach", []))
+
+
 def _run_einmal(now: datetime | None = None) -> None:
-    """Führt alle Fächer aus, deren Zeitpunkt erreicht und noch nicht erledigt ist."""
+    """Führt alle Fächer aus, deren Plan-Slot erreicht und noch nicht erledigt ist."""
     now = now or datetime.now()
     if not CONFIG.exists():
         return
-    weekday = WOCHENTAGE[now.weekday()]
     cfg = json.loads(CONFIG.read_text())
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    heute = now.date().isoformat()
 
     for fach in cfg.get("fach", []):
-        if not faellig(fach, weekday, now):
+        occ = offener_slot(fach, state, now)
+        if occ is None:
             continue
         key = str(fach["id"])
-        if state.get(key) == heute:
-            continue
         marker = _marker(fach["id"])
         if marker.exists() and now.timestamp() - marker.stat().st_mtime < 3600:
             continue  # läuft gerade noch bzw. wurde gerade eben gestartet
         marker.write_text(now.isoformat())
-        _log(f"Start Sync: {fach['name']} [{key}]")
+        _log(f"Start Sync: {fach['name']} [{key}] (Slot {occ.isoformat(timespec='minutes')})")
         ok = False
         try:
             args = [sys.executable, str(HERE / "run.py"),
@@ -94,9 +104,9 @@ def _run_einmal(now: datetime | None = None) -> None:
         finally:
             marker.unlink(missing_ok=True)
             if ok:
-                # Nur bei Erfolg für heute als erledigt markieren – sonst wird der
+                # Nur bei Erfolg den Slot als erledigt markieren – sonst wird der
                 # Sync beim nächsten Lauf erneut versucht (stabil bei Netz/503).
-                state[key] = heute
+                setze_erledigt(state, fach["id"], occ)
                 _write_state(state)
 
 
@@ -138,7 +148,11 @@ def main() -> int:
             _run_einmal()
             nxt = naechster_termin()
             delay = float(MAX_SCHLAF)
-            if nxt is not None:
+            if _nachzuholen():
+                # Offener (verpasster) Termin → nur minimal schlafen, damit er
+                # umgehend bzw. nach einem Sync-Fehler zügig nachgeholt wird.
+                delay = float(MIN_SCHLAF)
+            elif nxt is not None:
                 delay = min(
                     MAX_SCHLAF,
                     max(MIN_SCHLAF, (nxt - datetime.now()).total_seconds() + 5),

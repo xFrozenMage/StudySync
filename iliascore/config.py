@@ -38,7 +38,7 @@ DEFAULT_REGELN = {
     "uebung": ["uebung", "übung", "blatt", "aufgabe", "exercise"],
     "ausschluss": [],
 }
-DEFAULT_EXTRAKTION = {"suchbegriffe": []}
+DEFAULT_EXTRAKTION = {"suchbegriffe": ["Abgabe"]}
 
 
 def load_config() -> dict:
