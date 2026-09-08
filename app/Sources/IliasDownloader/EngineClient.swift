@@ -67,6 +67,14 @@ struct EngineClient {
     }
 
     func loadConfig() throws -> Konfig {
+        guard FileManager.default.fileExists(atPath: configUrl.path) else {
+            return Konfig(
+                selected_courses: nil,
+                download_dir: projectDir.appendingPathComponent("downloads").path,
+                fach: [],
+                kurse: []
+            )
+        }
         let data = try Data(contentsOf: configUrl)
         return try JSONDecoder().decode(Konfig.self, from: data)
     }
