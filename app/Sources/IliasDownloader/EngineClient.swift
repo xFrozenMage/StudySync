@@ -89,7 +89,17 @@ struct EngineClient {
         proc.waitUntilExit()
         out.readabilityHandler = nil
 
+        // Nach dem Abmelden des Handlers könnte noch Text im Kernel-Pipe-Puffer
+        // liegen (letzte Ausgabe direkt vor Prozess-Ende, z.B. Traceback). Synchron
+        // bis EOF nachlesen, sonst geht der Schluss verloren. Blockiert nur kurz,
+        // da der Prozess bereits beendet ist (EOF erreicht).
         lock.lock()
+        let restDaten = out.readDataToEndOfFile()
+        if !restDaten.isEmpty, let neu = String(bytes: restDaten, encoding: .utf8) {
+            puffer += neu
+            kompletteAusgabe += neu
+        }
+
         var start = puffer.startIndex
         while let nl = puffer[start...].firstIndex(of: "\n") {
             let zeile = String(puffer[start..<nl])
