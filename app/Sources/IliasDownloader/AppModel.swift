@@ -11,6 +11,8 @@ final class AppModel: ObservableObject {
     @Published var kurseLaeuft = false
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
     @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
+    /// Fächer, deren Zielordner auf der Platte (aktuell) leer ist.
+    @Published var leereFaecher: Set<Int> = []
 
     let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
@@ -19,6 +21,9 @@ final class AppModel: ObservableObject {
     private var autoLaeuft = false
     private var autoState: [String: String] = [:]
     private var bearbeiteterSyncMarker: String?
+
+    private var ordnerWatchQueue = DispatchQueue(label: "de.davidfeil.ordnerwatch")
+    private var watchDick: [URL: DispatchSourceFileSystemObject] = [:]
 
     private let tage = [
         "sonntag", "montag", "dienstag", "mittwoch",
@@ -136,18 +141,12 @@ final class AppModel: ObservableObject {
 
     private func fachOrdner(fachId: Int) -> URL {
         guard let fach = faecher.first(where: { $0.id == fachId }) else {
+            if let cfg = try? engine.loadConfig() {
+                return URL(fileURLWithPath: cfg.download_dir)
+            }
             return engine.projectDir.appendingPathComponent("downloads")
         }
-        if let pfad = fach.pfad, !pfad.isEmpty {
-            return URL(fileURLWithPath: pfad)
-        }
-        let base: URL
-        if let cfg = try? engine.loadConfig() {
-            base = URL(fileURLWithPath: cfg.download_dir)
-        } else {
-            base = engine.projectDir.appendingPathComponent("downloads")
-        }
-        return base.appendingPathComponent(sanitize(fach.name))
+        return zielOrdner(for: fach)
     }
 
     private func sanitize(_ name: String) -> String {
@@ -172,6 +171,94 @@ final class AppModel: ObservableObject {
             faecher = []
             kurse = []
         }
+        erneuereOrdnerWatching()
+        aktualisiereLeereFaecher()
+    }
+
+    // MARK: - Ordner-Watching (Zielordner der Fächer)
+
+    /// Zielordner eines Fachs (eigener `pfad` ODER downloads/<Fachname>).
+    private func zielOrdner(for fach: Fach) -> URL {
+        if let pfad = fach.pfad, !pfad.isEmpty {
+            return URL(fileURLWithPath: pfad)
+        }
+        let base: URL
+        if let cfg = try? engine.loadConfig() {
+            base = URL(fileURLWithPath: cfg.download_dir)
+        } else {
+            base = engine.projectDir.appendingPathComponent("downloads")
+        }
+        return base.appendingPathComponent(sanitize(fach.name))
+    }
+
+    /// Watcher annullieren und neu auf die Zielordner ALLER aktuellen Fächer setzen.
+    private func erneuereOrdnerWatching() {
+        for (_, source) in watchDick {
+            source.cancel()
+        }
+        watchDick.removeAll()
+
+        var ziele = Set<URL>()
+        let fm = FileManager.default
+        for fach in faecher {
+            let url = zielOrdner(for: fach)
+            ziele.insert(url)
+            // Auch den Standard-Download-Ordner beobachten, damit neue/leere
+            // Unterordner erkannt werden.
+            if let cfg = try? engine.loadConfig() {
+                ziele.insert(URL(fileURLWithPath: cfg.download_dir))
+            }
+            // Unterordner zusätzlich watchen, sonst lösen Änderungen darin
+            // (z.B. Folien/) keinen Event auf dem übergeordneten Ordner aus.
+            if let under = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil,
+                                                        options: [.skipsHiddenFiles]) {
+                for u in under where u.hasDirectoryPath {
+                    ziele.insert(u)
+                }
+            }
+        }
+        // Eigene (pfad)-Zielordner, die es noch nicht gibt, werden beim nächsten
+        // Sync angelegt – dort watchen wir nur, falls schon existent (open() ok).
+
+        for url in ziele {
+            let fd = open(url.path, O_EVTONLY)
+            if fd < 0 { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend],
+                queue: ordnerWatchQueue
+            )
+            source.setEventHandler { [weak self] in
+                DispatchQueue.main.async { self?.aktualisiereLeereFaecher() }
+            }
+            source.setCancelHandler {
+                close(fd)
+            }
+            source.resume()
+            watchDick[url] = source
+        }
+    }
+
+    /// Bestimmt neu, welche Fächer einen leeren Zielordner haben.
+    private func aktualisiereLeereFaecher() {
+        var leer = Set<Int>()
+        let fm = FileManager.default
+        for fach in faecher {
+            let url = zielOrdner(for: fach)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+                // Ordner existiert nicht -> gilt als leer.
+                leer.insert(fach.id)
+                continue
+            }
+            let inhalt = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []
+            let relevante = inhalt.filter {
+                !$0.hasPrefix(".") && !$0.hasSuffix(".part")
+            }
+            if relevante.isEmpty {
+                leer.insert(fach.id)
+            }
+        }
+        leereFaecher = leer
     }
 
     func addFach(_ fach: Fach, name id: Int) {

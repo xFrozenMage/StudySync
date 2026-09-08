@@ -17,8 +17,16 @@ struct FachListeView: View {
                 List(selection: $selection) {
                     Section("Fächer") {
                         ForEach(faecher) { fach in
-                            Label(fach.name, systemImage: "book.closed")
-                                .tag(fach.id)
+                            HStack {
+                                Label(fach.name, systemImage: "book.closed")
+                                    .tag(fach.id)
+                                if model.leereFaecher.contains(fach.id) {
+                                    Spacer()
+                                    Text("(leer)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                         if faecher.isEmpty {
                             Text("Noch keine Fächer")

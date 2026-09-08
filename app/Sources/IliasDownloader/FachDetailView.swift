@@ -16,6 +16,7 @@ struct FachDetailView: View {
     @State private var suchSuche: String?
     @State private var suchtLaeuft = false
     @State private var zeigeSuchPopover = false
+    @State private var zeigeEntfernenDialog = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -49,7 +50,19 @@ struct FachDetailView: View {
                     }
                 }
                 Button("Entfernen", role: .destructive) {
-                    model.runFach(["fach", "remove", "--name", fach.name])
+                    zeigeEntfernenDialog = true
+                }
+                .confirmationDialog(
+                    "„\(fach.name)“ wirklich entfernen?",
+                    isPresented: $zeigeEntfernenDialog,
+                    titleVisibility: .visible
+                ) {
+                    Button("Entfernen", role: .destructive) {
+                        model.runFach(["fach", "remove", "--name", fach.name])
+                    }
+                    Button("Abbrechen", role: .cancel) {}
+                } message: {
+                    Text("Nur der Eintrag wird aus der App entfernt. Die heruntergeladenen Dateien im Zielordner bleiben erhalten.")
                 }
             }
 
