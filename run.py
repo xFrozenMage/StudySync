@@ -868,16 +868,23 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
     print("\nFertig.")
 
 
-def cmd_kurse(pw):
+def cmd_kurse(pw, auto_login=False, no_browser_fallback=False):
     """Holt die Kursliste von der Website und speichert sie in config.json."""
     import iliascore.config as cfgmod
 
-    browser, context, page = ensure_logged_in(pw)
-    kurse = get_courses(page)
+    try:
+        browser, context, page = ensure_logged_in(pw, auto_login=auto_login,
+                                                  no_browser_fallback=no_browser_fallback)
+    except AutoLoginFehler as e:
+        print(f"[fehler] {e}")
+        return
+    try:
+        kurse = get_courses(page)
+    finally:
+        context.close()
+        browser.close()
     cfg = cfgmod.load_config()
     cfgmod.save_kurse(cfg, kurse)
-    context.close()
-    browser.close()
     print(f"[ok] {len(kurse)} Kurse gespeichert in config.json (Offline-Snapshot).")
     for c in kurse:
         print(f"  - {c['name']}  [{c['id']}]")
@@ -1099,7 +1106,11 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("login", help="Einmalig im Browser einloggen (Session speichern)")
     sub.add_parser("list", help="Kurse anzeigen")
-    sub.add_parser("kurse", help="Kursliste von der Website holen und offline speichern")
+    sp_kurse = sub.add_parser("kurse", help="Kursliste von der Website holen und offline speichern")
+    sp_kurse.add_argument("--auto-login", action="store_true",
+                          help="Bei abgelaufener Session automatisch einloggen (Zugangsdaten über stdin: Benutzer\\nPasswort)")
+    sp_kurse.add_argument("--no-browser", action="store_true",
+                          help="Bei fehlgeschlagenem Auto-Login KEIN sichtbares Browserfenster öffnen")
     sub.add_parser("inspect", help="Struktur der Eingeloggt-Seite anzeigen (Diagnose)")
     sub.add_parser("select", help="Kurse interaktiv auswählen")
     sp_sync = sub.add_parser("sync", help="Ausgewählte Kurse herunterladen")
@@ -1173,7 +1184,7 @@ def main():
         elif args.cmd == "list":
             cmd_list(pw)
         elif args.cmd == "kurse":
-            cmd_kurse(pw)
+            cmd_kurse(pw, args.auto_login, args.no_browser)
         elif args.cmd == "inspect":
             cmd_inspect(pw)
         elif args.cmd == "select":

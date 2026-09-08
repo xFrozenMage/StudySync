@@ -198,7 +198,17 @@ final class AppModel: ObservableObject {
     func runFach(_ arguments: [String], completion: (() -> Void)? = nil) {
         Task {
             do {
-                try await engine.runAsync(arguments) { _ in }
+                // Für "kurse" (Kursliste aktualisieren) den Auto-Login verwenden,
+                // damit kein sichtbares Browserfenster nötig ist.
+                var args = arguments
+                var stdinText: String?
+                if arguments.first == "kurse" {
+                    if AppEinstellungen.autoLoginVerfuegbar {
+                        args += ["--auto-login"]
+                    }
+                    stdinText = stdinZugangsdaten()
+                }
+                try await engine.runAsync(args, stdinText: stdinText) { _ in }
                 reloadAll()
                 completion?()
             } catch {
