@@ -19,7 +19,6 @@ struct FachListeView: View {
                         ForEach(faecher) { fach in
                             HStack {
                                 Label(fach.name, systemImage: "book.closed")
-                                    .tag(fach.id)
                                 if model.leereFaecher.contains(fach.id) {
                                     Spacer()
                                     Text("(leer)")
@@ -27,6 +26,7 @@ struct FachListeView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .tag(fach.id)
                         }
                         if faecher.isEmpty {
                             Text("Noch keine Fächer")

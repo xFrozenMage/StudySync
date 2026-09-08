@@ -17,10 +17,13 @@ enum Benachrichtigung {
     }
 
     /// Vorschläge, die bis zur Interaktion des Nutzers sichtbar bleiben sollen.
-    /// Wert = Anzahl der bisherigen Wiedervorlagen (für das Re-Add-Limit).
+    /// Wert = (Anzahl der bisherigen Wiedervorlagen, ursprünglicher Request).
+    /// Der Request wird MITgespeichert, weil der Re-Add-Task nur EINMAL (beim
+    /// ersten Vorschlag) gestartet wird – er darf für weitere Termine nicht
+    /// fälschlich den Request/die Inhalte des ERSTEN Vorschlags wiederverwenden.
     /// Zugriffe laufen teils von Hintergrund-Tasks (`reAddTask`), teils vom Main-
     /// Thread (Notification-Callbacks) → Zugriff über eine serielle Queue synchronisieren.
-    private static var beobachtete: [String: Int] = [:]
+    private static var beobachtete: [String: (zaehler: Int, request: UNNotificationRequest)] = [:]
     private static let beobachteteQueue = DispatchQueue(label: "de.iliasdownloader.beobachtete")
     private static var reAddTask: Task<Void, Never>?
     /// Maximal so viele stumme Wiedervorlagen pro Vorschlag, bis aufgegeben wird.
@@ -44,26 +47,27 @@ enum Benachrichtigung {
             }
             logg("persistenz: style=banner, re-add aktiv")
             beobachteteQueue.sync {
-                beobachtete[req.identifier] = 0
+                beobachtete[req.identifier] = (0, req)
                 guard reAddTask == nil else { return }
                 reAddTask = Task {
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 10_000_000_000)
                         let aktuell = beobachteteQueue.sync { beobachtete }
-                        for (id, zaehler) in aktuell {
-                            guard zaehler < MAX_READD else {
+                        for (id, eintrag) in aktuell {
+                            guard eintrag.zaehler < MAX_READD else {
                                 beobachteteQueue.sync { beobachtete[id] = nil }
                                 continue
                             }
                             beobachteteQueue.sync {
                                 if let alt = beobachtete[id] {
-                                    beobachtete[id] = alt + 1
+                                    beobachtete[id] = (alt.zaehler + 1, alt.request)
                                 }
                             }
-                            // Stumme Kopie: gleiche Inhalte, aber kein Ton.
-                            let content = req.content.mutableCopy() as! UNMutableNotificationContent
+                            // Stumme Kopie des EIGENEN Requests: gleiche Inhalte,
+                            // aber kein Ton.
+                            let content = eintrag.request.content.mutableCopy() as! UNMutableNotificationContent
                             content.sound = nil
-                            let stumm = UNNotificationRequest(identifier: req.identifier,
+                            let stumm = UNNotificationRequest(identifier: eintrag.request.identifier,
                                                               content: content,
                                                               trigger: nil)
                             try? await UNUserNotificationCenter.current().add(stumm)

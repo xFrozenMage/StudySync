@@ -295,6 +295,19 @@ def resolve_course_link(page, href: str) -> str:
     return href
 
 
+def absolutize_link(href: str) -> str:
+    """Macht aus einem (möglicherweise relativen) ILIAS-Link eine absolute URL."""
+    href = href.strip()
+    if not href:
+        return href
+    # Protokoll-relativ: //ilias.uni-freiburg.de/goto.php/… 
+    if href.startswith("//"):
+        return "https:" + href
+    if "://" in href:
+        return href
+    return f"{BASE_URL}/{href.lstrip('/')}"
+
+
 def get_courses(page) -> list[dict]:
     """Findet Kurse über die 'Mein Bereich'-Seite (ILIAS 7+/9).
 
@@ -349,7 +362,7 @@ def get_courses(page) -> list[dict]:
                     continue
             if not name:
                 name = link.inner_text().strip() or str(cid)
-            courses.append({"id": cid, "name": name, "url": href})
+            courses.append({"id": cid, "name": name, "url": absolutize_link(href)})
         except Exception:
             continue
 
@@ -371,7 +384,7 @@ def get_courses(page) -> list[dict]:
                 continue
             seen.add(cid)
             name = link.inner_text().strip() or str(cid)
-            courses.append({"id": cid, "name": name, "url": resolve_course_link(page, href)})
+            courses.append({"id": cid, "name": name, "url": absolutize_link(href)})
         except Exception:
             continue
 
@@ -854,29 +867,33 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
         print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
 
         if ilias_faecher:
+            login_ok = True
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw_ilias:
                 try:
                     browser, context, page = ensure_logged_in(pw_ilias, auto_login=auto_login,
                                                          no_browser_fallback=no_browser_fallback)
                 except AutoLoginFehler as e:
-                    print(f"[fehler] {e}")
-                    return
-                try:
-                    all_courses_list = get_courses(page)
-                    by_id = {c["id"]: c for c in all_courses_list}
-                    for fach in ilias_faecher:
-                        course = by_id.get(int(fach["id"]))
-                        if course is None:
-                            print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
-                            continue
-                        try:
-                            download_course_sorted(page, course, fach, cfg)
-                        except Exception as e:
-                            print(f"[fehler] Fach {course.get('name')}: {e}")
-                finally:
-                    context.close()
-                    browser.close()
+                    # Login ok schlägt fehl, aber Link-Fächer (WebDAV/HTML) brauchen
+                    # keinen Login – also nur den ILIAS-Teil überspringen, nicht alles.
+                    print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
+                    login_ok = False
+                if login_ok:
+                    try:
+                        all_courses_list = get_courses(page)
+                        by_id = {c["id"]: c for c in all_courses_list}
+                        for fach in ilias_faecher:
+                            course = by_id.get(int(fach["id"]))
+                            if course is None:
+                                print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
+                                continue
+                            try:
+                                download_course_sorted(page, course, fach, cfg)
+                            except Exception as e:
+                                print(f"[fehler] Fach {course.get('name')}: {e}")
+                    finally:
+                        context.close()
+                        browser.close()
 
         from iliascore import htmlpage, weblink
 

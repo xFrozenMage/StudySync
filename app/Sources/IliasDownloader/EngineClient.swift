@@ -99,7 +99,13 @@ struct EngineClient {
 
         out.readabilityHandler = { handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            guard !data.isEmpty else {
+                // EOF: Der Handler würde auf dem leeren Pipe-Ende sonst dauer-
+                // laufen (CPU-Spin). Abmelden – der Rest wird unten synchron
+                // über readDataToEndOfFile() nachgelesen.
+                handle.readabilityHandler = nil
+                return
+            }
             lock.lock()
             roh.append(data)
             dekodiere()

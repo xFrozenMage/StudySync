@@ -119,6 +119,13 @@ def move_file(src: Path, dst: Path) -> str:
     """Kopiert sicher, prüft die Größe und löscht erst dann die Quelle."""
     if dst.exists():
         if dst.stat().st_size == src.stat().st_size:
+            # Ziel ist identisch (gleiche Größe) – die Quelldatei ist ein
+            # Duplikat und darf nicht liegen bleiben (sonst landet sie beim
+            # nächsten Lauf erneut im Papierkorb-Ordner des Downloads).
+            try:
+                os.unlink(src)
+            except OSError:
+                return "fehler"
             return "skip"
         stem, suffix = dst.stem, dst.suffix
         n = 1

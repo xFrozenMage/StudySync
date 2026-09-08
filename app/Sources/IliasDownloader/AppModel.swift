@@ -245,23 +245,36 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// True, wenn der Ordner (rekursiv) keine echte, fertige Datei enthält
+    /// (ignoriert versteckte Dateien und .part-Tempdateien). Ein leerer
+    /// Unterordner wie `Folien/` ohne PDFs macht das Fach damit NICHT "voll".
+    private func istOrdnerLeer(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            return true
+        }
+        guard let enumerator = fm.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return true
+        }
+        for case let fileURL as URL in enumerator {
+            guard fileURL.pathExtension.lowercased() != "part" else { continue }
+            if (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                return false // Mindestens eine echte Datei vorhanden.
+            }
+        }
+        return true
+    }
+
     /// Bestimmt neu, welche Fächer einen leeren Zielordner haben.
     private func aktualisiereLeereFaecher() {
         var leer = Set<Int>()
-        let fm = FileManager.default
         for fach in faecher {
-            let url = zielOrdner(for: fach)
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
-                // Ordner existiert nicht -> gilt als leer.
-                leer.insert(fach.id)
-                continue
-            }
-            let inhalt = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []
-            let relevante = inhalt.filter {
-                !$0.hasPrefix(".") && !$0.hasSuffix(".part")
-            }
-            if relevante.isEmpty {
+            if istOrdnerLeer(zielOrdner(for: fach)) {
                 leer.insert(fach.id)
             }
         }
@@ -346,6 +359,11 @@ final class AppModel: ObservableObject {
                 benachrichtigeBeiNeuenAbgaben(fuer: faecher)
             }
             markeSyncBearbeitet()
+            aktualisiereLeereFaecher()
+            // Neu angelegte Zielordner (bzw. Unterordner) in die Überwachung
+            // aufnehmen – der Watcher wird nur für bereits existierende Pfade
+            // gesetzt (open() schlägt sonst fehl).
+            erneuereOrdnerWatching()
         }
     }
 
@@ -369,6 +387,8 @@ final class AppModel: ObservableObject {
                 }
             }
             markeSyncBearbeitet()
+            aktualisiereLeereFaecher()
+            erneuereOrdnerWatching()
         }
     }
 
@@ -452,6 +472,7 @@ final class AppModel: ObservableObject {
         Benachrichtigung.logg("Externer Sync erkannt (Markierer \(inhalt)) – Scan startet")
         benachrichtigeBeiNeuenAbgaben(fuer: faecher)
         aktualisiereAutoInfo()
+        aktualisiereLeereFaecher()
     }
 
     private func markeSyncBearbeitet() {

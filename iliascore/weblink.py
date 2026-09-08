@@ -81,6 +81,21 @@ class WebSession:
     def _dav_base(self) -> str:
         return f"/public.php/dav/files/{self.token}"
 
+    def _dav_rel_from_href(self, href: str) -> str | None:
+        """WebDAV-<d:href> → relativer Pfad unter dem DAV-Root.
+
+        SabreDAV/Nextcloud liefert je nach Instanz relative Pfade ODER absolute
+        URIs (RFC-4918-konform), und zwar mit "<d:href>" oder "<D:href>". Wird
+        der URL-Pfad extrahiert, funktioniert beides.
+        """
+        if not href:
+            return None
+        path = urllib.parse.urlparse(href).path
+        root = self._dav_base()
+        if not path.startswith(root + "/"):
+            return None
+        return urllib.parse.unquote(path[len(root):].lstrip("/"))
+
     def propfind(self, path: str, depth: str = "1") -> str:
         """PROPFIND; path ist der relative Ordnerpfad unter dem Root."""
         # Pfad-Encoding: 'Ü' -> %C3%9C, Slash bleiben, trailing Slash erhalten
@@ -100,17 +115,14 @@ class WebSession:
         """Gibt (Dateien, Unterordner) eines Ordners zurück (relative Pfade)."""
         self._throttle()
         xml = self.propfind(rel_path)
-        root = self._dav_base()
         dates = []
         ordner = []
-        # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>".
+        # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>" –
+        # und die href kann relativ ODER eine absolute URI sein.
         for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
-            if not href.startswith(root + "/"):
+            rel = self._dav_rel_from_href(href)
+            if rel is None or not rel or rel == rel_path.lstrip("/"):
                 continue
-            rel = href[len(root):].lstrip("/")
-            if not rel or rel == rel_path.lstrip("/"):
-                continue
-            rel = urllib.parse.unquote(rel)
             if href.endswith("/"):
                 ordner.append(rel.rstrip("/"))
             else:
@@ -124,16 +136,13 @@ class WebSession:
         Ordner, das der Server teils mit 503 beantwortet."""
         self._throttle()
         xml = self.propfind("/", depth="infinity")
-        root = self._dav_base()
         dates = []
-        # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>".
+        # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>",
+        # und die href kann relativ ODER eine absolute URI (https://…) sein.
         for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
-            if not href.startswith(root + "/"):
+            rel = self._dav_rel_from_href(href)
+            if rel is None or not rel or href.endswith("/"):
                 continue
-            rel = href[len(root):].lstrip("/")
-            if not rel or href.endswith("/"):
-                continue
-            rel = urllib.parse.unquote(rel)
             if Path(rel).suffix.lower() not in KEEP_EXTENSIONS:
                 continue
             dates.append(rel)

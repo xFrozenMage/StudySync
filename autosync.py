@@ -78,7 +78,7 @@ def main() -> int:
         ok = False
         try:
             result = subprocess.run(
-                [sys.executable, str(HERE / "run.py"), "sync", "--faechtner", "--fach-id", str(fach["id"])],
+                [sys.executable, str(HERE / "run.py"), "sync", "--faechtner", "--fach-id", str(fach["id"]), "--no-browser"],
                 cwd=str(HERE),
                 capture_output=True,
                 text=True,

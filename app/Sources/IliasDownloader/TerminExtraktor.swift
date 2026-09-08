@@ -133,14 +133,25 @@ enum TerminExtraktor {
     }
 
     /// Kontext über alle Termine des Faches: Ein Blatt, dessen Jahr von der Mehrheit
-    /// abweicht (z. B. 2025 statt 2026), wird markiert.
+    /// abweicht (z. B. 2025 statt 2026), wird markiert. Ausnahme: die Jahrgrenze im
+    /// Wintersemester ist normal (Termin im Vorjahr Okt–Dez bzw. im Folgejahr Jan–März),
+    /// solche Blätter sind KEINE Anomalie.
     private static func markiereJahresAnomalien(_ termine: inout [Abgabetermin]) {
         let haeufigsteJahre = Dictionary(grouping: termine.compactMap { $0.datumKomponenten?.year }, by: { $0 })
             .map { ($0.key, $0.value.count) }
             .sorted { $0.1 > $1.1 }
         guard let modus = haeufigsteJahre.first?.0 else { return }
         for i in termine.indices {
-            if let jahr = termine[i].datumKomponenten?.year, jahr != modus, termine[i].hinweis == nil {
+            guard let komp = termine[i].datumKomponenten, let jahr = komp.year,
+                  jahr != modus, termine[i].hinweis == nil else { continue }
+            let differenz = abs(jahr - modus)
+            // Wintersemestergrenze: ein Jahr Abstand ist nur normal, wenn der
+            // Monat zur Jahresgrenze passt (Vorjahr Okt–Dez, Folgejahr Jan–März).
+            let monat = komp.month ?? 0
+            let plausibleJahrgrenze = differenz == 1 && (
+                (jahr < modus && monat >= 10) || (jahr > modus && monat <= 3)
+            )
+            if !plausibleJahrgrenze {
                 termine[i].hinweis = "Jahr \(jahr) fällt aus der Reihe (übrige Termine: \(modus)) – prüfen"
             }
         }

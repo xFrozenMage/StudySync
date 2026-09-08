@@ -62,7 +62,7 @@ struct FachDetailView: View {
                     titleVisibility: .visible
                 ) {
                     Button("Entfernen", role: .destructive) {
-                        model.runFach(["fach", "remove", "--name", fach.name])
+                        model.runFach(["fach", "remove", "--id", "\(fach.id)"])
                     }
                     Button("Abbrechen", role: .cancel) {}
                 } message: {
@@ -105,7 +105,7 @@ struct FachDetailView: View {
                                 }
                                 if fach.pfad != nil {
                                     Button("Zurücksetzen") {
-                                        model.runFach(["fach", "set-pfad", "--name", fach.name, "--pfad", ""])
+                                        model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
                                     }
                                 }
                             }
@@ -167,7 +167,7 @@ struct FachDetailView: View {
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 _ = url.startAccessingSecurityScopedResource()
-                model.runFach(["fach", "set-pfad", "--name", fach.name, "--pfad", url.path])
+                model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", url.path])
             }
         }
         .onDisappear {
@@ -181,11 +181,7 @@ struct FachDetailView: View {
     private var syncLogText: String { syncZeilen.joined(separator: "\n") }
 
     private var zielText: String {
-        if let pfad = fach.pfad, !pfad.isEmpty {
-            return pfad
-        }
-        let base = model.engine.projectDir.appendingPathComponent("downloads")
-        return base.appendingPathComponent(fach.name).path
+        fachOrdner().path
     }
 
     private func fachOrdner() -> URL {
@@ -238,7 +234,7 @@ struct FachDetailView: View {
 
     private func speichern(kette: (() -> Void)? = nil) {
         let args = [
-            "fach", "set-regeln", "--name", fach.name,
+            "fach", "set-regeln", "--id", "\(fach.id)",
             "--folie", folieWoerter.joined(separator: ", "),
             "--uebung", uebungWoerter.joined(separator: ", "),
             "--ausschluss", ausschlussWoerter.joined(separator: ", "),
@@ -249,7 +245,7 @@ struct FachDetailView: View {
     }
 
     private func speicherePlan(kette: (() -> Void)? = nil) {
-        var args = ["fach", "set-plan", "--name", fach.name]
+        var args = ["fach", "set-plan", "--id", "\(fach.id)"]
         // Alle 7 Tage explizit übergeben – deaktivierte (leere) Tage erhalten
         // ein leeres "" und werden so in der config.json entfernt. Nur die
         // vorhandenen Tage zu übergeben würde sie über die UI unentfernbar machen.
@@ -267,7 +263,7 @@ struct FachDetailView: View {
         let plan = self.plan
         planSpeicherTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
             Task { @MainActor in
-                var args = ["fach", "set-plan", "--name", fach.name]
+var args = ["fach", "set-plan", "--id", "\(fach.id)"]
                 for tag in WOCHENTAGE_KEYS {
                     args += ["--\(tag)", plan[tag] ?? ""]
                 }
