@@ -1,6 +1,8 @@
 # ILIAS Universität Freiburg – Downloader
 
-Lädt deine Vorlesungsfolien, Skripte und Übungsblätter automatisch aus **ILIAS** (`ilias.uni-freiburg.de`) herunter, sortiert sie in deine Fächerordner und erinnert dich an Abgaben. Einmal einloggen – danach läuft alles automatisch im Hintergrund, ohne erneutes Einloggen und ohne Passwort-Ablage im Klartext.
+Lädt deine Vorlesungsfolien, Skripte und Übungsblätter automatisch aus **ILIAS** (`ilias.uni-freiburg.de`), aus **Nextcloud-Shares** und von **beliebigen Websites** herunter, sortiert sie in deine Fächerordner und erinnert dich an Abgaben. Einmal einloggen – danach läuft alles automatisch im Hintergrund, ohne erneutes Einloggen und ohne Passwort-Ablage im Klartext.
+
+> **Nicht nur ILIAS:** Jedes Fach kann aus einer von drei Quellen gespeist werden – ILIAS, Nextcloud-Share oder einer normalen Website mit PDF-Links. Gemischt ganz nach Bedarf.
 
 Enthält:
 
@@ -15,12 +17,24 @@ Enthält:
 - **Einmal einloggen, alles synchronisiert** – die Session wird als Cookie-Datei (`session.json`) gespeichert, dein Passwort nie.
 - **Optionale Auto-Login-Unterstützung**: Läuft die Session ab, meldet sich die App automatisch headless wieder an – Zugangsdaten liegen dabei **nur im Apple-Schlüsselbund** und werden ausschließlich über stdin übergeben.
 - **Fächer-Verwaltung** mit individuellem Wochenplan (`plan`), Stichwort-Regeln für Folien/Übungen (`regeln`) und eigenem Zielordner (`pfad`).
-- **Verschiedene Quellen pro Fach**:
-  - `ilias` – Kurs aus ILIAS derselben Uni
-  - `web` – Nextcloud-Share mit PDFs
-  - `html` – beliebige Website mit PDF-Links
+- **3 Quellen pro Fach – ILIAS, Nextcloud oder Website:**
+  - `ilias` – Kurs aus ILIAS derselben Uni (mit Login, Session-Cookies)
+  - `web` – **Nextcloud-Share** (z. B. `nc.informatik.uni-freiburg.de`) mit PDFs, ohne Login nötig
+  - `html` – **beliebige Website** mit direkten PDF-Links (Scans, Skriptsammlungen, …)
 - **Automatische Sortierung** in `downloads/<Fach>/Folien` und `downloads/<Fach>/Uebungen` anhand von Stichworten (bereits heruntergeladene Dateien werden nicht erneut geladen).
 - **Abgabetermin-Vorschläge** (App): Übungsblätter werden nach Terminen durchsucht und als Benachrichtigung vorgeschlagen – mit „Als Erinnerung übernehmen“-Aktion.
+
+---
+
+## Unterstützte Quellen im Detail
+
+| Quelle | Beschreibung | Beispiel |
+|---|---|---|
+| **ILIAS** | Kurs aus `ilias.uni-freiburg.de`. Login einmalig, danach automatisch. | Vorlesungs-Kurs „Mathematik II“ |
+| **Nextcloud** (`web`) | Ein Freigabe-Link (Share) eines Nextcloud-Ordners mit PDF-Dateien. Kein Login nötig, keine weiteren Konfigurationen. | `nc.informatik.uni-freiburg.de/index.php/s/…` |
+| **Website** (`html`) | Eine beliebige Webseite, die PDF-Dateien direkt verlinkt. Die App sammelt alle passenden Links und lädt die Dateien. | Skriptsammlung, Übungsseite eines Dozenten |
+
+Zielordner, Plan und Sortierregeln funktionieren bei allen drei Quellen identisch – der Mix entscheidet nur, **woher** die Dateien kommen, nicht **wohin** sie sortiert werden.
 
 ---
 
@@ -119,11 +133,14 @@ Fächer werden in `config.json` unter `fach` geführt. Jedes Fach hat:
 ### Befehle
 
 ```bash
-# Fach anlegen
-run.py fach add --id 4165011 --name "Mathematik II | SoSe 26" [--quelle ilias|web|html] [--link URL]
+# Fach aus ILIAS anlegen (mit Login)
+run.py fach add --id 4165011 --name "Mathematik II | SoSe 26"
 
-# Fach aus einer Website (Nextcloud-Share oder PDF-Portal)
-run.py fach add --quelle web --link "https://..." --name "Technische Informatik"
+# Fach aus einem Nextcloud-Share (kein Login nötig)
+run.py fach add --quelle web --link "https://nc.informatik.uni-freiburg.de/index.php/s/xYz123" --name "Technische Informatik"
+
+# Fach aus einer beliebigen Website mit PDF-Links
+run.py fach add --quelle html --link "https://www.dozent.de/skriptseite" --name "Lineare Algebra"
 
 # Fächer auflisten / entfernen
 run.py fach list
