@@ -21,6 +21,10 @@ final class AppModel: ObservableObject {
     private var autoLaeuft = false
     private var autoState: [String: String] = [:]
     private var bearbeiteterSyncMarker: String?
+    /// Serialisiert alle runFach-Python-Prozesse: Jeder Aufruf lädt und
+    /// schreibt die komplette config.json – parallele Prozesse würden sich
+    /// sonst gegenseitig überschreiben (Lost Update, z.B. Plan vs. Regeln).
+    private var runFachKette: Task<Void, Never>?
 
     private var ordnerWatchQueue = DispatchQueue(label: "de.davidfeil.ordnerwatch")
     private var watchDick: [URL: DispatchSourceFileSystemObject] = [:]
@@ -284,29 +288,40 @@ final class AppModel: ObservableObject {
     }
 
     func runFach(_ arguments: [String], completion: (() -> Void)? = nil) {
-        Task {
-            do {
-                // Für "kurse" (Kursliste aktualisieren) den Auto-Login verwenden,
-                // damit kein sichtbares Browserfenster nötig ist.
-                var args = arguments
-                var stdinText: String?
-                let istKurse = arguments.first == "kurse"
-                if istKurse {
-                    kurseLaeuft = true
-                    if AppEinstellungen.autoLoginVerfuegbar {
-                        args += ["--auto-login"]
-                    }
-                    stdinText = stdinZugangsdaten()
+        // Nacheinander ausführen (siehe runFachKette) – verhindert parallele
+        // Prozesse auf config.json.
+        let vorherige = runFachKette
+        runFachKette = Task { @MainActor in
+            await vorherige?.value
+            await runFachImpl(arguments, completion: completion)
+        }
+    }
+
+    private func runFachImpl(_ arguments: [String], completion: (() -> Void)?) async {
+        do {
+            // Für "kurse" (Kursliste aktualisieren) den Auto-Login verwenden,
+            // damit kein sichtbares Browserfenster nötig ist.
+            var args = arguments
+            var stdinText: String?
+            let istKurse = arguments.first == "kurse"
+            if istKurse {
+                kurseLaeuft = true
+                if AppEinstellungen.autoLoginVerfuegbar {
+                    args += ["--auto-login"]
                 }
-                defer {
-                    if istKurse { kurseLaeuft = false }
-                }
-                try await engine.runAsync(args, stdinText: stdinText) { _ in }
-                reloadAll()
-                completion?()
-            } catch {
-                errorMessage = error.localizedDescription
+                stdinText = stdinZugangsdaten()
             }
+            defer {
+                if istKurse { kurseLaeuft = false }
+            }
+            Benachrichtigung.logg("runFach: \(arguments.joined(separator: " "))")
+            try await engine.runAsync(args, stdinText: stdinText) { _ in }
+            Benachrichtigung.logg("runFach fertig: \(arguments.first ?? "")")
+            reloadAll()
+            completion?()
+        } catch {
+            Benachrichtigung.logg("runFach Fehler: \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
         }
     }
 

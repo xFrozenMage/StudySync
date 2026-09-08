@@ -50,6 +50,7 @@ struct FachListeView: View {
         } detail: {
             if let fach = ausgewaehlt {
                 FachDetailView(fach: fach)
+                    .id(fach.id)
             } else {
                 ContentUnavailableView(
                     "Kein Fach ausgewählt",

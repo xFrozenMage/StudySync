@@ -158,13 +158,9 @@ struct FachDetailView: View {
                 model.runFach(["fach", "set-pfad", "--name", fach.name, "--pfad", url.path])
             }
         }
-        .onChange(of: fach) { _, _ in
-            folieWoerter = fach.regeln.folie
-            uebungWoerter = fach.regeln.uebung
-            ausschlussWoerter = fach.regeln.ausschluss
-            plan = fach.plan
-        }
         .onDisappear {
+            planSpeicherTimer?.invalidate()
+            planSpeicherTimer = nil
             speichern()
         }
     }
