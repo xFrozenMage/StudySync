@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlanEditor: View {
     @Binding var plan: [String: String]
+    var onAenderung: (() -> Void)? = nil
 
     private let tage = [
         ("montag", "Montag"), ("dienstag", "Dienstag"), ("mittwoch", "Mittwoch"),
@@ -36,6 +37,7 @@ struct PlanEditor: View {
                     } else {
                         plan[tag] = "07:00"
                     }
+                    onAenderung?()
                 }
             }
             Text("Ausgewählte Tage werden jeden Termin automatisch zur eingestellten Uhrzeit gesynct (App läuft oder per LaunchAgent).")
@@ -56,6 +58,7 @@ struct PlanEditor: View {
             set: { date in
                 let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
                 plan[tag] = String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+                onAenderung?()
             }
         )
     }

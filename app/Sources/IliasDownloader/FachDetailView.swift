@@ -17,6 +17,7 @@ struct FachDetailView: View {
     @State private var suchtLaeuft = false
     @State private var zeigeSuchPopover = false
     @State private var zeigeEntfernenDialog = false
+    @State private var planSpeicherTimer: Timer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -85,7 +86,7 @@ struct FachDetailView: View {
                         RegelChips(woerter: $ausschlussWoerter)
                     }
                     abschnitt("Sync-Zeitplan") {
-                        PlanEditor(plan: $plan)
+                        PlanEditor(plan: $plan, onAenderung: speicherePlanSofort)
                         Text(model.autoSyncInfo)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -245,6 +246,23 @@ struct FachDetailView: View {
             args += ["--\(tag)", zeit]
         }
         model.runFach(args, completion: kette)
+    }
+
+    /// Speichert den Plan sofort (debounced), damit ein schnelles Fach-Wechseln
+    /// den Zustand nicht verliert – nicht erst im onDisappear warten.
+    private func speicherePlanSofort() {
+        planSpeicherTimer?.invalidate()
+        let fach = self.fach
+        let plan = self.plan
+        planSpeicherTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
+            Task { @MainActor in
+                var args = ["fach", "set-plan", "--name", fach.name]
+                for (tag, zeit) in plan {
+                    args += ["--\(tag)", zeit]
+                }
+                model.runFach(args)
+            }
+        }
     }
 
     private func sync() {
