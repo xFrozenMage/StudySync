@@ -48,6 +48,19 @@ def _holeAutoLoginDaten():
     Passwort aus dem Apple Schlüsselbund via `security` (nicht über Argumente)."""
     import subprocess as sp
 
+    # Auto-Login muss in den Einstellungen aktiv sein – sonst bleibt zwar oft der
+    # Benutzer gespeichert, aber wir würden sonst alle 5 Minuten einen nutzlosen
+    # Schlüsselbund-Zugriff machen und Fehler ins Log schreiben (Log-Spam).
+    try:
+        aktiv = sp.run(
+            ["defaults", "read", "de.iliasdownloader", "autoLoginAktiv"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except Exception:
+        return None
+    if aktiv != "1":
+        return None
+
     defaults = ["defaults", "read", "de.iliasdownloader", "autoLoginBenutzer"]
     try:
         user = sp.run(defaults, capture_output=True, text=True, check=True).stdout.strip()
@@ -136,7 +149,9 @@ def naechster_termin(now: datetime | None = None) -> datetime | None:
                 continue
             try:
                 h, m = (int(x) for x in zeit.split(":")[:2])
-            except ValueError:
+                if not (0 <= h <= 23 and 0 <= m <= 59):
+                    continue
+            except (ValueError, TypeError):
                 continue
             idx = WOCHENTAGE.index(tag)
             for days in range(0, 8):

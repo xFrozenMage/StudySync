@@ -10,7 +10,8 @@ struct EngineClient {
             return URL(fileURLWithPath: p)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return home.appendingPathComponent("Desktop/Ilias letzter versuch")
+        // Nur Fallback, wenn der Bundle-Pfad fehlt (z.B. direktes Ausführen).
+        return home.appendingPathComponent("Desktop/IliasDownloader")
     }
 
     var python: URL { projectDir.appendingPathComponent("venv/bin/python") }

@@ -204,13 +204,16 @@ final class AppModel: ObservableObject {
 
         var ziele = Set<URL>()
         let fm = FileManager.default
+        // Konfiguration EINMAL laden (statt in jeder Schleifeniteration).
+        let downloadDir = (try? engine.loadConfig())?.download_dir
+        let stdDownloadUrl = downloadDir.map { URL(fileURLWithPath: $0) }
         for fach in faecher {
             let url = zielOrdner(for: fach)
             ziele.insert(url)
             // Auch den Standard-Download-Ordner beobachten, damit neue/leere
             // Unterordner erkannt werden.
-            if let cfg = try? engine.loadConfig() {
-                ziele.insert(URL(fileURLWithPath: cfg.download_dir))
+            if let stdDownloadUrl {
+                ziele.insert(stdDownloadUrl)
             }
             // Unterordner zusätzlich watchen, sonst lösen Änderungen darin
             // (z.B. Folien/) keinen Event auf dem übergeordneten Ordner aus.
@@ -517,11 +520,30 @@ final class AppModel: ObservableObject {
         return f.string(from: Date())
     }
 
+    /// Marker-Datei, die der Hintergrund-Daemon (autosync_daemon.py) vor einem
+    /// Sync anlegt und nach Abschluss entfernt (`logs/running-<fach_id>`).
+    private func runningMarker(fuer fachId: Int) -> URL {
+        engine.projectDir.appendingPathComponent("logs/running-\(fachId)")
+    }
+
+    /// True, wenn der Daemon dieses Fach gerade (oder innerhalb der letzten
+    /// Stunde) synchronisiert – dann nicht parallel einen zweiten Sync starten.
+    private func daemonLaeuftFuer(fachId: Int) -> Bool {
+        let url = runningMarker(fuer: fachId)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 else {
+            return false
+        }
+        return Date().timeIntervalSince1970 - mtime < 3600
+    }
+
     private func pruefeAutomatik() {
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         leseAutoState()
         let heute = heuteKey()
-        let kandidaten = faelligeFaecher().filter { autoState[String($0.id)] != heute }
+        let kandidaten = faelligeFaecher().filter {
+            autoState[String($0.id)] != heute && !daemonLaeuftFuer(fachId: $0.id)
+        }
         guard let fach = kandidaten.first else { return }
         autoLaeuft = true
         autoState[String(fach.id)] = heute

@@ -33,6 +33,12 @@ fi
 for APPTARGET in "/Applications/IliasDownloader.app" "$HOME/Applications/IliasDownloader.app"; do
     if [ -d "$APPTARGET" ]; then
         echo "[2/6] Entferne $APPTARGET ..."
+        # Vor dem Löschen das SMAppService-Login-Item deregistrieren – sonst
+        # bliebe ein verwaister Eintrag in den Anmeldeobjekten zurück, der beim
+        # nächsten Start eine nicht mehr vorhandene App öffnen will.
+        if [ -f "$APPTARGET/Contents/MacOS/IliasDownloader" ]; then
+            "$APPTARGET/Contents/MacOS/IliasDownloader" --login-item-unregister >/dev/null 2>&1 || true
+        fi
         rm -rf "$APPTARGET"
     fi
 done

@@ -55,8 +55,9 @@ if [ ! -f "$PLIST" ]; then
 </plist>
 EOF
     mkdir -p "$HERE/logs"
-    launchctl unload "$PLIST" 2>/dev/null || true
-    launchctl load "$PLIST"
+    # Moderne, nicht-deprecatete launchctl-Syntax (gui-Domain).
+    launchctl bootout "gui/$(id -u)/de.iliasdownloader.autosync" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load "$PLIST"
 else
     echo "[3/4] LaunchAgent existiert bereits – nicht überschrieben."
 fi

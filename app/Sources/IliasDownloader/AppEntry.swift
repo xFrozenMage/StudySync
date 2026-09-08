@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 
@@ -161,6 +162,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 @main
 struct IliasDownloaderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    init() {
+        // CLI-Schalter für die Deinstallation: uninstall.sh ruft den App-Binary
+        // vor dem Löschen mit diesem Flag auf, damit das SMAppService-Login-Item
+        // deregistriert wird (sonst bliebe ein verwaister Anmeldeobjekt-Eintrag).
+        if CommandLine.arguments.contains("--login-item-unregister") {
+            if #available(macOS 13.0, *) {
+                try? SMAppService.mainApp.unregister()
+            }
+            exit(0)
+        }
+    }
 
     var body: some Scene {
         Settings {

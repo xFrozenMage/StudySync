@@ -92,41 +92,42 @@ final class ErinnerungenStore {
         }
         let escapierterTitel = esc(titel)
         let escapiertesDatum = esc(datum)
-        let script = """
-        tell application "Reminders" to activate
-        delay 0.7
-        tell application "System Events"
-            keystroke "n" using command down
-            delay 1.0
-            keystroke "\(escapierterTitel)"
-            delay 0.3
-            set dfeld to missing value
-            try
-                tell process "Reminders"
-                    repeat with w in windows
-                        repeat with b in (buttons of w)
-                            set bn to ""
-                            try
-                                set bn to (name of b)
-                            end try
-                            if bn contains "ällig" then
-                                set dfeld to b
-                                exit repeat
-                            end if
-                        end repeat
-                        if dfeld is not missing value then exit repeat
-                    end repeat
-                end tell
-            end try
-            if dfeld is not missing value then
-                click dfeld
-                delay 0.5
-                keystroke "\(escapiertesDatum)"
+            let script = """
+            tell application "Reminders" to activate
+            delay 0.7
+            tell application "System Events"
+                keystroke "n" using command down
+                delay 1.0
+                keystroke "\(escapierterTitel)"
                 delay 0.3
-                key code 36
-            end if
-        end tell
-        """
+                set dfeld to missing value
+                try
+                    tell process "Reminders"
+                        repeat with w in windows
+                            repeat with b in (buttons of w)
+                                set bn to ""
+                                try
+                                    set bn to (name of b)
+                                end try
+                                -- Feldname ist sprachabhängig: "Fällig" (de) / "Due" (en) …
+                                if bn contains "ällig" or bn contains "due" then
+                                    set dfeld to b
+                                    exit repeat
+                                end if
+                            end repeat
+                            if dfeld is not missing value then exit repeat
+                        end repeat
+                    end tell
+                end try
+                if dfeld is not missing value then
+                    click dfeld
+                    delay 0.5
+                    keystroke "\(escapiertesDatum)"
+                    delay 0.3
+                    key code 36
+                end if
+            end tell
+            """
         guard let s = NSAppleScript(source: script) else {
             Benachrichtigung.logg("oeffneNeueErinnerung: Skript nicht erzeugbar")
             return

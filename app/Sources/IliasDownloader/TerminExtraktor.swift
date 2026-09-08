@@ -92,6 +92,7 @@ enum TerminExtraktor {
     /// Wandle ein KI-Rohergebnis in `Abgabetermin` um (gleiche Ausgabe wie Regex).
     @available(macOS 26.0, *)
     private static func kiTermin(text: String, quelle: String) async -> Abgabetermin? {
+        #if canImport(FoundationModels)
         guard let roh = await KiTerminExtraktor.extrahiere(text: text) else { return nil }
         return Abgabetermin(
             blatt: blattAus(quelle: quelle),
@@ -101,6 +102,9 @@ enum TerminExtraktor {
             quelle: quelle,
             rohText: String(String(text.prefix(220)))
         )
+        #else
+        return nil
+        #endif
     }
 
     /// Erkennt Übungsblätter am Dateinamen: "ueblatt01"/"uebungsblatt" (ILIAS) sowie
@@ -121,8 +125,10 @@ enum TerminExtraktor {
         let idx = cal.component(.weekday, from: d) - 1   // 0=Sonntag
         let tage = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"]
         guard idx >= 0, idx < tage.count else { return nil }
-        return tage[idx] != wt
-            ? "Wochentag (\(wt)) passt nicht zu \(t.datumKurz) (\(tage[idx])) – prüfen"
+        let sollTag = tage[idx]
+        let weichtAb = sollTag.caseInsensitiveCompare(wt) != .orderedSame
+        return weichtAb
+            ? "Wochentag (\(wt)) passt nicht zu \(t.datumKurz) (\(sollTag)) – prüfen"
             : nil
     }
 
@@ -223,7 +229,8 @@ enum TerminExtraktor {
         )
     }
 
-    /// "Abgabe bis <Wochentag>, den <Tag>. <Monatsname> [<Jahr>] um <HH>:<MM> Uhr"
+    /// "Abgabe bis <Wochentag>, [den] <Tag>. <Monatsname> [<Jahr>] um <HH>:<MM> Uhr"
+    /// (Der "den" ist optional: "Abgabe bis Freitag, 15. Mai 2026 um 12:00 Uhr".)
     private static let monatsnamen: [String: Int] = [
         "januar": 1, "februar": 2, "maerz": 3, "märz": 3, "marz": 3,
         "april": 4, "mai": 5, "juni": 6, "juli": 7, "august": 8,
@@ -232,7 +239,7 @@ enum TerminExtraktor {
 
     private static func parseMonatsname(_ norm: String, quelle: String, blatt: Int?, woche: Int?) -> Abgabetermin? {
         guard let rx = try? NSRegularExpression(
-            pattern: #"Abgabe\s+bis\s+(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),\s*den\s+(\d{1,2})\.\s+([A-Za-zÄäÖöÜüß]+)(?:\s+(\d{4}))?\s+um\s+(\d{1,2}):(\d{2})\s*Uhr"#,
+            pattern: #"Abgabe\s+bis\s+(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),\s*(?:den\s+)?(\d{1,2})\.\s+([A-Za-zÄäÖöÜüß]+)(?:\s+(\d{4}))?\s+um\s+(\d{1,2}):(\d{2})\s*Uhr"#,
             options: [.caseInsensitive]
         ) else { return nil }
         let ns = norm as NSString

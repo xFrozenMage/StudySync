@@ -1,4 +1,5 @@
 import Foundation
+#if canImport(FoundationModels)
 import FoundationModels
 
 /// On-Device-Extraktion eines Abgabetermins über Apples FoundationModels
@@ -148,3 +149,4 @@ enum KiTerminExtraktor {
         return (h, mi)
     }
 }
+#endif

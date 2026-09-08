@@ -235,10 +235,10 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
         print("[i] Fallback: manueller Login im sichtbaren Fenster.")
 
     if no_browser_fallback:
-            raise AutoLoginFehler(
-                "Nicht eingeloggt und Browser-Fallback deaktiviert (Daemon/Strikt). "
-                "Kein sichtbarer Browser geöffnet."
-            )
+        raise AutoLoginFehler(
+            "Nicht eingeloggt und Browser-Fallback deaktiviert (Daemon/Strikt). "
+            "Kein sichtbarer Browser geöffnet."
+        )
 
     # Manueller Login im Browserfenster (headless=False => sichtbar)
     print("[i] Bitte logge dich jetzt im geöffneten Browserfenster ein.")
@@ -248,19 +248,33 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
     page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
     deadline = time.time() + 30 * 60  # 30 Minuten Timeout
     last_note = 0.0
+    logged_in = False
     while time.time() < deadline:
         try:
             page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=2500)
-            if is_logged_in(page) and not still_on_login_screen(page):
-                break
         except PlaywrightTimeoutError:
             pass
+        except Exception as e:
+            # Fängt u.a. das manuelle Schließen des Browserfensters
+            # (TargetClosedError) sauber ab, statt mit Traceback zu crashen.
+            print(f"[!] Browserfenster geschlossen oder Login-Abbruch: {e}")
+            break
         if not still_on_login_screen(page) and is_logged_in(page):
+            logged_in = True
             break
         if time.time() - last_note > 15:
-            url_snippet = page.url[:80]
+            try:
+                url_snippet = page.url[:80]
+            except Exception:
+                break
             print(f"[i] Warte weiter auf Login ... (aktuelle URL: {url_snippet})")
             last_note = time.time()
+    if not logged_in:
+        try:
+            browser.close()
+        except Exception:
+            pass
+        raise TimeoutError("Login nicht erkannt oder abgebrochen (keine gültige Session).")
     print("[ok] Login erkannt, speichere Session ...")
     context.storage_state(path=str(SESSION_FILE))
     print(f"[ok] Session gespeichert: {SESSION_FILE}")
@@ -290,8 +304,14 @@ def get_courses(page) -> list[dict]:
     """
     # Nur navigieren, wenn wir nicht schon auf der Mitgliederübersicht sind
     # (ein erneutes goto auf dieselbe URL kann in einer Redirect-Schleife hängen).
-    goto_url = MEIN_BEREICH_URL.split("?")[0]
-    if not (goto_url in page.url or "MembershipOverview" in page.url):
+    # Messen gegen den SCRIPT-Namen (ilias.php) geht nicht – der taucht auf nahezu
+    # jeder ILIAS-Unterseite auf. Stattdessen auf den Navigations-Parameter prüfen.
+    on_overview = (
+        "jumpToSelectedItems" in page.url
+        or "ilMembershipOverviewGUI" in page.url
+        or page.locator(".il-item").count() > 0
+    )
+    if not on_overview:
         try:
             page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(1500)
@@ -475,9 +495,11 @@ def http_opener():
                     continue
         except Exception:
             pass
+    from iliascore import tls
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(cj),
         urllib.request.HTTPRedirectHandler(),
+        urllib.request.HTTPSHandler(context=tls.default_ssl_context()),
     )
     opener.addheaders = [
         ("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"),
@@ -568,6 +590,23 @@ def download_one(opener, href: str, name: str, dest: Path):
         cname = sanitize(cname)
         sfx = Path(cname).suffix or Path(href.split("?")[0]).suffix
         if not (ctype.startswith("application/pdf") or sfx.lower() in (".pdf",)):
+            # HEAD lieferte keinen PDF-Hinweis (z.B. 405 bei cmd=sendfile) und der
+            # Name trägt keinen .pdf-Suffix. Bevor wir überspringen, versuchen wir
+            # einen GET-Fallback, der Inhalt selbst entscheidet (echtes %PDF).
+            body = get_pdf(opener, href)
+            if body and body.startswith(b"%PDF"):
+                dest = dest.with_name(cname)
+                if not dest.suffix:
+                    dest = dest.with_suffix(".pdf")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dest.with_name(dest.name + ".part")
+                with open(tmp, "wb") as fh:
+                    fh.write(body)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, dest)
+                print(f"  [ok] {dest.name} (via GET-Fallback)", flush=True)
+                return True
             print(f"  [überspringen] keine PDF: {cname or name} ({ctype or sfx or 'unbekannt'})", flush=True)
             return True
         dest = dest.with_name(cname)
@@ -661,7 +700,10 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         else:
             dest = target_dir / name
         q = queue.Queue()
-        def worker():
+        def worker(e=e, name=name, dest=dest):
+            # e/name/dest als Default-Argumente binden: Der Thread läuft nach dem
+            # Timeout evtl. im Hintergrund weiter und darf dann nicht die Werte
+            # der NÄCHSTEN Schleifeniteration sehen (Closure-Capture-Race).
             try:
                 file_url = resolve_folder_url(e["href"])
                 r = download_one(opener, file_url, name, dest)
@@ -882,6 +924,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
 
     print(f"[i] {len(courses)} Kurs(e) werden heruntergeladen nach: {cfg['download_dir']}")
     for c in courses:
+        if "url" not in c or not c.get("url"):
+            # Gespeicherter Kurs ohne (nachladbare) URL – z.B. nicht mehr in
+            # der aktuellen Kursliste (Semesterwechsel/Archivierung).
+            print(f"[überspringen] Kurs {c.get('name', c.get('id'))}: keine URL gefunden.")
+            continue
         try:
             download_course(page, c, cfg)
         except Exception as e:

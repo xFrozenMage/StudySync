@@ -5,6 +5,9 @@ struct FachDetailView: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
 
+    private let WOCHENTAGE_KEYS = ["montag", "dienstag", "mittwoch", "donnerstag",
+                                   "freitag", "samstag", "sonntag"]
+
     @State private var folieWoerter: [String] = []
     @State private var uebungWoerter: [String] = []
     @State private var ausschlussWoerter: [String] = []
@@ -152,6 +155,15 @@ struct FachDetailView: View {
             ausschlussWoerter = fach.regeln.ausschluss
             plan = fach.plan
         }
+        .onChange(of: fach) { _, neuerFach in
+            // .id(fach.id) hält die View-Identität auch bei aktualisierten Daten;
+            // ohne onChange blieben die @State-Editierfelder alt und würden beim
+            // Verlassen (speichern()) den frischen Stand mit dem alten überschreiben.
+            folieWoerter = neuerFach.regeln.folie
+            uebungWoerter = neuerFach.regeln.uebung
+            ausschlussWoerter = neuerFach.regeln.ausschluss
+            plan = neuerFach.plan
+        }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 _ = url.startAccessingSecurityScopedResource()
@@ -238,8 +250,11 @@ struct FachDetailView: View {
 
     private func speicherePlan(kette: (() -> Void)? = nil) {
         var args = ["fach", "set-plan", "--name", fach.name]
-        for (tag, zeit) in plan {
-            args += ["--\(tag)", zeit]
+        // Alle 7 Tage explizit übergeben – deaktivierte (leere) Tage erhalten
+        // ein leeres "" und werden so in der config.json entfernt. Nur die
+        // vorhandenen Tage zu übergeben würde sie über die UI unentfernbar machen.
+        for tag in WOCHENTAGE_KEYS {
+            args += ["--\(tag)", plan[tag] ?? ""]
         }
         model.runFach(args, completion: kette)
     }
@@ -253,8 +268,8 @@ struct FachDetailView: View {
         planSpeicherTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
             Task { @MainActor in
                 var args = ["fach", "set-plan", "--name", fach.name]
-                for (tag, zeit) in plan {
-                    args += ["--\(tag)", zeit]
+                for tag in WOCHENTAGE_KEYS {
+                    args += ["--\(tag)", plan[tag] ?? ""]
                 }
                 model.runFach(args)
             }

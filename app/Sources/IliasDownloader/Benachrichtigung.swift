@@ -17,11 +17,14 @@ enum Benachrichtigung {
     }
 
     /// Vorschläge, die bis zur Interaktion des Nutzers sichtbar bleiben sollen.
+    /// Wert = Anzahl der bisherigen Wiedervorlagen (für das Re-Add-Limit).
     /// Zugriffe laufen teils von Hintergrund-Tasks (`reAddTask`), teils vom Main-
     /// Thread (Notification-Callbacks) → Zugriff über eine serielle Queue synchronisieren.
-    private static var beobachtete: [String: UNNotificationRequest] = [:]
+    private static var beobachtete: [String: Int] = [:]
     private static let beobachteteQueue = DispatchQueue(label: "de.iliasdownloader.beobachtete")
     private static var reAddTask: Task<Void, Never>?
+    /// Maximal so viele stumme Wiedervorlagen pro Vorschlag, bis aufgegeben wird.
+    private static let MAX_READD = 6
 
     /// Hält eine vorgeschlagene Abgabe sichtbar, bis sie per Aktion oder Dismiss
     /// abgeschlossen wurde. Bei Benachrichtigungsstil "Alerts" (Wecker-Verhalten,
@@ -29,6 +32,10 @@ enum Benachrichtigung {
     /// sich aus stehen – dann ist kein Nachstücken nötig. Bei "Banners" (die
     /// verschwinden automatisch nach wenigen Sekunden) wird alle ~10 Sekunden
     /// erneut zugestellt.
+    ///
+    /// Wiedervorlagen (re-add) werden bewusst STUMM zugestellt (ohne Ton – sonst
+    /// würde ein nicht klickbarer Banner unendlich oft mit Sound abfeuern) und
+    /// auf eine maximale Anzahl begrenzt.
     static func halteSichtbarBisAbgeschlossen(_ req: UNNotificationRequest) {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             if settings.alertStyle == .alert {
@@ -37,16 +44,29 @@ enum Benachrichtigung {
             }
             logg("persistenz: style=banner, re-add aktiv")
             beobachteteQueue.sync {
-                beobachtete[req.identifier] = req
+                beobachtete[req.identifier] = 0
                 guard reAddTask == nil else { return }
                 reAddTask = Task {
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 10_000_000_000)
-                        let aktuell = beobachteteQueue.sync {
-                            beobachtete
-                        }
-                        for (id, r) in aktuell {
-                            try? await UNUserNotificationCenter.current().add(r)
+                        let aktuell = beobachteteQueue.sync { beobachtete }
+                        for (id, zaehler) in aktuell {
+                            guard zaehler < MAX_READD else {
+                                beobachteteQueue.sync { beobachtete[id] = nil }
+                                continue
+                            }
+                            beobachteteQueue.sync {
+                                if let alt = beobachtete[id] {
+                                    beobachtete[id] = alt + 1
+                                }
+                            }
+                            // Stumme Kopie: gleiche Inhalte, aber kein Ton.
+                            let content = req.content.mutableCopy() as! UNMutableNotificationContent
+                            content.sound = nil
+                            let stumm = UNNotificationRequest(identifier: req.identifier,
+                                                              content: content,
+                                                              trigger: nil)
+                            try? await UNUserNotificationCenter.current().add(stumm)
                             logg("re-add \(id)")
                         }
                     }
@@ -64,7 +84,6 @@ enum Benachrichtigung {
             }
         }
     }
-
     /// Bricht das Wieder-Herstellen sichtbarer Vorschläge ab (z.B. wenn der
     /// Nutzer "Abgabetermine vorschlagen" in den Einstellungen ausschaltet).
     static func stoppePersistenz() {

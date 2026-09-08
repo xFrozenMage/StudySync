@@ -46,9 +46,10 @@ def faellig(fach: dict, weekday: str, now: datetime) -> bool:
         return False
     try:
         h, m = (int(x) for x in zeit.split(":")[:2])
-    except ValueError:
+        ziel = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    except (ValueError, TypeError):
+        # Fehlerhafte Zeit ("25:00", "12:99", "abc") → nicht fällig statt Crash.
         return False
-    ziel = now.replace(hour=h, minute=m, second=0, microsecond=0)
     return now >= ziel
 
 
