@@ -346,7 +346,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func syncFach(id: Int, onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
+    func syncFach(id: Int, onLine: @escaping (String) -> Void, completion: @escaping (String?) -> Void) {
         syncRunning = true
         Task {
             var fehler: String?
@@ -357,7 +357,7 @@ final class AppModel: ObservableObject {
                 errorMessage = fehler
             }
             syncRunning = false
-            completion()
+            completion(fehler)
             benachrichtigeSync(id: id, fehler: fehler)
             if fehler == nil {
                 letzterSyncInfo = "Letzter Sync: \(Self.jetztZeitString())"
@@ -526,9 +526,17 @@ final class AppModel: ObservableObject {
         autoLaeuft = true
         autoState[String(fach.id)] = heute
         schreibeAutoState()
-        syncFach(id: fach.id, onLine: { _ in }, completion: { [weak self] in
-            self?.autoLaeuft = false
-            self?.pruefeAutomatik()
+        syncFach(id: fach.id, onLine: { _ in }, completion: { [weak self] fehler in
+            guard let self else { return }
+            self.autoLaeuft = false
+            if fehler != nil {
+                // Sync fehlgeschlagen (Netz, Session, Crash): Markierung zurücknehmen,
+                // damit das Fach beim nächsten Timer-Durchlauf erneut versucht wird.
+                self.leseAutoState()
+                self.autoState.removeValue(forKey: String(fach.id))
+                self.schreibeAutoState()
+            }
+            self.pruefeAutomatik()
         })
     }
 
@@ -536,13 +544,19 @@ final class AppModel: ObservableObject {
         let jetzt = Date()
         let cal = Calendar.current
         let weekday = cal.component(.weekday, from: jetzt)
+        let jetztMinute = cal.component(.hour, from: jetzt) * 60 + cal.component(.minute, from: jetzt)
         var beste: (daysAhead: Int, minuteOfDay: Int)? = nil
         for fach in faecher {
             for (tag, zeit) in fach.plan where !zeit.isEmpty {
                 let idx = tage.firstIndex(of: tag) ?? 0
-                let daysAhead = (idx + 8 - weekday) % 7
                 let parts = zeit.split(separator: ":")
                 let minute = (Int(parts.first ?? "0") ?? 0) * 60 + (Int(parts.count > 1 ? parts[1] : "0") ?? 0)
+                var daysAhead = (idx + 8 - weekday) % 7
+                // Heute-Termin bereits verstrichen → als "nächste Woche" anzeigen,
+                // sonst zeigt die Menüleiste einen Sync in der Vergangenheit.
+                if daysAhead == 0 && minute <= jetztMinute {
+                    daysAhead = 7
+                }
                 if beste == nil || daysAhead < beste!.daysAhead || (daysAhead == beste!.daysAhead && minute < beste!.minuteOfDay) {
                     beste = (daysAhead, minute)
                 }

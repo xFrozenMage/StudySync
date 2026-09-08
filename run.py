@@ -653,7 +653,8 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         q = queue.Queue()
         def worker():
             try:
-                r = download_one(opener, e["href"], name, dest)
+                file_url = resolve_folder_url(e["href"])
+                r = download_one(opener, file_url, name, dest)
                 q.put(("ok", r))
             except Exception as ex:
                 q.put(("err", str(ex)))

@@ -73,9 +73,11 @@ struct SuchService {
     }
 
     private func trefferKontext(woerter: [String], in text: String) -> String? {
-        let lower = text.lowercased()
-        guard let word = woerter.first(where: { lower.contains($0) }) else { return nil }
-        guard let r = lower.range(of: word) else { return nil }
+        // Range direkt auf dem Originaltext (case-insensitiv) ermitteln: Die Indizes
+        // von text.lowercased() sind nach einer Fall-Umwandlung nicht immer auf text
+        // anwendbar (z. B. "ß" → "ss"), das würde zum Crash führen.
+        guard let word = woerter.first(where: { text.range(of: $0, options: .caseInsensitive) != nil }),
+              let r = text.range(of: word, options: .caseInsensitive) else { return nil }
         let from = text.index(r.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
         let to = text.index(r.upperBound, offsetBy: 40, limitedBy: text.endIndex) ?? text.endIndex
         return String(text[from..<to])

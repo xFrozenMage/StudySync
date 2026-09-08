@@ -165,6 +165,11 @@ enum TerminExtraktor {
 
     // MARK: - Auswertung: Text → strukturiertes Format
 
+    /// True, wenn der Text einem Wochentag entspricht (Groß-/Kleinschreibung egal).
+    private static func istWochentag(_ s: String) -> Bool {
+        wochentage.contains { $0.caseInsensitiveCompare(s) == .orderedSame }
+    }
+
     static func parse(_ text: String, quelle: String) -> Abgabetermin? {
         let norm = text
             .replacingOccurrences(of: "\u{00A0}", with: " ")
@@ -312,15 +317,25 @@ enum TerminExtraktor {
             options: [.caseInsensitive]
         ) else { return nil }
         let ns = norm as NSString
-        let kopfBereich = min(NSString(string: norm).length, 700)
-        guard let m = kopfRx.firstMatch(in: norm, range: NSRange(location: 0, length: kopfBereich)) else { return nil }
-        guard let tag = Int(ns.substring(with: m.range(at: 1))),
-              (1...31).contains(tag) else { return nil }
-        let monatText = ns.substring(with: m.range(at: 2))
-            .lowercased()
-            .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "de_DE"))
-        guard let monat = monatsnamen[monatText] else { return nil }
-        guard let jahr = Int(ns.substring(with: m.range(at: 3))), (2000...2100).contains(jahr) else { return nil }
+        let kopfBereich = min(ns.length, 700)
+
+        // Alle Kopf-Treffer durchsuchen: Der erste Treffer muss kein echtes Datum
+        // sein (z. B. "1. Übungsblatt Sommersemester 2026"), erst ein Treffer mit
+        // gültigem Monatsnamen liefert das Erscheinungsdatum.
+        var kopf: (tag: Int, monat: Int, jahr: Int)? = nil
+        kopfRx.enumerateMatches(in: norm, range: NSRange(location: 0, length: kopfBereich)) { m, _, stop in
+            guard let m else { return }
+            guard let tag = Int(ns.substring(with: m.range(at: 1))),
+                  (1...31).contains(tag) else { return }
+            let monatText = ns.substring(with: m.range(at: 2))
+                .lowercased()
+                .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "de_DE"))
+            guard let monat = monatsnamen[monatText] else { return }
+            guard let jahr = Int(ns.substring(with: m.range(at: 3))), (2000...2100).contains(jahr) else { return }
+            kopf = (tag, monat, jahr)
+            stop.pointee = true
+        }
+        guard let kopfDatumKomp = kopf else { return nil }
 
         // Relativen Wochentag im Ende suchen ("Abgabe: [Nächsten] <Wochentag>[, HHMM]").
         guard let relRx = try? NSRegularExpression(
@@ -334,7 +349,9 @@ enum TerminExtraktor {
 
         let kal = Calendar.current
         var kopfKomp = DateComponents()
-        kopfKomp.year = jahr; kopfKomp.month = monat; kopfKomp.day = tag
+        kopfKomp.year = kopfDatumKomp.jahr
+        kopfKomp.month = kopfDatumKomp.monat
+        kopfKomp.day = kopfDatumKomp.tag
         guard let kopfDatum = kal.date(from: kopfKomp) else { return nil }
         let kopfWochentag = kal.component(.weekday, from: kopfDatum)
         var delta = (ziel - kopfWochentag + 7) % 7
@@ -386,7 +403,7 @@ enum TerminExtraktor {
         }
         // Capture-Gruppe 1 ist der Wochentag, wenn sie auf einen Wochentagsnamen passt.
         let ersterGruppeninhalt = ns.substring(with: m.range(at: 1))
-        let hatWochentag = wochentage.contains(ersterGruppeninhalt)
+        let hatWochentag = istWochentag(ersterGruppeninhalt)
 
         var tag = 0, monat = 0, jahr = 0, stunde = 0, minute = 0
         var hatZeit = false
@@ -418,7 +435,7 @@ enum TerminExtraktor {
         let ns = text as NSString
         guard let m = erstesMatch(pattern: pattern, text: text) else { return nil }
         let wert = ns.substring(with: m.range(at: 1))
-        return wochentage.contains(wert) ? wert : nil
+        return wochentage.first { $0.caseInsensitiveCompare(wert) == .orderedSame } ?? nil
     }
 
     private static func naechstesDatum(in text: String, nahe range: Range<String.Index>) -> DateComponents? {

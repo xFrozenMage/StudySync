@@ -269,7 +269,7 @@ struct FachDetailView: View {
         speichern {
             self.model.syncFach(id: id, onLine: { zeile in
                 syncZeilen.append(zeile)
-            }, completion: {})
+            }, completion: { _ in })
         }
     }
 }

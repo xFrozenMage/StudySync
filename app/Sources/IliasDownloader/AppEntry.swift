@@ -137,15 +137,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        // Nutzer hat die Benachrichtigung weggeklickt → nicht mehr wiederholen.
+        // (Wird nur mit den Kategorie-Optionen [.customDismissAction] ausgelöst,
+        // auf macOS gibt es dafür keine eigene Delegate-Methode.)
+        if response.actionIdentifier == UNNotificationDismissActionIdentifier {
+            Benachrichtigung.notifikationAbgeschlossen(response.notification.request.identifier)
+            completionHandler()
+            return
+        }
         Benachrichtigung.notifikationAbgeschlossen(response.notification.request.identifier)
         Benachrichtigung.actionHandler?(response)
         completionHandler()
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                didDismissNotification notification: UNNotification) {
-        // Nutzer hat die Benachrichtigung weggeklickt → nicht mehr wiederholen.
-        Benachrichtigung.notifikationAbgeschlossen(notification.request.identifier)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,

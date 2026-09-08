@@ -47,22 +47,66 @@ struct EngineClient {
         // Zugangsdaten (Auto-Login) nur über stdin übergeben – niemals als Argument.
         let inPipe = Pipe()
         proc.standardInput = inPipe
+
         try proc.run()
+
+        // Zugangsdaten (Auto-Login) nur über stdin übergeben – niemals als Argument.
         if let stdinText {
             inPipe.fileHandleForWriting.write(Data(stdinText.utf8))
         }
         inPipe.fileHandleForWriting.closeFile()
 
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-
-        if let text = String(data: data, encoding: .utf8) {
-            text.split(separator: "\n", omittingEmptySubsequences: false).forEach {
-                onLine?(String($0))
+        // Zeilen asynchron an `onLine` reichen, während der Prozess noch läuft
+        // (readabilityHandler), statt erst nach dem Ende zu blockieren. Unfertige
+        // Teile gepuffert. Der Handler läuft auf einem Hintergrund-Thread; Caller,
+        // die UI-State anfassen, müssen selbst auf den Main-Thread kommen (siehe runAsync).
+        let out = outPipe.fileHandleForReading
+        var puffer: String = ""
+        var kompletteAusgabe: String = ""
+        let lock = NSLock()
+        out.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            lock.lock()
+            guard let neu = String(bytes: data, encoding: .utf8) else {
+                lock.unlock()
+                return
             }
+            puffer += neu
+            kompletteAusgabe += neu
+            var start = puffer.startIndex
+            while let nl = puffer[start...].firstIndex(of: "\n") {
+                let zeile = String(puffer[start..<nl])
+                start = puffer.index(after: nl)
+                onLine?(zeile.hasSuffix("\r") ? String(zeile.dropLast()) : zeile)
+            }
+            if start != puffer.startIndex {
+                puffer.removeSubrange(puffer.startIndex..<start)
+            }
+            lock.unlock()
         }
+
+        proc.waitUntilExit()
+        out.readabilityHandler = nil
+
+        lock.lock()
+        var start = puffer.startIndex
+        while let nl = puffer[start...].firstIndex(of: "\n") {
+            let zeile = String(puffer[start..<nl])
+            start = puffer.index(after: nl)
+            onLine?(zeile.hasSuffix("\r") ? String(zeile.dropLast()) : zeile)
+        }
+        if start != puffer.startIndex {
+            puffer.removeSubrange(puffer.startIndex..<start)
+        }
+        let rest = puffer
+        lock.unlock()
+        if !rest.isEmpty {
+            onLine?(rest)
+        }
+
         if proc.terminationStatus != 0 {
-            throw EngineError.nonZero(String(data: data, encoding: .utf8) ?? "")
+            throw EngineError.nonZero(kompletteAusgabe)
         }
     }
 

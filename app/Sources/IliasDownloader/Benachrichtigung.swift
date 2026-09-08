@@ -17,7 +17,10 @@ enum Benachrichtigung {
     }
 
     /// Vorschläge, die bis zur Interaktion des Nutzers sichtbar bleiben sollen.
+    /// Zugriffe laufen teils von Hintergrund-Tasks (`reAddTask`), teils vom Main-
+    /// Thread (Notification-Callbacks) → Zugriff über eine serielle Queue synchronisieren.
     private static var beobachtete: [String: UNNotificationRequest] = [:]
+    private static let beobachteteQueue = DispatchQueue(label: "de.iliasdownloader.beobachtete")
     private static var reAddTask: Task<Void, Never>?
 
     /// Hält eine vorgeschlagene Abgabe sichtbar, bis sie per Aktion oder Dismiss
@@ -33,13 +36,17 @@ enum Benachrichtigung {
                 return
             }
             logg("persistenz: style=banner, re-add aktiv")
-            beobachtete[req.identifier] = req
+            beobachteteQueue.sync {
+                beobachtete[req.identifier] = req
+            }
             guard reAddTask == nil else { return }
             reAddTask = Task {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 10_000_000_000)
-                    let aktuell = beobachtete
-                    for (id, r) in aktuell where beobachtete[id] != nil {
+                    let aktuell = beobachteteQueue.sync {
+                        beobachtete
+                    }
+                    for (id, r) in aktuell {
                         try? await UNUserNotificationCenter.current().add(r)
                         logg("re-add \(id)")
                     }
@@ -49,8 +56,11 @@ enum Benachrichtigung {
     }
 
     static func notifikationAbgeschlossen(_ id: String) {
-        beobachtete.removeValue(forKey: id)
-        if beobachtete.isEmpty {
+        let leer = beobachteteQueue.sync { () -> Bool in
+            beobachtete.removeValue(forKey: id)
+            return beobachtete.isEmpty
+        }
+        if leer {
             reAddTask?.cancel()
             reAddTask = nil
         }
@@ -59,7 +69,9 @@ enum Benachrichtigung {
     /// Bricht das Wieder-Herstellen sichtbarer Vorschläge ab (z.B. wenn der
     /// Nutzer "Abgabetermine vorschlagen" in den Einstellungen ausschaltet).
     static func stoppePersistenz() {
-        beobachtete.removeAll()
+        beobachteteQueue.sync {
+            beobachtete.removeAll()
+        }
         reAddTask?.cancel()
         reAddTask = nil
     }
@@ -91,7 +103,7 @@ enum Benachrichtigung {
             identifier: "ABGABEN",
             actions: [hinzufuegen, bearbeiten, loeschen],
             intentIdentifiers: [],
-            options: []
+            options: [.customDismissAction]
         )
         UNUserNotificationCenter.current().setNotificationCategories([kategorie])
     }

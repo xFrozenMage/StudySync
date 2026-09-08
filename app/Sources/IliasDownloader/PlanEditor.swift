@@ -15,8 +15,20 @@ struct PlanEditor: View {
             ForEach(tage, id: \.0) { tag, label in
                 let an = !(plan[tag] ?? "").isEmpty
                 HStack(spacing: 8) {
-                    Image(systemName: an ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(an ? Color.accentColor : Color.secondary)
+                    // Toggle nur über das Icon (sonst verschluckt die Zeile Klicks
+                    // auf den eingebetteten DatePicker).
+                    Button {
+                        if an {
+                            plan.removeValue(forKey: tag)
+                        } else {
+                            plan[tag] = "07:00"
+                        }
+                        onAenderung?()
+                    } label: {
+                        Image(systemName: an ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(an ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
                     Text(label)
                     if an {
                         DatePicker(
@@ -29,15 +41,6 @@ struct PlanEditor: View {
                         .help("Uhrzeit für den automatischen Sync")
                     }
                     Spacer()
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if an {
-                        plan.removeValue(forKey: tag)
-                    } else {
-                        plan[tag] = "07:00"
-                    }
-                    onAenderung?()
                 }
             }
             Text("Ausgewählte Tage werden jeden Termin automatisch zur eingestellten Uhrzeit gesynct (App läuft oder per LaunchAgent).")

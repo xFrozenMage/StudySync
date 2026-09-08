@@ -131,9 +131,9 @@ def naechster_termin(now: datetime | None = None) -> datetime | None:
             except ValueError:
                 continue
             idx = WOCHENTAGE.index(tag)
-            for days in range(0, 7):
+            for days in range(0, 8):
                 d = (now + timedelta(days=days)).replace(hour=h, minute=m, second=0, microsecond=0)
-                if d.weekday() == idx:
+                if d.weekday() == idx and d > now:
                     if best is None or d < best:
                         best = d
                     break

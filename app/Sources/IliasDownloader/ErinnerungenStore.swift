@@ -46,6 +46,8 @@ final class ErinnerungenStore {
                     let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: d)
                     er.dueDateComponents = comps
                     er.startDateComponents = comps
+                    // Fälligkeits-Alarm, damit macOS zur Abgabezeit einen Systemalarm auslöst.
+                    er.addAlarm(EKAlarm(absoluteDate: d))
                 }
                 if let calendar = self.store.calendars(for: .reminder)
                     .first(where: { $0.title.caseInsensitiveCompare("Uni Aufgaben") == .orderedSame }) {

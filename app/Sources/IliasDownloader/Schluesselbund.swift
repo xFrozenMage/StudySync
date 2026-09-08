@@ -8,19 +8,22 @@ enum Schluesselbund {
     private static let service = "de.iliasdownloader"
 
     static func speichere(password: String, fuer benutzer: String) -> Bool {
-        let base: [String: Any] = [
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: benutzer,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: Data(password.utf8),
         ]
-        let status = SecItemCopyMatching(base as CFDictionary, nil)
-        if status == errSecSuccess {
-            let update: [String: Any] = [kSecValueData as String: Data(password.utf8)]
-            return SecItemUpdate(base as CFDictionary, update as CFDictionary) == errSecSuccess
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: Data(password.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
+        if status == errSecItemNotFound {
+            var neu = query
+            for (k, v) in attributesToUpdate { neu[k] = v }
+            return SecItemAdd(neu as CFDictionary, nil) == errSecSuccess
         }
-        return SecItemAdd(base as CFDictionary, nil) == errSecSuccess
+        return status == errSecSuccess
     }
 
     static func holePassword(fuer benutzer: String) -> String? {
