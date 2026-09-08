@@ -8,6 +8,7 @@ final class AppModel: ObservableObject {
     @Published var kurse: [Kurs] = []
     @Published var errorMessage: String?
     @Published var syncRunning = false
+    @Published var kurseLaeuft = false
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
     @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
 
@@ -202,11 +203,16 @@ final class AppModel: ObservableObject {
                 // damit kein sichtbares Browserfenster nötig ist.
                 var args = arguments
                 var stdinText: String?
-                if arguments.first == "kurse" {
+                let istKurse = arguments.first == "kurse"
+                if istKurse {
+                    kurseLaeuft = true
                     if AppEinstellungen.autoLoginVerfuegbar {
                         args += ["--auto-login"]
                     }
                     stdinText = stdinZugangsdaten()
+                }
+                defer {
+                    if istKurse { kurseLaeuft = false }
                 }
                 try await engine.runAsync(args, stdinText: stdinText) { _ in }
                 reloadAll()

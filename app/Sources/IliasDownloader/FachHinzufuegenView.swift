@@ -63,9 +63,16 @@ struct FachHinzufuegenView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             HStack {
-                Button("Kurse aktualisieren …") {
+                Button {
                     model.runFach(["kurse"])
+                } label: {
+                    if model.kurseLaeuft {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Kurse aktualisieren …")
+                    }
                 }
+                .disabled(model.kurseLaeuft)
                 Spacer()
                 Button("Abbrechen", role: .cancel) { dismiss() }
                 Button("Hinzufügen") {
