@@ -519,6 +519,7 @@ final class AppModel: ObservableObject {
 
     private func pruefeAutomatik() {
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
+        leseAutoState()
         let heute = heuteKey()
         let kandidaten = faelligeFaecher().filter { autoState[String($0.id)] != heute }
         guard let fach = kandidaten.first else { return }
