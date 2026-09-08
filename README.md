@@ -12,6 +12,39 @@ Enthält:
 
 ---
 
+## Projekt herunterladen & App vollständig reproduzieren
+
+Alles Nötige liegt im Git-Repository – aus einem frischen Checkout lässt sich die komplette Umgebung inklusive App bauen:
+
+```bash
+git clone https://github.com/xFrozenMage/IliasDownloader.git
+cd IliasDownloader
+./install.sh
+```
+
+`install.sh` übernimmt dabei automatisch:
+
+1. **Python-Umgebung**: `python3 -m venv venv`, `pip install -r requirements.txt`, `venv/bin/playwright install chromium`
+2. **App bauen & installieren**: `app/build_app.sh` → `swift build -c release`, App-Bundle mit Icon und Info.plist erstellen, signieren (Developer-Zertifikat, sonst ad-hoc), nach `/Applications` kopieren
+3. **Auto-Sync-Daemon**: LaunchAgent anlegen und laden (`~/Library/LaunchAgents/de.davidfeil.iliasdownloader.autosync.plist`)
+
+> Voraussetzung am Ziel-Mac: **Xcode** bzw. die Command-Line-Tools (für `swift build`, `sips`, `iconutil`, `codesign`).
+
+Die Schritt-für-Schritt-Variante ohne `install.sh`:
+
+```bash
+git clone https://github.com/xFrozenMage/IliasDownloader.git
+cd IliasDownloader
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+venv/bin/playwright install chromium
+./app/build_app.sh
+```
+
+`./ilias.sh <befehl>` ist danach der CLI-Einstieg (Wrapper um `venv/bin/python run.py`).
+
+---
+
 ## Funktionen
 
 - **Einmal einloggen, alles synchronisiert** – die Session wird als Cookie-Datei (`session.json`) gespeichert, dein Passwort nie.
