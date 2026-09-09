@@ -1,0 +1,105 @@
+"""Tests für die Versions-Erkennung (Silent Updates).
+
+Ausführung:  venv/bin/python tests/test_versions.py
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from iliascore import versions  # noqa: E402
+
+
+class DateiHashCacheTest(unittest.TestCase):
+    def test_runde_reise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "hashes.json"
+            cache = versions.DateiHashCache(pfad)
+            self.assertIsNone(cache.hole("a.pdf"))
+            cache.setze("a.pdf", "abc")
+            self.assertEqual(cache.hole("a.pdf"), "abc")
+            # Datei existiert wirklich auf der Platte
+            self.assertTrue(pfad.exists())
+            # Neues Objekt liest denselben Stand wieder ein
+            wieder = versions.DateiHashCache(pfad)
+            self.assertEqual(wieder.hole("a.pdf"), "abc")
+
+    def test_beschaedigte_datei_wird_toleriert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "hashes.json"
+            pfad.write_text("{kaputt", encoding="utf-8")
+            cache = versions.DateiHashCache(pfad)
+            self.assertIsNone(cache.hole("x"))
+            cache.setze("x", "1")
+
+
+class RegistriereAktualisierungTest(unittest.TestCase):
+    def test_erster_kontakt_meldet_kein_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = versions.DateiHashCache(Path(tmp) / "h.json")
+            self.assertFalse(versions.registriere_aktualisierung(cache, "pdf", "hash-a"))
+            self.assertEqual(cache.hole("pdf"), "hash-a")
+
+    def test_gleicher_hash_kein_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = versions.DateiHashCache(Path(tmp) / "h.json")
+            versions.registriere_aktualisierung(cache, "pdf", "hash-a")
+            self.assertFalse(versions.registriere_aktualisierung(cache, "pdf", "hash-a"))
+
+    def test_anderer_hash_ist_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = versions.DateiHashCache(Path(tmp) / "h.json")
+            versions.registriere_aktualisierung(cache, "pdf", "hash-a")
+            self.assertTrue(versions.registriere_aktualisierung(cache, "pdf", "hash-b"))
+
+
+class ErsetzeMitVersionTest(unittest.TestCase):
+    def test_neue_datei_kein_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "Uebungsblatt_03.pdf"
+            neu = Path(tmp) / "neu_tmp.pdf"
+            neu.write_bytes(b"%PDF-neu")
+            self.assertFalse(versions.ersetze_mit_version(neu, dest))
+            self.assertEqual(dest.read_bytes(), b"%PDF-neu")
+            # kein Backup ohne Vorgänger
+            self.assertFalse((Path(tmp) / "Uebungsblatt_03.v1.pdf").exists())
+
+    def test_geaenderter_inhalt_backup_und_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "Uebungsblatt_03.pdf"
+            old = Path(tmp) / "alt_tmp.pdf"
+            old.write_bytes(b"%PDF-alt")
+            versions.ersetze_mit_version(old, dest)  # Erstkontakt (kein Update)
+            self.assertEqual(dest.read_bytes(), b"%PDF-alt")
+
+            neu = Path(tmp) / "neu_tmp.pdf"
+            neu.write_bytes(b"%PDF-neu")
+            self.assertTrue(versions.ersetze_mit_version(neu, dest))
+            # neue Version liegt am Hauptpfad
+            self.assertEqual(dest.read_bytes(), b"%PDF-neu")
+            # alte Version als .v1.pdf gesichert
+            v1 = Path(tmp) / "Uebungsblatt_03.v1.pdf"
+            self.assertTrue(v1.exists())
+            self.assertEqual(v1.read_bytes(), b"%PDF-alt")
+
+    def test_naechste_version_nummer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "blatt.pdf"
+            dest.touch()
+            self.assertEqual(versions.naechster_backup_pfad(dest).name, "blatt.v1.pdf")
+            (Path(tmp) / "blatt.v1.pdf").touch()
+            self.assertEqual(versions.naechster_backup_pfad(dest).name, "blatt.v2.pdf")
+
+    def test_hash_funktionen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "x"
+            p.write_bytes(b"hello")
+            self.assertEqual(versions.datei_sha256(p), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+            self.assertEqual(versions.bytes_sha256(b"hello"), versions.datei_sha256(p))
+
+
+if __name__ == "__main__":
+    unittest.main()

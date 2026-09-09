@@ -13,6 +13,9 @@ __pycache__/
 .autosync_ausgefuehrt.json
 logs/
 
+# Versions-Erkennung (SHA-256-Hash-Cache)
+.datei_hashes.json
+
 # Abgabetermin-Bestätigungen / Vorschläge
 .abgaben_bestaetigt.json
 AppIcon.icns

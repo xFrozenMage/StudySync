@@ -47,6 +47,8 @@ struct FachListeView: View {
                 }
                 .padding(8)
             }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
+            .toolbar(removing: .sidebarToggle)
         } detail: {
             if let fach = ausgewaehlt {
                 FachDetailView(fach: fach)

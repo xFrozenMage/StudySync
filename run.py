@@ -31,6 +31,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from iliascore import versions
 from iliascore.config import atomic_write_text
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -606,13 +607,47 @@ def _temp_download_path(dest: Path) -> Path:
     return dest.with_name(f"{dest.name}~{uuid.uuid4().hex[:8]}.part")
 
 
-def download_one(opener, href: str, name: str, dest: Path):
+def _ist_uebungs_ziel(folder_context: str, dest: Path) -> bool:
+    """True, wenn der Zielpfad auf ein Übungsblatt zeigt (nur die werden auf
+    Silent Updates geprüft – Folien/Kurs-Material bleiben beim schnellen Skip)."""
+    text = f"{folder_context} {dest.as_posix()}".lower()
+    return "uebung" in text or "übung" in text
+
+
+def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) -> None:
+    """Verschiebt tmp atomar nach dest.
+
+    Mit pruefe_version wird der Inhalt per SHA-256 gegen den Cache geprüft
+    (iliascore.versions): gleicher Name + anderer Inhalt => Silent Update –
+    die alte Version wird als .v<N>-Backup gesichert und eine "[version]"-
+    Zeile für die App (Notification „Blatt wurde aktualisiert“) ausgegeben.
+    """
+    if not pruefe_version:
+        os.replace(tmp, dest)
+        print(message, flush=True)
+        return
+    vorhanden = dest.is_file()
+    if versions.ersetze_mit_version(tmp, dest):
+        print(f"  [version] datei={dest.name} pfad={dest}", flush=True)
+        print(message, flush=True)
+    elif vorhanden:
+        print(f"  [überspringen] unverändert: {dest.name}", flush=True)
+    else:
+        print(message, flush=True)
+
+
+def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool = False):
     """Lädt genau eine Datei herunter (in eigenem Thread ausführbar).
 
     dest ist der Zielpfad INKLUSIVE Dateiname (ggf. mit Unterordner-Pfad).
     Geschrieben wird in eine Temp-Datei (.part) neben dem Ziel und am Ende
     atomar verschoben. Eine abgebrochene Übertragung hinterlässt damit nie
     eine "fertige" Datei; beim nächsten Sync wird sie erneut geladen.
+
+    Mit pruefe_version wird eine bereits vorhandene Datei erneut geladen und
+    per SHA-256 gegen den Cache abgeglichen (Silent Updates): Hat der Dozent
+    ein Blatt mit gleichem Namen ersetzt, wird die alte Version als .v<N>-Backup
+    gesichert und eine "[version]"-Zeile für die App ausgegeben.
 
     Der Server kann im Content-Disposition einen eigenen Dateinamen nennen.
     Der wird nur verwendet, wenn der Eintragsname keinen nutzbaren .pdf-
@@ -626,7 +661,7 @@ def download_one(opener, href: str, name: str, dest: Path):
         dest = dest.with_name(sanitize(name))
         if not dest.suffix:
             dest = dest.with_suffix(".pdf")
-        if _is_valid_pdf(dest):
+        if _is_valid_pdf(dest) and not pruefe_version:
             print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
             return True
         meta, status, ctype = head_pdf(opener, href)
@@ -653,8 +688,7 @@ def download_one(opener, href: str, name: str, dest: Path):
                     fh.write(body)
                     fh.flush()
                     os.fsync(fh.fileno())
-                os.replace(tmp, dest)
-                print(f"  [ok] {dest.name} (via GET-Fallback)", flush=True)
+                _finish_download(tmp, dest, f"  [ok] {dest.name} (via GET-Fallback)", pruefe_version)
                 return True
             if _sieht_aus_wie_login_seite(body):
                 raise SessionAbgelaufenFehler(
@@ -665,7 +699,7 @@ def download_one(opener, href: str, name: str, dest: Path):
         dest = dest.with_name(cname)
         if not dest.suffix:
             dest = dest.with_suffix(".pdf")
-        if _is_valid_pdf(dest):
+        if _is_valid_pdf(dest) and not pruefe_version:
             print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
             return True
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -685,8 +719,7 @@ def download_one(opener, href: str, name: str, dest: Path):
             fh.write(body)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, dest)
-        print(f"  [ok] {dest.name}", flush=True)
+        _finish_download(tmp, dest, f"  [ok] {dest.name}", pruefe_version)
     except SessionAbgelaufenFehler:
         # Nach oben durchreichen: Der Sync muss abbrechen, nicht stillschweigend
         # weitermachen, wenn die Session mitten im Download abgelaufen ist.
@@ -760,14 +793,16 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
             dest = sorter.final_dest(folder_context, name)
         else:
             dest = target_dir / name
+        pruefe_version = _ist_uebungs_ziel(folder_context, dest)
         q = queue.Queue()
-        def worker(e=e, name=name, dest=dest):
-            # e/name/dest als Default-Argumente binden: Der Thread läuft nach dem
-            # Timeout evtl. im Hintergrund weiter und darf dann nicht die Werte
-            # der NÄCHSTEN Schleifeniteration sehen (Closure-Capture-Race).
+        def worker(e=e, name=name, dest=dest, pruefe_version=pruefe_version):
+            # e/name/dest/pruefe_version als Default-Argumente binden: Der Thread
+            # läuft nach dem Timeout evtl. im Hintergrund weiter und darf dann
+            # nicht die Werte der NÄCHSTEN Schleifeniteration sehen (Closure-
+            # Capture-Race).
             try:
                 file_url = resolve_folder_url(e["href"])
-                r = download_one(opener, file_url, name, dest)
+                r = download_one(opener, file_url, name, dest, pruefe_version)
                 q.put(("ok", r))
             except SessionAbgelaufenFehler as ex:
                 # Session weg => sofort den ganzen Sync abbrechen (kein Weiter-

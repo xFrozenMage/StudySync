@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from . import tls
+from . import versions
 
 NEXTCLOUD_TOKEN_RE = re.compile(r"/s/([A-Za-z0-9_-]+)")
 
@@ -148,8 +149,12 @@ class WebSession:
             dates.append(rel)
         return dates
 
-    def download(self, rel_path: str, dest: Path) -> bytes:
-        """Lädt eine Datei herunter und schreibt sie nach dest."""
+    def download(self, rel_path: str, dest: Path) -> bool:
+        """Lädt eine Datei herunter und schreibt sie nach dest.
+
+        Rückgabe: True, wenn sich der Inhalt einer bereits vorhandenen Datei
+        geändert hat (Silent Update – alte Version als .v<N>-Backup gesichert).
+        """
         self._throttle(0.8)
         rel_path = rel_path.split("?")[0]
         folder, _, name = rel_path.rpartition("/")
@@ -174,8 +179,7 @@ class WebSession:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, dest)
-        return data
+        return versions.ersetze_mit_version(tmp, dest)
 
 
 def _requesttoken_from_html(html: str) -> str:
@@ -257,23 +261,29 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     for rel in baum:
         folder, _, name = rel.rpartition("/")
         dest = sorter.final_dest(folder, name)
-        if dest.exists() and dest.stat().st_size > 0:
-            skip += 1
-            if on_file:
-                on_file(name, "skip", dest)
-            print(f"  [überspringen] vorhanden: {name}")
-            continue
+        vorhanden = dest.is_file() and dest.stat().st_size > 0
         try:
-            session.download(rel, dest)
+            geaendert = session.download(rel, dest)
         except Exception as e:
             fehler += 1
             print(f"  [fehler] {name}: {e}")
             continue
-        neu += 1
-        if on_file:
-            on_file(name, "neu", dest)
-        rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
-        print(f"  [neu] {name} -> {rel_ziel}")
+        if geaendert:
+            neu += 1
+            if on_file:
+                on_file(name, "version", dest)
+            print(f"  [version] datei={dest.name} pfad={dest}")
+        elif vorhanden:
+            skip += 1
+            if on_file:
+                on_file(name, "skip", dest)
+            print(f"  [überspringen] unverändert: {name}")
+        else:
+            neu += 1
+            if on_file:
+                on_file(name, "neu", dest)
+            rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
+            print(f"  [neu] {name} -> {rel_ziel}")
         time.sleep(0.3)
 
     print(f"[i] {neu} neu geladen, {skip} übersprungen, {fehler} Fehler.")

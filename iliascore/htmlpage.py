@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 from . import tls
+from . import versions
 
 PDF_SUFFIX = ".pdf"
 
@@ -82,7 +83,12 @@ def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
     return parse_pdf_links(html, link)
 
 
-def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> bytes:
+def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> bool:
+    """Lädt eine PDF und legt sie unter dest ab.
+
+    Rückgabe: True, wenn sich der Inhalt einer bereits vorhandenen Datei
+    geändert hat (Silent Update – alte Version wurde als .v<N>-Backup gesichert).
+    """
     req = urllib.request.Request(url, method="GET")
     req.add_header("User-Agent", "IliasDownloader/0.1")
     if referer:
@@ -97,8 +103,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> byt
         fh.write(data)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(tmp, dest)
-    return data
+    return versions.ersetze_mit_version(tmp, dest)
 
 
 def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
@@ -125,22 +130,28 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     print(f"[i] {len(pdfs)} PDF-Dateien auf der Seite gefunden.")
     for folder, name, url in pdfs:
         dest = sorter.final_dest(folder, name)
-        if dest.exists() and dest.stat().st_size > 0:
-            skip += 1
-            if on_file:
-                on_file(name, "skip", dest)
-            print(f"  [überspringen] vorhanden: {name}")
-            continue
+        vorhanden = dest.is_file() and dest.stat().st_size > 0
         try:
-            _download(url, referer=link, dest=dest)
+            geaendert = _download(url, referer=link, dest=dest)
         except Exception as e:
             print(f"  [fehler] {name}: {e}")
             continue
-        neu += 1
-        if on_file:
-            on_file(name, "neu", dest)
-        rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
-        print(f"  [neu] {name} -> {rel_ziel}")
+        if geaendert:
+            neu += 1
+            if on_file:
+                on_file(name, "version", dest)
+            print(f"  [version] datei={dest.name} pfad={dest}")
+        elif vorhanden:
+            skip += 1
+            if on_file:
+                on_file(name, "skip", dest)
+            print(f"  [überspringen] unverändert: {name}")
+        else:
+            neu += 1
+            if on_file:
+                on_file(name, "neu", dest)
+            rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
+            print(f"  [neu] {name} -> {rel_ziel}")
         time.sleep(0.4)
 
     print(f"[i] {neu} neu geladen, {skip} übersprungen.")

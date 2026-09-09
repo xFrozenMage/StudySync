@@ -1,0 +1,164 @@
+"""Versions-Erkennung für „stille Updates“ (Silent Updates).
+
+Dozenten tauschen fehlerhafte Übungsblätter gelegentlich kommentarlos gegen
+korrigierte PDFs aus. Um das zu bemerken, wird je Zielpfad ein SHA-256-Hash
+des zuletzt geladenen Inhalts in einer kleinen JSON-Cache-Datei vorgehalten
+(statt nur Existenz bzw. Byte-Größe zu vergleichen). Ändert sich der Hash bei
+gleichem Dateinamen, gilt die Datei als aktualisiert:
+
+- Die alte Version wird als „<Name>.v<N>.pdf“ gesichert (Backup).
+- Der Aufrufer erhält True zurück und kann so die „Blatt wurde aktualisiert“-
+  Meldung an die App geben.
+
+Zugriffe sind thread-sicher (Downloads laufen in mehreren Threads); die
+Cache-Datei wird atomar geschrieben (Temp + os.replace).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import threading
+from pathlib import Path
+
+_CACHE: "DateiHashCache | None" = None
+_CACHE_LOCK = threading.Lock()
+
+
+class DateiHashCache:
+    """Thread-sicherer JSON-Hash-Cache: Zielpfad -> SHA-256 des geladenen Inhalts."""
+
+    def __init__(self, pfad: Path):
+        self._pfad = Path(pfad)
+        self._lock = threading.Lock()
+        self._daten: dict[str, str] = {}
+        self._laden()
+
+    def _laden(self) -> None:
+        try:
+            with open(self._pfad, encoding="utf-8") as fh:
+                daten = json.load(fh)
+            if isinstance(daten, dict):
+                self._daten = daten
+        except Exception:
+            self._daten = {}
+
+    def hole(self, schluessel: str) -> str | None:
+        with self._lock:
+            return self._daten.get(schluessel)
+
+    def setze(self, schluessel: str, wert: str) -> None:
+        with self._lock:
+            self._daten[schluessel] = wert
+            self._schreibe()
+
+    def _schreibe(self) -> None:
+        tmp = self._pfad.with_name(self._pfad.name + ".tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self._daten, fh, ensure_ascii=False, sort_keys=True, indent=2)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self._pfad)
+        except Exception:
+            try:
+                tmp.unlink()
+            except Exception:
+                pass
+
+
+def standard_pfad() -> Path:
+    """Cache-Datei im Projektverzeichnis (dort liegt auch config.json).
+
+    Dieses Modul liegt in <projekt>/iliascore/ -> zwei Ebenen hoch ist das
+    Projektverzeichnis, unabhängig vom Arbeitsverzeichnis (cwd) des Prozesses.
+    """
+    return Path(__file__).resolve().parent.parent / ".datei_hashes.json"
+
+
+def holen() -> DateiHashCache:
+    """Prozessweiter Singleton des Hash-Cache.
+
+    run.py, htmlpage und weblink laufen im selben Prozess und dürfen NICHT
+    jede einen eigenen Cache mit eigener Kopie der Daten halten – sonst
+    würden sich die JSON-Schreibvorgänge gegenseitig überschreiben.
+    """
+    global _CACHE
+    with _CACHE_LOCK:
+        if _CACHE is None:
+            _CACHE = DateiHashCache(standard_pfad())
+        return _CACHE
+
+
+def bytes_sha256(inhalt: bytes) -> str:
+    return hashlib.sha256(inhalt).hexdigest()
+
+
+def datei_sha256(pfad: Path) -> str:
+    h = hashlib.sha256()
+    with open(pfad, "rb") as fh:
+        for stueck in iter(lambda: fh.read(1 << 16), b""):
+            h.update(stueck)
+    return h.hexdigest()
+
+
+def hash_schluessel(dest: Path) -> str:
+    """Stabiler Cache-Schlüssel für einen Zielpfad (absolute Pfad-String)."""
+    return str(dest)
+
+
+def registriere_aktualisierung(cache: DateiHashCache, schluessel: str, neuer_hash: str) -> bool:
+    """Speichert den neuen Hash und meldet, ob ein Silent Update vorliegt.
+
+    True nur, wenn für diesen Zielpfad schon ein ANDERER Hash bekannt war
+    (der Inhalt hat sich also bei gleichem Dateinamen geändert). Beim ersten
+    Kontakt (kein Cache-Eintrag) wird nur gemerkt, ohne ein Update zu melden –
+    sonst würde jeder Erstlauf nach Einführung der Funktion fälschlich
+    „aktualisiert“ melden.
+    """
+    alter = cache.hole(schluessel)
+    geaendert = alter is not None and alter != neuer_hash
+    cache.setze(schluessel, neuer_hash)
+    return geaendert
+
+
+def naechster_backup_pfad(pdf: Path) -> Path:
+    """Alte Version als „<Name>.v<N><Suffix>“ sichern (nächste freie Nummer)."""
+    n = 1
+    while True:
+        kandidat = pdf.with_name(f"{pdf.stem}.v{n}{pdf.suffix}")
+        if not kandidat.exists():
+            return kandidat
+        n += 1
+
+
+def sichere_vorgaenger(pdf: Path) -> None:
+    """Kopiert eine bestehende Datei als .v<N>-Backup (sofern sie existiert)."""
+    if not pdf.is_file():
+        return
+    backup = naechster_backup_pfad(pdf)
+    try:
+        shutil.copy2(pdf, backup)
+    except Exception:
+        pass
+
+
+def ersetze_mit_version(tmp: Path, dest: Path) -> bool:
+    """Ersetzt dest atomar durch tmp mit Silent-Update-Erkennung.
+
+    Ablauf:
+    1. SHA-256 des neuen Inhalts (tmp) berechnen.
+    2. Mit dem Cache abgleichen: gleicher Name + anderer Hash => Update.
+    3. Im Update-Fall die alte Version als „<Name>.v<N>.pdf“ sichern.
+    4. Atomar ersetzen (os.replace).
+
+    Rückgabe: True, wenn sich der Inhalt gegenüber dem zuletzt geladenen
+    Stand geändert hat (dann ist die alte Version als v<N>-Backup gesichert).
+    """
+    neuer_hash = datei_sha256(tmp)
+    geaendert = registriere_aktualisierung(holen(), hash_schluessel(dest), neuer_hash)
+    if geaendert and dest.is_file():
+        sichere_vorgaenger(dest)
+    os.replace(tmp, dest)
+    return geaendert

@@ -104,9 +104,6 @@ struct EinstellungenView: View {
                 Button("Systemeinstellungen öffnen (Hinweisstil)") {
                     oeffneHinweisStilEinstellungen()
                 }
-                Button("Empfohlene Einstellungen anwenden") {
-                    empfohleneAnwenden()
-                }
             } header: {
                 Text("Benachrichtigungen")
             } footer: {
@@ -200,15 +197,6 @@ struct EinstellungenView: View {
             stilBanner = banner
             hinweisStil = banner ? "Vorübergehend (Banner) – verschwindet" : "Dauerhaft – bleibt stehen"
         }
-    }
-
-    private func empfohleneAnwenden() {
-        abgabenVorschlaege = true
-        benachrichtigungsTon = true
-        autoSyncAktiv = true
-        AppEinstellungen.evidenzielleDefaultsAnwenden()
-        Benachrichtigung.logg("Empfohlene Einstellungen angewendet")
-        oeffneHinweisStilEinstellungen()
     }
 
     private func oeffneHinweisStilEinstellungen() {

@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var infoLetzterSync: NSMenuItem?
     private var infoFaecher: NSMenuItem?
     private var hauptFenster: NSWindow?
+    private var willkommenFenster: NSWindow?
 
     override init() {
         model = AppModel()
@@ -25,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         baueHauptfenster()
         baueStatusItem()
+        if !AppEinstellungen.erststartErledigt {
+            zeigeWillkommensfenster()
+        }
         // Hintergrundstart (Login-Item): Fenster nach kurzer Zeit verstecken,
         // damit die App unsichtbar läuft. Ohne Fächer bleibt es offen (Erst-Start).
         Task { @MainActor in
@@ -48,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         fenster.center()
         fenster.isReleasedWhenClosed = false
         fenster.delegate = self
+        fenster.toolbar = NSToolbar(identifier: "HauptfensterToolbar")
+        fenster.toolbarStyle = .unified
         let host = NSHostingController(rootView: FachListeView().environmentObject(model))
         fenster.contentViewController = host
         // NSHostingController schrumpft das Fenster auf die View-Größe →
@@ -64,6 +70,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         sender.orderOut(nil)
         NSApp.setActivationPolicy(.accessory)
         return false
+    }
+
+    /// Nur für das Willkommensfenster: einmal gezeigt → für immer weg.
+    func windowWillClose(_ notification: Notification) {
+        guard let fenster = notification.object as? NSWindow,
+              fenster === willkommenFenster else { return }
+        AppEinstellungen.erststartErledigt = true
+        willkommenFenster = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// Einmaliges Willkommensfenster beim ersten Start: erklärt den einmalig
+    /// von Hand einzustellenden Benachrichtigungsstil und den optionalen Auto-
+    /// Login. Nach „Alles klar“ oder Schließen ist es für immer weg.
+    private func zeigeWillkommensfenster() {
+        let fenster = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        fenster.title = "Willkommen"
+        fenster.center()
+        fenster.isReleasedWhenClosed = false
+        fenster.delegate = self
+        let host = NSHostingController(rootView: WillkommenView { [weak self] in
+            self?.willkommenFenster?.close()
+            self?.appOeffnen()
+        })
+        fenster.contentViewController = host
+        willkommenFenster = fenster
+        NSApp.setActivationPolicy(.regular)
+        fenster.makeKeyAndOrderFront(nil)
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

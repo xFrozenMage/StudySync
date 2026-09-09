@@ -340,10 +340,14 @@ final class AppModel: ObservableObject {
         }
         syncRunning = true
         let fachIds = faecher.map { $0.id }
+        let onZeile: (String) -> Void = { [weak self] zeile in
+            onLine(zeile)
+            self?.behandeleEngineZeile(zeile)
+        }
         Task {
             var fehler: String?
             do {
-                try await engine.runAsync(syncArgumente(), stdinText: stdinZugangsdaten(), onLine: onLine)
+                try await engine.runAsync(syncArgumente(), stdinText: stdinZugangsdaten(), onLine: onZeile)
             } catch {
                 fehler = error.localizedDescription
                 errorMessage = fehler
@@ -372,10 +376,14 @@ final class AppModel: ObservableObject {
             return
         }
         syncRunning = true
+        let onZeile: (String) -> Void = { [weak self] zeile in
+            onLine(zeile)
+            self?.behandeleEngineZeile(zeile)
+        }
         Task {
             var fehler: String?
             do {
-                try await engine.runAsync(syncArgumente(fachId: id), stdinText: stdinZugangsdaten(), onLine: onLine)
+                try await engine.runAsync(syncArgumente(fachId: id), stdinText: stdinZugangsdaten(), onLine: onZeile)
             } catch {
                 fehler = error.localizedDescription
                 errorMessage = fehler
@@ -415,6 +423,26 @@ final class AppModel: ObservableObject {
             let termine = await TerminExtraktor.extrahiereUebungen(in: ordner, fach: fach)
             Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
         }
+    }
+
+    /// Liest die "[version]"-Zeilen des Python-Cores aus (Silent Updates):
+    /// Ein Dozent hat ein Übungsblatt mit gleichem Namen ersetzt. Daraus wird
+    /// eine Benachrichtigung „Blatt wurde aktualisiert“ erzeugt.
+    private func behandeleEngineZeile(_ zeile: String) {
+        guard zeile.hasPrefix("[version]") else { return }
+        var datei = ""
+        for teil in zeile.split(separator: " ") {
+            if teil.hasPrefix("datei=") {
+                datei = String(teil.dropFirst("datei=".count))
+            }
+        }
+        guard !datei.isEmpty else { return }
+        Benachrichtigung.logg("Silent Update erkannt: \(datei)")
+        let stem = (datei as NSString).deletingPathExtension
+        Benachrichtigung.senden(
+            titel: "\(stem) aktualisiert",
+            body: "„\(datei)“ wurde durch eine korrigierte Version ersetzt – die alte Version liegt als .v1.pdf daneben."
+        )
     }
 
     private func benachrichtigeSync(id: Int?, fehler: String?) {

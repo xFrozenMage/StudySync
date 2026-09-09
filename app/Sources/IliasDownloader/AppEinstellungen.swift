@@ -61,6 +61,13 @@ enum AppEinstellungen {
         }
     }
 
+    /// Ob das Willkommensfenster beim allerersten Start schon gezeigt wurde.
+    /// Danach bleibt es für immer weg (auch über Neuinstallationen hinweg).
+    static var erststartErledigt: Bool {
+        get { defaults.bool(forKey: "erststartErledigt") }
+        set { defaults.set(newValue, forKey: "erststartErledigt") }
+    }
+
     private static let loginItemManuellAusKey = "loginItemManuellAus"
 
     /// Auto-Login bei abgelaufener Session über gespeicherte Zugangsdaten
@@ -119,13 +126,5 @@ enum AppEinstellungen {
 
     static func oeffneAnmeldeobjekteEinstellungen() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
-    }
-
-    /// Setzt alle Einstellungen auf die empfohlenen Werte zurück.
-    static func evidenzielleDefaultsAnwenden() {
-        abgabenVorschlaege = true
-        benachrichtigungsTon = true
-        autoSyncAktiv = true
-        autoLoginAktiv = false
     }
 }
