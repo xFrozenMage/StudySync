@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var infoFaecher: NSMenuItem?
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
+    private var statistikFenster: NSWindow?
 
     override init() {
         model = AppModel()
@@ -26,6 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         baueHauptfenster()
         baueStatusItem()
+        NotificationCenter.default.addObserver(forName: .statistikFensterOeffnen, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.zeigeStatistikFenster()
+            }
+        }
         if !AppEinstellungen.erststartErledigt {
             zeigeWillkommensfenster()
         }
@@ -74,11 +80,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Nur für das Willkommensfenster: einmal gezeigt → für immer weg.
     func windowWillClose(_ notification: Notification) {
-        guard let fenster = notification.object as? NSWindow,
-              fenster === willkommenFenster else { return }
-        AppEinstellungen.erststartErledigt = true
-        willkommenFenster = nil
-        NSApp.setActivationPolicy(.accessory)
+        guard let fenster = notification.object as? NSWindow else { return }
+        if fenster === willkommenFenster {
+            AppEinstellungen.erststartErledigt = true
+            willkommenFenster = nil
+            NSApp.setActivationPolicy(.accessory)
+        } else if fenster === statistikFenster {
+            statistikFenster = nil
+        }
     }
 
     /// Einmaliges Willkommensfenster beim ersten Start: erklärt den einmalig
@@ -101,6 +110,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         })
         fenster.contentViewController = host
         willkommenFenster = fenster
+        NSApp.setActivationPolicy(.regular)
+        fenster.makeKeyAndOrderFront(nil)
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
+
+    /// Statistik-Fenster aus den Einstellungen öffnen (einmalig, wiederverwendbar).
+    private func zeigeStatistikFenster() {
+        if let statistikFenster {
+            statistikFenster.makeKeyAndOrderFront(nil)
+            NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            return
+        }
+        let fenster = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 320),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        fenster.title = "Statistik"
+        fenster.center()
+        fenster.isReleasedWhenClosed = false
+        fenster.delegate = self
+        let host = NSHostingController(rootView: StatistikView())
+        fenster.contentViewController = host
+        statistikFenster = fenster
         NSApp.setActivationPolicy(.regular)
         fenster.makeKeyAndOrderFront(nil)
         NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])

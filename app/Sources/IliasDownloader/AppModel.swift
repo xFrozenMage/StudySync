@@ -44,6 +44,7 @@ final class AppModel: ObservableObject {
     ]
 
     init() {
+        AppStatistiken.starteZaehlung()
         Benachrichtigung.logPfad = engine.projectDir.appendingPathComponent(".abgaben_log.txt")
         reloadAll()
         AppEinstellungen.stellSicherLoginItem()
@@ -427,25 +428,37 @@ final class AppModel: ObservableObject {
 
     /// Liest die "[version]"-Zeilen des Python-Cores aus (Silent Updates):
     /// Ein Dozent hat ein Übungsblatt mit gleichem Namen ersetzt. Daraus wird
-    /// eine Benachrichtigung „Blatt wurde aktualisiert“ erzeugt.
+    /// eine Benachrichtigung „Blatt wurde aktualisiert“ erzeugt. Nebenbei zählt
+    /// er für die Statistik: eingerückte "[neu]"/"[ok]"-Zeilen sind Downloads,
+    /// "[version]"-Zeilen sind Silent Updates (nicht eingerückte "[ok]" wie
+    /// z. B. der Auto-Login sind KEINE Downloads).
     private func behandeleEngineZeile(_ zeile: String) {
-        guard zeile.hasPrefix("[version]") else { return }
-        var datei = ""
-        for teil in zeile.split(separator: " ") {
-            if teil.hasPrefix("datei=") {
+        if zeile.hasPrefix("  [version]") {
+            var datei = ""
+            for teil in zeile.split(separator: " ") where teil.hasPrefix("datei=") {
                 datei = String(teil.dropFirst("datei=".count))
             }
+            AppStatistiken.pdfAktualisiert()
+            guard !datei.isEmpty else { return }
+            Benachrichtigung.logg("Silent Update erkannt: \(datei)")
+            let stem = (datei as NSString).deletingPathExtension
+            Benachrichtigung.senden(
+                titel: "\(stem) aktualisiert",
+                body: "„\(datei)“ wurde durch eine korrigierte Version ersetzt – die alte Version liegt als .v1.pdf daneben."
+            )
+            return
         }
-        guard !datei.isEmpty else { return }
-        Benachrichtigung.logg("Silent Update erkannt: \(datei)")
-        let stem = (datei as NSString).deletingPathExtension
-        Benachrichtigung.senden(
-            titel: "\(stem) aktualisiert",
-            body: "„\(datei)“ wurde durch eine korrigierte Version ersetzt – die alte Version liegt als .v1.pdf daneben."
-        )
+        if zeile.hasPrefix("  [neu]") || zeile.hasPrefix("  [ok]") {
+            AppStatistiken.pdfGeladen()
+        }
     }
 
     private func benachrichtigeSync(id: Int?, fehler: String?) {
+        if fehler == nil {
+            AppStatistiken.syncErfolgreich()
+        } else {
+            AppStatistiken.syncFehlgeschlagen()
+        }
         let name: String
         if let id, let fach = faecher.first(where: { $0.id == id }) {
             name = fach.name

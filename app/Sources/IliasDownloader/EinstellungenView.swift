@@ -109,9 +109,21 @@ struct EinstellungenView: View {
             } footer: {
                 Text("„Dauerhaft“ hält den Vorschlag stehen, bis du reagierst – wie beim Wecker. Das lässt sich nur in den macOS-Systemeinstellungen umstellen; unsere app nimmt den Rest automatisch vor.")
             }
+
+            Section {
+                Button {
+                    NotificationCenter.default.post(name: .statistikFensterOeffnen, object: nil)
+                } label: {
+                    Label("Statistik…", systemImage: "chart.bar")
+                }
+            } header: {
+                Text("Statistik")
+            } footer: {
+                Text("Zeigt die bisherigen Download- und Sync-Zahlen in einem eigenen Fenster.")
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 360)
+        .frame(width: 460, height: 420)
         .onAppear {
             aktualisiereStil()
             if autoLoginAktiv {

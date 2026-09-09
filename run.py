@@ -628,8 +628,9 @@ def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) 
         return
     vorhanden = dest.is_file()
     if versions.ersetze_mit_version(tmp, dest):
+        # Kein zusätzliches "[ok]"-Print: Die App zählt Downloads an den
+        # eingerückten "[neu]"/"[ok]"-Zeilen und Updates an "[version]".
         print(f"  [version] datei={dest.name} pfad={dest}", flush=True)
-        print(message, flush=True)
     elif vorhanden:
         print(f"  [überspringen] unverändert: {dest.name}", flush=True)
     else:
