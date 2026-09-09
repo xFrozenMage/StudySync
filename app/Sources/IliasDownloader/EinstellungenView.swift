@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 
@@ -40,7 +41,7 @@ struct EinstellungenView: View {
             Section {
                 Toggle("Beim Anmelden im Hintergrund starten", isOn: $beimAnmeldenStarten)
                     .onChange(of: beimAnmeldenStarten) { AppEinstellungen.beimAnmeldenStarten = $0 }
-                if beimAnmeldenStarten && AppEinstellungen.loginItemHinweis.contains("Erlaubnis") {
+                if beimAnmeldenStarten && SMAppService.mainApp.status == .requiresApproval {
                     Button("Systemeinstellungen öffnen") {
                         AppEinstellungen.oeffneAnmeldeobjekteEinstellungen()
                     }
@@ -48,7 +49,7 @@ struct EinstellungenView: View {
             } header: {
                 Text("Hintergrund")
             } footer: {
-                Text(AppEinstellungen.loginItemHinweis)
+                Text(loginItemFooterText)
             }
 
             Section {
@@ -119,6 +120,23 @@ struct EinstellungenView: View {
             if autoLoginAktiv {
                 pruefePasswortStatus()
             }
+        }
+    }
+
+    /// Erklärtext zum Login-Item – orientiert sich am SCHALTER-Zustand, damit
+    /// der Text nie dem Toggle widerspricht (z. B. nach fehlgeschlagenem
+    /// Unregister meldet das System sonst noch "Aktiv", während der Schalter aus ist).
+    private var loginItemFooterText: String {
+        if !beimAnmeldenStarten {
+            return "Aus – die App startet beim Anmelden nicht automatisch."
+        }
+        switch SMAppService.mainApp.status {
+        case .requiresApproval:
+            return "Erlaubnis nötig: Systemeinstellungen → Allgemein → Anmeldeobjekte → IliasDownloader aktivieren."
+        case .notRegistered, .notFound:
+            return "Wird beim nächsten App-Start automatisch registriert."
+        default:
+            return "Aktiv – die App startet automatisch mit macOS und läuft im Hintergrund."
         }
     }
 

@@ -6,7 +6,7 @@
 #     cd ~/Desktop/"Ilias Original"
 #     chmod +x install.sh && ./install.sh
 #
-# Das Skript baut venv + Playwright + App + LaunchAgent (Auto-Sync).
+# Das Skript baut venv + Playwright + App (Auto-Sync läuft in der App).
 
 set -euo pipefail
 
@@ -29,40 +29,21 @@ fi
 echo "[2/4] Baue App ..."
 "$HERE/app/build_app.sh"
 
-# 3) LaunchAgent (Auto-Sync-Daemon) einrichten
+# 3) Kein Auto-Sync-Daemon mehr: Der Sync läuft ausschließlich in der App
+#    (Login-Item + 30s-Timer). Ein evtl. vorhandener Rest-LaunchAgent aus
+#    früheren Versionen wird entfernt.
 LABEL="de.iliasdownloader.autosync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-if [ ! -f "$PLIST" ]; then
-    echo "[3/4] Richte Auto-Sync-Daemon ein ..."
-    cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>$LABEL</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>$HERE/venv/bin/python</string>
-        <string>$HERE/autosync_daemon.py</string>
-    </array>
-    <key>KeepAlive</key><true/>
-    <key>RunAtLoad</key><true/>
-    <key>ThrottleInterval</key><integer>30</integer>
-    <key>StandardOutPath</key><string>$HERE/logs/launchagent.log</string>
-    <key>StandardErrorPath</key><string>$HERE/logs/launchagent.log</string>
-    <key>WorkingDirectory</key><string>$HERE</string>
-</dict>
-</plist>
-EOF
-    mkdir -p "$HERE/logs"
-    # Moderne, nicht-deprecatete launchctl-Syntax (gui-Domain).
-    launchctl bootout "gui/$(id -u)/de.iliasdownloader.autosync" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load "$PLIST"
+if [ -f "$PLIST" ]; then
+    echo "[3/4] Entferne alten Auto-Sync-Daemon (Rest aus früherer Version) ..."
+    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
+    rm -f "$PLIST"
 else
-    echo "[3/4] LaunchAgent existiert bereits – nicht überschrieben."
+    echo "[3/4] Kein Auto-Sync-Daemon vorhanden – übersprungen."
 fi
 
 echo "[4/4] Fertig!"
 echo "     Öffne die App jetzt mit:  open '/Applications/IliasDownloader.app'"
 echo "     (Beim ersten Start: Rechtsklick > Öffnen, da nicht notarisiert.)"
 echo "     Danach in den Einstellungen Auto-Login + Fächer/Zeiten einrichten."
+echo "     Automatischer Sync läuft über die App (Login-Item), kein separater Daemon."

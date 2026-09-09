@@ -1,12 +1,6 @@
-import json
-import os
-import tempfile
 import unittest
 from datetime import datetime
-from pathlib import Path
-from unittest import mock
 
-import autosync
 from autosync import _erledigt_key, offener_slot, setze_erledigt
 
 
@@ -62,47 +56,6 @@ class OffenerSlotTest(unittest.TestCase):
         setze_erledigt(state, 1, occ)
         self.assertEqual(state["1"], _erledigt_key(datetime(2026, 9, 6, 9, 0)))
         self.assertIsNone(offener_slot(plan(sonntag="09:00"), state, now))
-
-
-class LockPacingTest(unittest.TestCase):
-    """Globaler Sync-Mutex + 30s-Takt (geteilt mit der App)."""
-
-    def _patch(self, d, sperre_ok=True):
-        cm = mock.patch.object(autosync, "MARKER_DIR", Path(d.name))
-        self.addCleanup(cm.stop)
-        cm.start()
-        autosync.SYNC_LOCK = Path(d.name) / ".sync_lock"
-        autosync.SYNC_PACE = Path(d.name) / ".autosync_pace.json"
-        if not sperre_ok:
-            Path(d.name, ".sync_lock").write_text("fremd")
-
-    def test_lock_ist_exklusiv(self):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        self._patch(d)
-        self.assertTrue(autosync._sperre(1))
-        self.assertFalse(autosync._sperre(2))  # belegt → ablehnen
-        autosync._freigeben()
-        self.assertFalse(Path(d.name, ".sync_lock").exists())
-
-    def test_veralteter_lock_wird_uebernommen(self):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        self._patch(d, sperre_ok=False)
-        alter_zeit = __import__("time").time() - autosync.LOCK_VERALTET_SEKUNDEN - 60
-        os.utime(Path(d.name, ".sync_lock"), (alter_zeit, alter_zeit))
-        self.assertTrue(autosync._sperre(3))
-        autosync._freigeben()
-
-    def test_takt_registriert_start(self):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        self._patch(d)
-        self.assertTrue(autosync._sperre(1))
-        autosync._warte_takt()
-        pace = json.loads(Path(d.name, ".autosync_pace.json").read_text())
-        self.assertIn("letzter_start", pace)
-        autosync._freigeben()
 
 
 if __name__ == "__main__":

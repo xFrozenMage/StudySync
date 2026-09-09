@@ -1168,9 +1168,13 @@ def _find_fach_arg(cfgmod, cfg, args):
 
 
 def cmd_autosync(args):
-    """Automatischen Sync per LaunchAgent verwalten (run / install / uninstall)."""
-    import subprocess
+    """Automatischen Sync verwalten (run) – One-Shot-CLI-Variante.
 
+    Der dauerhaft laufende Sync steuert heute ausschließlich die App
+    (Login-Item + 30s-Timer). Das alte LaunchAgent-Setup (autosync_daemon.py)
+    wurde entfernt; `run.py autosync install/uninstall` existiert nur noch,
+    um einen Rest-Agenten aus früheren Versionen aufzuräumen.
+    """
     if args.autosync_cmd == "run":
         import autosync
 
@@ -1190,43 +1194,13 @@ def cmd_autosync(args):
         except Exception:
             return False
 
-    if args.autosync_cmd == "uninstall":
-        launchctl("bootout", f"gui/{os.getuid()}", str(plist))
-        plist.unlink(missing_ok=True)
-        print("[ok] LaunchAgent entfernt." if not plist.exists() else "[warn] plist blieb bestehen.")
-        return
-
-    # install
-    venv = HERE / "venv" / "bin" / "python"
-    py = venv if venv.exists() else sys.executable
-    content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key><string>{label}</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{py}</string>
-        <string>{HERE / 'autosync_daemon.py'}</string>
-    </array>
-    <key>KeepAlive</key><true/>
-    <key>RunAtLoad</key><true/>
-    <key>ThrottleInterval</key><integer>30</integer>
-    <key>StandardOutPath</key><string>{log_dir / 'launchagent.log'}</string>
-    <key>StandardErrorPath</key><string>{log_dir / 'launchagent.log'}</string>
-    <key>WorkingDirectory</key><string>{HERE}</string>
-</dict>
-</plist>
-"""
-    agent_dir.mkdir(exist_ok=True)
-    plist.write_text(content)
     launchctl("bootout", f"gui/{os.getuid()}", str(plist))
-    if not launchctl("bootstrap", f"gui/{os.getuid()}", str(plist)):
-        # Ältere macOS-Versionen ohne bootstrap/legacy-Setups → load als Fallback.
-        launchctl("load", str(plist))
-    print(f"[ok] LaunchAgent installiert (Daemon): {plist}")
-    print("     schläft zwischen den Terminen und wacht nur zum nächsten Termin auf.")
-    print("     Logs: logs/launchagent.log und logs/autosync.log")
+    entfernt = not plist.exists()
+    plist.unlink(missing_ok=True)
+    if entfernt:
+        print("[ok] Kein installierter LaunchAgent (Auto-Sync läuft in der App).")
+    else:
+        print("[ok] Restlicher Auto-Sync-Daemon entfernt.")
 
 
 def cmd_sortieren(args):

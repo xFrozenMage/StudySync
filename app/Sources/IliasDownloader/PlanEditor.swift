@@ -43,7 +43,7 @@ struct PlanEditor: View {
                     Spacer()
                 }
             }
-            Text("Ausgewählte Tage werden jeden Termin automatisch zur eingestellten Uhrzeit gesynct (App läuft oder per LaunchAgent).")
+            Text("Ausgewählte Tage werden jeden Termin automatisch zur eingestellten Uhrzeit gesynct (App läuft im Hintergrund).")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

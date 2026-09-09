@@ -30,9 +30,20 @@ enum AppEinstellungen {
     }
 
     /// Beim Anmelden im Hintergrund starten (Login-Item über SMAppService).
+    /// Basiert auf der NUTZER-ABSICHT (Standard: an), nicht auf dem Live-
+    /// Systemstatus – so ist die Einstellung auf jedem Rechner nach der
+    /// Installation standardmäßig aktiviert, bis sie explizit abgeschaltet wird.
     static var beimAnmeldenStarten: Bool {
-        get { SMAppService.mainApp.status == .enabled }
+        get {
+            let key = loginItemManuellAusKey
+            guard defaults.object(forKey: key) != nil else { return true } // Standard: an
+            return !defaults.bool(forKey: key)
+        }
         set {
+            // Merkt sich eine EXPLIZITE Nutzer-Entscheidung: nur dann wird die
+            // Auto-Registrierung (stellSicherLoginItem) beim nächsten Start NICHT
+            // erneut erzwungen.
+            defaults.set(!newValue, forKey: loginItemManuellAusKey)
             do {
                 switch (newValue, SMAppService.mainApp.status) {
                 case (true, .notRegistered), (true, .notFound):
@@ -49,6 +60,8 @@ enum AppEinstellungen {
             }
         }
     }
+
+    private static let loginItemManuellAusKey = "loginItemManuellAus"
 
     /// Auto-Login bei abgelaufener Session über gespeicherte Zugangsdaten
     /// (Passwort liegt im Apple Schlüsselbund).
@@ -83,11 +96,12 @@ enum AppEinstellungen {
         }
     }
 
-    /// Versucht beim ersten Start nach der Installation, sich als Login-Item zu
-    /// registrieren (einmalig; danach entscheidet der Nutzer über den Toggle).
-    static func initialisiereLoginItemEinmal() {
-        guard !defaults.bool(forKey: "loginItemAutoVersuch") else { return }
-        defaults.set(true, forKey: "loginItemAutoVersuch")
+    /// Stellt sicher, dass die App auf jedem Rechner nach der Installation
+    /// automatisch beim Anmelden startet. Registers beim App-Start neu, falls
+    /// der Login-Item fehlt/fremd ist. Nur eine EXPLIZITE Nutzer-Abschaltung
+    /// in den Einstellungen (loginItemManuellAus) verhindert das.
+    static func stellSicherLoginItem() {
+        if defaults.bool(forKey: loginItemManuellAusKey) { return }
         switch SMAppService.mainApp.status {
         case .notRegistered, .notFound:
             do {
@@ -96,6 +110,8 @@ enum AppEinstellungen {
             } catch {
                 Benachrichtigung.logg("Login-Item konnte nicht registriert werden: \(error.localizedDescription)")
             }
+        case .requiresApproval:
+            Benachrichtigung.logg("Login-Item braucht Freigabe (Systemeinstellungen → Anmeldeobjekte).")
         default:
             break
         }
