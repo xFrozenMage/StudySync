@@ -160,8 +160,8 @@ def try_auto_login(pw):
     """
     import sys
 
-    user = sys.stdin.readline().strip()
-    passwort = sys.stdin.readline().strip()
+    user = sys.stdin.readline().rstrip("\r\n")
+    passwort = sys.stdin.readline().rstrip("\r\n")
     if not user or not passwort:
         print("[!] Auto-Login: Keine Zugangsdaten über stdin erhalten – manueller Login nötig.")
         return None

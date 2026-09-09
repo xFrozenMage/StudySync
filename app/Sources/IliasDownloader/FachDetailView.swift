@@ -1,6 +1,33 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Alle noch nicht gespeicherten Editierwerte der Fachansicht.
+/// Als KLASSE (Referenztyp) gehalten: Der Debounce-Timer und die Save-
+/// Completion-Closures fangen so nie eine veraltete struct-Kopie der View
+/// ein. Wenn der Nutzer innerhalb der 0,6-s-Debouncezeit weitere Felder
+/// (z. B. Stichworte) ändert, liest der Timer über dieses Objekt IMMER den
+/// aktuellen Stand und speichert nicht den Zustand von vorher.
+final class FachEditiertState: ObservableObject {
+    @Published var folieWoerter: [String] = []
+    @Published var uebungWoerter: [String] = []
+    @Published var ausschlussWoerter: [String] = []
+    @Published var abgabeWoerter: [String] = []
+    @Published var plan: [String: String] = [:]
+    /// True, solange der Nutzer ungespeicherte Änderungen in den Editierfeldern
+    /// hat. Verhindert, dass `.onChange(of: fach)` (nach jedem runFach-reloadAll)
+    /// die frischen Eingaben mit dem Stand von der Platte überschreibt, bevor der
+    /// Debounce-Save lief. Wird nach erfolgreichem Speichern zurückgesetzt.
+    @Published var ungespeichert = false
+    /// Zählt jede Nutzer-Änderung (markiereDirty). Beim Speichern wird der Zähler
+    /// geschnappschusst; der Completion setzt ungespeichert nur zurück, wenn in
+    /// der Zwischenzeit keine NEUE Änderung dazukam (sonst würde ein Edit, der
+    /// während des Speicherns getippt wurde, fälschlich als gespeichert gelten).
+    @Published var editZaehler = 0
+    /// Erlaubt das Übernehmen von Modellwerten, ohne jedes Feld als "geändert"
+    /// zu markieren (Schutz gegen Selbstauslösung der Feld-onChange-Handler).
+    @Published var uebernehmeGerade = false
+}
+
 struct FachDetailView: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
@@ -8,11 +35,7 @@ struct FachDetailView: View {
     private let WOCHENTAGE_KEYS = ["montag", "dienstag", "mittwoch", "donnerstag",
                                    "freitag", "samstag", "sonntag"]
 
-    @State private var folieWoerter: [String] = []
-    @State private var uebungWoerter: [String] = []
-    @State private var ausschlussWoerter: [String] = []
-    @State private var abgabeWoerter: [String] = []
-    @State private var plan: [String: String] = [:]
+    @StateObject private var edit = FachEditiertState()
     @State private var syncEintraege: [SyncEintrag] = []
     @State private var zeigeOrdnerPicker = false
     @State private var sucheText = ""
@@ -22,19 +45,6 @@ struct FachDetailView: View {
     @State private var zeigeSuchPopover = false
     @State private var zeigeEntfernenDialog = false
     @State private var planSpeicherTimer: Timer?
-    /// True, solange der Nutzer ungespeicherte Änderungen in den Editierfeldern
-    /// hat. Verhindert, dass `.onChange(of: fach)` (nach jedem runFach-reloadAll)
-    /// die frischen Eingaben mit dem Stand von der Platte überschreibt, bevor der
-    /// Debounce-Save lief. Wird nach erfolgreichem Speichern zurückgesetzt.
-    @State private var ungespeichert = false
-    /// Zählt jede Nutzer-Änderung (markiereDirty). Beim Speichern wird der Zähler
-    /// geschnappschusst; der Completion setzt ungespeichert nur zurück, wenn in
-    /// der Zwischenzeit keine NEUE Änderung dazukam (sonst würde ein Edit, der
-    /// während des Speicherns getippt wurde, fälschlich als gespeichert gelten).
-    @State private var editZaehler = 0
-    /// Erlaubt das Übernehmen von Modellwerten, ohne jedes Feld als "geändert"
-    /// zu markieren (Schutz gegen Selbstauslösung der Feld-onChange-Handler).
-    @State private var uebernehmeGerade = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -94,22 +104,22 @@ struct FachDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     abschnitt("Stichworte für Folien") {
-                        RegelChips(woerter: $folieWoerter)
+                        RegelChips(woerter: $edit.folieWoerter)
                     }
                     abschnitt("Stichworte für Übungen") {
-                        RegelChips(woerter: $uebungWoerter)
+                        RegelChips(woerter: $edit.uebungWoerter)
                     }
                     abschnitt("Ausschluss (kommen nach Sonstiges/)") {
-                        RegelChips(woerter: $ausschlussWoerter)
+                        RegelChips(woerter: $edit.ausschlussWoerter)
                     }
                     abschnitt("Stichworte für das Abgabedatum") {
-                        RegelChips(woerter: $abgabeWoerter)
+                        RegelChips(woerter: $edit.abgabeWoerter)
                         Text("Worte, nach denen das Abgabedatum steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt; die 5 Wörter davor und danach gehen an die Extraktion.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     abschnitt("Sync-Zeitplan") {
-                        PlanEditor(plan: $plan, onAenderung: speicherePlanSofort)
+                        PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
                         Text(model.autoSyncInfo)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -168,14 +178,14 @@ struct FachDetailView: View {
         }
         .onChange(of: fach) { _, neuerFach in
             // Solange ungespeichert, NICHT übernehmen (siehe ungespeichert).
-            guard !ungespeichert else { return }
+            guard !edit.ungespeichert else { return }
             uebernehmeNeu(neuerFach)
         }
-        .onChange(of: folieWoerter) { _, _ in markiereDirty() }
-        .onChange(of: uebungWoerter) { _, _ in markiereDirty() }
-        .onChange(of: ausschlussWoerter) { _, _ in markiereDirty() }
-        .onChange(of: abgabeWoerter) { _, _ in markiereDirty() }
-        .onChange(of: plan) { _, _ in markiereDirty() }
+        .onChange(of: edit.folieWoerter) { _, _ in markiereDirty() }
+        .onChange(of: edit.uebungWoerter) { _, _ in markiereDirty() }
+        .onChange(of: edit.ausschlussWoerter) { _, _ in markiereDirty() }
+        .onChange(of: edit.abgabeWoerter) { _, _ in markiereDirty() }
+        .onChange(of: edit.plan) { _, _ in markiereDirty() }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 _ = url.startAccessingSecurityScopedResource()
@@ -386,22 +396,22 @@ struct FachDetailView: View {
     /// Ein Nutzer hat in einem Editierfeld etwas geändert → ab jetzt nicht mehr
     /// von `.onChange(of: fach)` überschreiben lassen (bis zum nächsten Speichern).
     private func markiereDirty() {
-        guard !uebernehmeGerade else { return }
-        editZaehler += 1
-        ungespeichert = true
+        guard !edit.uebernehmeGerade else { return }
+        edit.editZaehler += 1
+        edit.ungespeichert = true
     }
 
-    /// Übernimmt Modellwerte in die @State-Felder, ohne Dirty zu markieren
+    /// Übernimmt Modellwerte in die Editierfelder, ohne Dirty zu markieren
     /// (uebernehmeGerade unterdrückt die Feld-onChange-Handler).
     private func uebernehmeNeu(_ neuerFach: Fach) {
-        uebernehmeGerade = true
-        folieWoerter = neuerFach.regeln.folie
-        uebungWoerter = neuerFach.regeln.uebung
-        ausschlussWoerter = neuerFach.regeln.ausschluss
-        abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
-        plan = neuerFach.plan
-        uebernehmeGerade = false
-        ungespeichert = false
+        edit.uebernehmeGerade = true
+        edit.folieWoerter = neuerFach.regeln.folie
+        edit.uebungWoerter = neuerFach.regeln.uebung
+        edit.ausschlussWoerter = neuerFach.regeln.ausschluss
+        edit.abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
+        edit.plan = neuerFach.plan
+        edit.uebernehmeGerade = false
+        edit.ungespeichert = false
     }
 
     private func speichern(kette: (() -> Void)? = nil) {
@@ -411,23 +421,23 @@ struct FachDetailView: View {
         // flüssiger und vermeidet drei reloadAll()-Zyklen.
         var args = [
             "fach", "set-all", "--id", "\(fach.id)",
-            "--folie", folieWoerter.joined(separator: ", "),
-            "--uebung", uebungWoerter.joined(separator: ", "),
-            "--ausschluss", ausschlussWoerter.joined(separator: ", "),
-            "--woerter", abgabeWoerter.joined(separator: ", "),
+            "--folie", edit.folieWoerter.joined(separator: ", "),
+            "--uebung", edit.uebungWoerter.joined(separator: ", "),
+            "--ausschluss", edit.ausschlussWoerter.joined(separator: ", "),
+            "--woerter", edit.abgabeWoerter.joined(separator: ", "),
         ]
         // Alle 7 Tage explizit übergeben – deaktivierte (leere) Tage erhalten
         // ein leeres "" und werden so in der config.json entfernt.
         for tag in WOCHENTAGE_KEYS {
-            args += ["--\(tag)", plan[tag] ?? ""]
+            args += ["--\(tag)", edit.plan[tag] ?? ""]
         }
-        let zaehlerBeimStart = editZaehler
+        let zaehlerBeimStart = edit.editZaehler
         model.runFach(args) {
             // Save abgeschlossen (reloadAll lief bereits). Doch nur zurücksetzen,
             // wenn der Nutzer während des Speichervorgangs NICHTS weiter editiert
             // hat – sonst bleibt ungespeichert aktiv und schützt den neuen Stand.
-            if editZaehler == zaehlerBeimStart {
-                ungespeichert = false
+            if edit.editZaehler == zaehlerBeimStart {
+                edit.ungespeichert = false
             }
             kette?()
         }
@@ -443,8 +453,11 @@ struct FachDetailView: View {
     /// NICHT gespeicherten Stichwort-Änderungen des Nutzers verwerfen.
     private func speicherePlanSofort() {
         planSpeicherTimer?.invalidate()
-        // Struktur (kein weak möglich); @State liest über die State-Storage
-        // immer die AKTUELLEN Werte, und onDisappear invalidiert den Timer.
+        // Die Timer-Closure hält zwar eine struct-Kopie von self, aber alle
+        // Editierwerte sind Referenzen (edit: FachEditiertState, model):
+        // Kopien teilen exakt dasselbe Objekt → speichern() liest und schreibt
+        // IMMER den aktuellen Stand, auch wenn der Nutzer in den 0,6 s noch
+        // weitere Felder ändert (kein veralteter Captured State).
         planSpeicherTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
             Task { @MainActor in
                 self.speichern()
