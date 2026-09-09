@@ -22,6 +22,19 @@ struct FachDetailView: View {
     @State private var zeigeSuchPopover = false
     @State private var zeigeEntfernenDialog = false
     @State private var planSpeicherTimer: Timer?
+    /// True, solange der Nutzer ungespeicherte Änderungen in den Editierfeldern
+    /// hat. Verhindert, dass `.onChange(of: fach)` (nach jedem runFach-reloadAll)
+    /// die frischen Eingaben mit dem Stand von der Platte überschreibt, bevor der
+    /// Debounce-Save lief. Wird nach erfolgreichem Speichern zurückgesetzt.
+    @State private var ungespeichert = false
+    /// Zählt jede Nutzer-Änderung (markiereDirty). Beim Speichern wird der Zähler
+    /// geschnappschusst; der Completion setzt ungespeichert nur zurück, wenn in
+    /// der Zwischenzeit keine NEUE Änderung dazukam (sonst würde ein Edit, der
+    /// während des Speicherns getippt wurde, fälschlich als gespeichert gelten).
+    @State private var editZaehler = 0
+    /// Erlaubt das Übernehmen von Modellwerten, ohne jedes Feld als "geändert"
+    /// zu markieren (Schutz gegen Selbstauslösung der Feld-onChange-Handler).
+    @State private var uebernehmeGerade = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -157,22 +170,18 @@ struct FachDetailView: View {
         }
         .padding(20)
         .onAppear {
-            folieWoerter = fach.regeln.folie
-            uebungWoerter = fach.regeln.uebung
-            ausschlussWoerter = fach.regeln.ausschluss
-            abgabeWoerter = fach.extraktion?.suchbegriffe ?? []
-            plan = fach.plan
+            uebernehmeNeu(fach)
         }
         .onChange(of: fach) { _, neuerFach in
-            // .id(fach.id) hält die View-Identität auch bei aktualisierten Daten;
-            // ohne onChange blieben die @State-Editierfelder alt und würden beim
-            // Verlassen (speichern()) den frischen Stand mit dem alten überschreiben.
-            folieWoerter = neuerFach.regeln.folie
-            uebungWoerter = neuerFach.regeln.uebung
-            ausschlussWoerter = neuerFach.regeln.ausschluss
-            abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
-            plan = neuerFach.plan
+            // Solange ungespeichert, NICHT übernehmen (siehe ungespeichert).
+            guard !ungespeichert else { return }
+            uebernehmeNeu(neuerFach)
         }
+        .onChange(of: folieWoerter) { _, _ in markiereDirty() }
+        .onChange(of: uebungWoerter) { _, _ in markiereDirty() }
+        .onChange(of: ausschlussWoerter) { _, _ in markiereDirty() }
+        .onChange(of: abgabeWoerter) { _, _ in markiereDirty() }
+        .onChange(of: plan) { _, _ in markiereDirty() }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 _ = url.startAccessingSecurityScopedResource()
@@ -241,6 +250,27 @@ struct FachDetailView: View {
         }
     }
 
+    /// Ein Nutzer hat in einem Editierfeld etwas geändert → ab jetzt nicht mehr
+    /// von `.onChange(of: fach)` überschreiben lassen (bis zum nächsten Speichern).
+    private func markiereDirty() {
+        guard !uebernehmeGerade else { return }
+        editZaehler += 1
+        ungespeichert = true
+    }
+
+    /// Übernimmt Modellwerte in die @State-Felder, ohne Dirty zu markieren
+    /// (uebernehmeGerade unterdrückt die Feld-onChange-Handler).
+    private func uebernehmeNeu(_ neuerFach: Fach) {
+        uebernehmeGerade = true
+        folieWoerter = neuerFach.regeln.folie
+        uebungWoerter = neuerFach.regeln.uebung
+        ausschlussWoerter = neuerFach.regeln.ausschluss
+        abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
+        plan = neuerFach.plan
+        uebernehmeGerade = false
+        ungespeichert = false
+    }
+
     private func speichern(kette: (() -> Void)? = nil) {
         // Ein kombinierter Python-Aufruf statt drei getrennten (set-regeln →
         // set-extraktion → set-plan): Die Fachansicht schreibt alles in einem
@@ -258,7 +288,16 @@ struct FachDetailView: View {
         for tag in WOCHENTAGE_KEYS {
             args += ["--\(tag)", plan[tag] ?? ""]
         }
-        model.runFach(args, completion: kette)
+        let zaehlerBeimStart = editZaehler
+        model.runFach(args) {
+            // Save abgeschlossen (reloadAll lief bereits). Doch nur zurücksetzen,
+            // wenn der Nutzer während des Speichervorgangs NICHTS weiter editiert
+            // hat – sonst bleibt ungespeichert aktiv und schützt den neuen Stand.
+            if editZaehler == zaehlerBeimStart {
+                ungespeichert = false
+            }
+            kette?()
+        }
     }
 
     /// Speichert den Plan sofort (debounced), damit ein schnelles Fach-Wechseln

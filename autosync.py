@@ -16,6 +16,8 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from iliascore.config import atomic_write_text
+
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "config.json"
 STATE = HERE / ".autosync_ausgefuehrt.json"
@@ -32,7 +34,19 @@ def _log(msg: str) -> None:
 
 
 def _write_state(state: dict) -> None:
-    STATE.write_text(json.dumps(state, indent=2))
+    atomic_write_text(STATE, json.dumps(state, indent=2))
+
+
+def _read_state() -> dict:
+    """Liest den State; kaputte/leere Datei wird als leer behandelt statt zu crashen."""
+    if not STATE.exists():
+        return {}
+    try:
+        data = json.loads(STATE.read_text())
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        _log("State-Datei beschädigt – wird zurückgesetzt.")
+        return {}
 
 
 def _holeAutoLoginDaten():
@@ -120,8 +134,14 @@ def main() -> int:
     MARKER_DIR.mkdir(exist_ok=True)
     if not CONFIG.exists():
         return 0
-    cfg = json.loads(CONFIG.read_text())
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    try:
+        cfg = json.loads(CONFIG.read_text())
+        if not isinstance(cfg, dict):
+            cfg = {}
+    except Exception:
+        _log("config.json beschädigt – Sync übersprungen.")
+        return 0
+    state = _read_state()
 
     anzahl = 0
     for fach in cfg.get("fach", []):

@@ -35,7 +35,8 @@ struct EngineClient {
     }
 
     /// Synchron (auf Hintergrund-Thread), liest config.json zurück.
-    func run(_ arguments: [String], stdinText: String? = nil, onLine: ((String) -> Void)? = nil) throws {
+    func run(_ arguments: [String], stdinText: String? = nil, onLine: ((String) -> Void)? = nil,
+             timeout: TimeInterval = 7200) throws {
         let proc = Process()
         proc.executableURL = python
         proc.arguments = [runPy.path] + arguments
@@ -112,6 +113,26 @@ struct EngineClient {
             lock.unlock()
         }
 
+        // Auf Prozess-Ende warten – aber mit Timeout, damit ein hängendes run.py
+        // (Netzwerk-/Serverproblem ohne Rückkehr) nicht den syncRunning-Guard der
+        // App dauerhaft blockiert. Eskalation: SIGINT → SIGTERM → SIGKILL.
+        let deadline = Date().addingTimeInterval(timeout)
+        var abgelaufen = false
+        while proc.isRunning {
+            if Date() > deadline {
+                abgelaufen = true
+                proc.interrupt()
+                if !warteAufEnde(proc, sekunden: 15) {
+                    proc.terminate()
+                }
+                if !warteAufEnde(proc, sekunden: 15) {
+                    kill(proc.processIdentifier, SIGKILL)
+                    _ = warteAufEnde(proc, sekunden: 5)
+                }
+                break
+            }
+            usleep(200_000)
+        }
         proc.waitUntilExit()
         out.readabilityHandler = nil
 
@@ -139,14 +160,28 @@ struct EngineClient {
             puffer.removeSubrange(puffer.startIndex..<start)
         }
         let rest = puffer
+        let gesamtAusgabe = kompletteAusgabe
         lock.unlock()
         if !rest.isEmpty {
             onLine?(rest)
         }
 
-        if proc.terminationStatus != 0 {
-            throw EngineError.nonZero(kompletteAusgabe)
+        if abgelaufen {
+            throw EngineError.timeout(gesamtAusgabe)
         }
+        if proc.terminationStatus != 0 {
+            throw EngineError.nonZero(gesamtAusgabe)
+        }
+    }
+
+    /// Blockiert bis Prozess-Ende, maximal `sekunden` lang. Liefert false bei Timeout.
+    private func warteAufEnde(_ proc: Process, sekunden: TimeInterval) -> Bool {
+        let ende = Date().addingTimeInterval(sekunden)
+        while proc.isRunning {
+            if Date() > ende { return false }
+            usleep(50_000)
+        }
+        return true
     }
 
     func loadConfig() throws -> Konfig {
@@ -165,10 +200,12 @@ struct EngineClient {
 
 enum EngineError: LocalizedError {
     case nonZero(String)
+    case timeout(String)
 
     var errorDescription: String? {
         switch self {
         case .nonZero(let out): return "run.py beendete mit Fehler:\n\(out)"
+        case .timeout(let out): return "run.py brach nach Timeout ab (Sync zu lange ohne Rückkehr):\n\(out)"
         }
     }
 }

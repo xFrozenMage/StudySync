@@ -181,9 +181,24 @@ enum Benachrichtigung {
         UNUserNotificationCenter.current().add(req)
     }
 
+    /// Pause (Sekunden), in der dieselbe Fehlerbenachrichtigung nicht erneut
+    /// zugestellt wird (bzw. jede Fehlermeldung in diesem Fenster unterdrückt
+    /// wird). Verhindert Benachrichtigungs-Spam im 30s-Auto-Sync-Takt.
+    static let fehlerPause: TimeInterval = 30 * 60
+
     private static func benachrichtigeViaAppleScript(titel: String, body: String) {
-        let t = titel.replacingOccurrences(of: "\"", with: "\\\"")
-        let b = body.replacingOccurrences(of: "\"", with: "\\\"")
+        // AppleScript-String-Literale: Backslash und Anführungszeichen maskieren,
+        // Zeilenumbrüche kollabieren (rohe Newlines in "..." brechen das Skript).
+        let esc = { (s: String) -> String in
+            s
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+        }
+        let t = esc(titel)
+        let b = esc(body)
         let script = "display notification \"\(b)\" with title \"\(t)\""
         guard let s = NSAppleScript(source: script) else { return }
         var err: NSDictionary?

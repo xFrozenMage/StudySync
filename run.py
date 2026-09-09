@@ -31,6 +31,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from iliascore.config import atomic_write_text
+
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
@@ -64,7 +66,7 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+    atomic_write_text(CONFIG_FILE, json.dumps(cfg, indent=2, ensure_ascii=False))
 
 
 def get_browser_context(pw, storage_state=None, headless=False):
@@ -590,6 +592,20 @@ def _is_valid_pdf(path: Path) -> bool:
         return False
 
 
+def _temp_download_path(dest: Path) -> Path:
+    """Eindeutiger .part-Pfad neben dem Ziel.
+
+    Zwei Threads desselben Syncs können identische Dateinamen bekommen
+    (gleiche Folge/Unterordner). Ohne eindeutigen Temp-Namen würden beide in
+    dieselbe .part-Datei schreiben (Lost Update bzw. korrupte PDF). Der
+    Namensrest ".part" bleibt erhalten, damit ein Cleanup (rglob("*.part"))
+    Übertragungsreste weiterhin findet.
+    """
+    import uuid
+
+    return dest.with_name(f"{dest.name}~{uuid.uuid4().hex[:8]}.part")
+
+
 def download_one(opener, href: str, name: str, dest: Path):
     """Lädt genau eine Datei herunter (in eigenem Thread ausführbar).
 
@@ -632,7 +648,7 @@ def download_one(opener, href: str, name: str, dest: Path):
                 if not dest.suffix:
                     dest = dest.with_suffix(".pdf")
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                tmp = dest.with_name(dest.name + ".part")
+                tmp = _temp_download_path(dest)
                 with open(tmp, "wb") as fh:
                     fh.write(body)
                     fh.flush()
@@ -664,7 +680,7 @@ def download_one(opener, href: str, name: str, dest: Path):
         if not body.startswith(b"%PDF"):
             print(f"  [überspringen] keine gültige PDF (Inhalt, {len(body)} Bytes): {dest.name}", flush=True)
             return True
-        tmp = dest.with_name(dest.name + ".part")
+        tmp = _temp_download_path(dest)
         with open(tmp, "wb") as fh:
             fh.write(body)
             fh.flush()
@@ -900,8 +916,8 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             faecher = [f for f in faecher if int(f.get("id", 0)) == int(fach_id)]
             if not faecher:
                 ids = ", ".join(str(f.get("id")) for f in cfg.get("fach", []))
-                print(f"[!] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
-                return
+                print(f"[fehler] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
+                return 1
 
         link_faecher = [f for f in faecher if f.get("quelle") in ("web", "html")]
         ilias_faecher = [f for f in faecher if f.get("quelle") not in ("web", "html")]
@@ -927,7 +943,8 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                         for fach in ilias_faecher:
                             course = by_id.get(int(fach["id"]))
                             if course is None:
-                                print(f"[!] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden - übersprungen.")
+                                print(f"[fehler] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden – übersprungen.")
+                                gescheitert = True
                                 continue
                             try:
                                 download_course_sorted(page, course, fach, cfg)

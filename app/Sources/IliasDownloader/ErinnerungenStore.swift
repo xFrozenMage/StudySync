@@ -89,6 +89,9 @@ final class ErinnerungenStore {
         let esc = { (s: String) -> String in
             s.replacingOccurrences(of: "\\", with: "\\\\")
              .replacingOccurrences(of: "\"", with: "\\\"")
+             .replacingOccurrences(of: "\r\n", with: " ")
+             .replacingOccurrences(of: "\n", with: " ")
+             .replacingOccurrences(of: "\r", with: " ")
         }
         let escapierterTitel = esc(titel)
         let escapiertesDatum = esc(datum)

@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 
@@ -52,8 +53,28 @@ def load_config() -> dict:
     return migrate(cfg)
 
 
+def atomic_write_text(path, data: str) -> None:
+    """Schreibt Datei atomar (Temp-Datei + os.replace), damit nie halb geschriebene
+    Dateien entstehen, auch wenn der Prozess mittendrin getötet wird."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def save_config(cfg: dict) -> None:
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+    atomic_write_text(CONFIG_FILE, json.dumps(cfg, indent=2, ensure_ascii=False))
 
 
 def migrate(cfg: dict) -> dict:

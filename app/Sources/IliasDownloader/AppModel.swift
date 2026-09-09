@@ -27,6 +27,13 @@ final class AppModel: ObservableObject {
 
     private var ordnerWatchQueue = DispatchQueue(label: "de.iliasdownloader.ordnerwatch")
     private var watchDict: [URL: DispatchSourceFileSystemObject] = [:]
+    /// Debounce für Ordner-Watch-Events: Ist eine Leer-Prüfung bereits geplant
+    /// (gewartet auf den 0,4s-Delay), werden weitere Events im selben Fenster
+    /// ignoriert – statt pro Event einen teuren rekursiven Scan auszulösen.
+    private var leerPruefungGeplant = false
+    /// Zeitpunkt der letzten Fehlerbenachrichtigung – fürs Rate-Limit im Auto-
+    /// Sync (30s-Timer) inkl. manuellem Sync, um Banner-Spam zu vermeiden.
+    private var letzteFehlerBenachrichtigung: Date?
 
     private let tage = [
         "sonntag", "montag", "dienstag", "mittwoch",
@@ -153,15 +160,6 @@ final class AppModel: ObservableObject {
         return zielOrdner(for: fach)
     }
 
-    private func sanitize(_ name: String) -> String {
-        var s = name
-        for ch in "\\/:*?\"<>|" {
-            s = s.replacingOccurrences(of: String(ch), with: "_")
-        }
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? "kurs" : t
-    }
-
     // MARK: - Deployment / Rebuild
 
     func reloadAll() {
@@ -171,9 +169,12 @@ final class AppModel: ObservableObject {
             kurse = cfg.kurse
             aktualisiereAutoInfo()
         } catch {
+            // Beschädigte oder gerade (nicht-atomar) weggeschriebene config.json:
+            // Keinesfalls die bestehende Fachliste leeren – das würde die 30s-
+            // Timer-Logik (pruefeAutomatik) aushebeln und Fächer aus dem Watching
+            // werfen. Die nächste erfolgreiche Ladung spielt die Konfiguration
+            // von selbst wieder ein.
             errorMessage = "config.json konnte nicht gelesen werden: \(error.localizedDescription)"
-            faecher = []
-            kurse = []
         }
         erneuereOrdnerWatching()
         aktualisiereLeereFaecher()
@@ -183,16 +184,7 @@ final class AppModel: ObservableObject {
 
     /// Zielordner eines Fachs (eigener `pfad` ODER downloads/<Fachname>).
     private func zielOrdner(for fach: Fach) -> URL {
-        if let pfad = fach.pfad, !pfad.isEmpty {
-            return URL(fileURLWithPath: pfad)
-        }
-        let base: URL
-        if let cfg = try? engine.loadConfig() {
-            base = URL(fileURLWithPath: cfg.download_dir)
-        } else {
-            base = engine.projectDir.appendingPathComponent("downloads")
-        }
-        return base.appendingPathComponent(sanitize(fach.name))
+        zielOrdnerDatei(fach, engine: engine)
     }
 
     /// Watcher annullieren und neu auf die Zielordner ALLER aktuellen Fächer setzen.
@@ -235,7 +227,9 @@ final class AppModel: ObservableObject {
                 queue: ordnerWatchQueue
             )
             source.setEventHandler { [weak self] in
-                DispatchQueue.main.async { self?.aktualisiereLeereFaecher() }
+                // Debounce: Nicht pro Event sofort scannen, sondern erst nach
+                // kurzer Beruhigung (siehe planeLeereFaecherPruefung).
+                DispatchQueue.main.async { self?.planeLeereFaecherPruefung() }
             }
             source.setCancelHandler {
                 close(fd)
@@ -249,36 +243,34 @@ final class AppModel: ObservableObject {
     /// (ignoriert versteckte Dateien und .part-Tempdateien). Ein leerer
     /// Unterordner wie `Folien/` ohne PDFs macht das Fach damit NICHT "voll".
     private func istOrdnerLeer(_ url: URL) -> Bool {
-        let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
-            return true
-        }
-        guard let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return true
-        }
-        for case let fileURL as URL in enumerator {
-            guard fileURL.pathExtension.lowercased() != "part" else { continue }
-            if (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-                return false // Mindestens eine echte Datei vorhanden.
-            }
-        }
-        return true
+        istOrdnerLeerDatei(url)
     }
 
-    /// Bestimmt neu, welche Fächer einen leeren Zielordner haben.
+    /// Optional-Ausführer der Leer-Prüfung mit Debounce: Das erste Ordner-Event
+    /// plant eine Prüfung nach 0,4 s; weitere Events im selben Fenster laufen
+    /// in den Guard (leerPruefungGeplant) und lösen keinen zusätzlichen Scan aus.
+    private func planeLeereFaecherPruefung() {
+        guard !leerPruefungGeplant else { return }
+        leerPruefungGeplant = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            leerPruefungGeplant = false
+            aktualisiereLeereFaecher()
+        }
+    }
+
+    /// Bestimmt (auf Hintergrund-Thread) neu, welche Fächer einen leeren
+    /// Zielordner haben – der rekursive Scan ist teuer und darf den Main-Thread
+    /// nicht blockieren; nur das Ergebnis wird auf den Main-Thread gehoben.
     private func aktualisiereLeereFaecher() {
-        var leer = Set<Int>()
-        for fach in faecher {
-            if istOrdnerLeer(zielOrdner(for: fach)) {
-                leer.insert(fach.id)
+        let engine = engine
+        let faecher = self.faecher
+        Task.detached(priority: .utility) {
+            let leer = berechneLeereFaecher(faecher: faecher, engine: engine)
+            await MainActor.run {
+                self.leereFaecher = leer
             }
         }
-        leereFaecher = leer
     }
 
     func addFach(_ fach: Fach, name id: Int) {
@@ -433,6 +425,14 @@ final class AppModel: ObservableObject {
             name = "Alle Fächer"
         }
         if let fehler {
+            // Rate-Limit: Bei permanentem Fehler (z.B. Netz) würde der 30s-Auto-
+            // Sync-Timer sonst alle 30 Sekunden einen Banner abfeuern. Erst nach
+            // Ablauf von fehlerPause ist wieder eine Fehlermeldung erlaubt.
+            if let letzte = letzteFehlerBenachrichtigung,
+               Date().timeIntervalSince(letzte) < Benachrichtigung.fehlerPause {
+                return
+            }
+            letzteFehlerBenachrichtigung = Date()
             Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: "\(name)\n\(fehler)")
         } else {
             Benachrichtigung.senden(titel: "Sync abgeschlossen", body: name)
@@ -634,4 +634,51 @@ private func dateiNameSafe(_ name: String) -> String {
     }
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
     return t.isEmpty ? "kurs" : t
+}
+
+/// Freie (nicht MainActor-gebundene) Zielordner-Berechnung für Hintergrund-Scans.
+private func zielOrdnerDatei(_ fach: Fach, engine: EngineClient) -> URL {
+    if let pfad = fach.pfad, !pfad.isEmpty {
+        return URL(fileURLWithPath: pfad)
+    }
+    let base: URL
+    if let cfg = try? engine.loadConfig() {
+        base = URL(fileURLWithPath: cfg.download_dir)
+    } else {
+        base = engine.projectDir.appendingPathComponent("downloads")
+    }
+    return base.appendingPathComponent(dateiNameSafe(fach.name))
+}
+
+/// Freie Variante von istOrdnerLeer – läuft auf Hintergrund-Threads.
+private func istOrdnerLeerDatei(_ url: URL) -> Bool {
+    let fm = FileManager.default
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+        return true
+    }
+    guard let enumerator = fm.enumerator(
+        at: url,
+        includingPropertiesForKeys: [.isRegularFileKey],
+        options: [.skipsHiddenFiles]
+    ) else {
+        return true
+    }
+    for case let fileURL as URL in enumerator {
+        guard fileURL.pathExtension.lowercased() != "part" else { continue }
+        if (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            return false // Mindestens eine echte Datei vorhanden.
+        }
+    }
+    return true
+}
+
+/// Freie Variante von aktualisiereLeereFaecher (berechnet nur das Ergebnis,
+/// ohne Main-Actor-State anzufassen).
+private func berechneLeereFaecher(faecher: [Fach], engine: EngineClient) -> Set<Int> {
+    var leer = Set<Int>()
+    for fach in faecher where istOrdnerLeerDatei(zielOrdnerDatei(fach, engine: engine)) {
+        leer.insert(fach.id)
+    }
+    return leer
 }
