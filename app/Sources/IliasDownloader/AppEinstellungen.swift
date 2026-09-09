@@ -128,3 +128,39 @@ enum AppEinstellungen {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
     }
 }
+
+/// Zustand des letzten Syncs für die Menüleisten-Anzeige (rotes X-Icon +
+/// lesbare Fehlermeldung). Wird persistiert, damit ein Fehler auch ohne
+/// täglichen Sync sichtbar bleibt; der nächste erfolgreiche Sync löscht ihn.
+enum AppSyncFehler {
+    private static let meldungKey = "sync.letzterFehler"
+    private static let zeitKey = "sync.letzterFehlerZeit"
+
+    static var meldung: String? {
+        get { UserDefaults.standard.string(forKey: meldungKey) }
+        set { UserDefaults.standard.set(newValue, forKey: meldungKey) }
+    }
+
+    static var vorhanden: Bool {
+        guard let m = meldung else { return false }
+        return !m.isEmpty
+    }
+
+    static func gemeldet(_ text: String) {
+        meldung = text
+        UserDefaults.standard.set(Date(), forKey: zeitKey)
+        NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
+    }
+
+    static func zuruecksetzen() {
+        meldung = nil
+        UserDefaults.standard.removeObject(forKey: zeitKey)
+        NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
+    }
+}
+
+extension Notification.Name {
+    /// Menüleiste aktualisieren (Icon + Fehlermeldungs-Eintrag), weil ein Sync
+    /// erfolgreich war oder fehlgeschlagen ist.
+    static let syncStatusGeaendert = Notification.Name("de.iliasdownloader.syncStatusGeaendert")
+}

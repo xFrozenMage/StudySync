@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var infoAutoSync: NSMenuItem?
     private var infoLetzterSync: NSMenuItem?
     private var infoFaecher: NSMenuItem?
+    private var infoFehler: NSMenuItem?
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
     private var statistikFenster: NSWindow?
@@ -30,6 +31,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .statistikFensterOeffnen, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.zeigeStatistikFenster()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .syncStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.aktualisiereStatus()
             }
         }
         if !AppEinstellungen.erststartErledigt {
@@ -151,6 +157,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // App-Status ruhig beenden; Erinnerungen bleiben bestehen.
     }
 
+    /// „Immer im Hintergrund“-Schutz: Auch ⌘Q beendet die App NICHT mehr.
+    /// Stattdessen wird nur das Fenster versteckt (+ Hinweis), die App läuft
+    /// unter dem Menüleisten-Symbol weiter. Ein echtes Beenden ist damit nur
+    /// noch per `killall IliasDownloader` möglich (z. B. vor Update/Deinstall).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        NSApp.setActivationPolicy(.accessory)
+        hauptFenster?.orderOut(nil)
+        Benachrichtigung.senden(
+            titel: "IliasDownloader läuft weiter",
+            body: "Die App bleibt im Hintergrund aktiv (Menüleisten-Symbol). Beenden ist nur noch per „killall IliasDownloader“ möglich."
+        )
+        return .terminateCancel
+    }
+
     // MARK: - Menüleisten-Icon (NSStatusItem, auf macOS 26 zuverlässig)
 
     private func baueStatusItem() {
@@ -166,17 +186,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         infoAutoSync = NSMenuItem(title: model.autoSyncInfo, action: nil, keyEquivalent: "")
         infoLetzterSync = NSMenuItem(title: model.letzterSyncInfo, action: nil, keyEquivalent: "")
         infoFaecher = NSMenuItem(title: fachZeile, action: nil, keyEquivalent: "")
+        infoFehler = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        menue.addItem(infoFehler ?? NSMenuItem())
         menue.addItem(infoAutoSync ?? NSMenuItem())
         menue.addItem(infoLetzterSync ?? NSMenuItem())
         menue.addItem(infoFaecher ?? NSMenuItem())
         menue.addItem(.separator())
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
-        menue.addItem(.separator())
-        menue.addItem(menueEintrag(#selector(beenden), titel: "Beenden", taste: "q"))
 
         menue.delegate = self
         item.menu = menue
         statusItem = item
+        aktualisiereStatus()
     }
 
     private func menueEintrag(_ sel: Selector, titel: String, taste: String) -> NSMenuItem {
@@ -193,6 +214,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         infoAutoSync?.title = model.autoSyncInfo
         infoLetzterSync?.title = model.letzterSyncInfo
         infoFaecher?.title = fachZeile
+        aktualisiereStatus()
+    }
+
+    /// Icon + Fehler-Eintrag an den letzten Sync-Status anpassen. Wird beim
+    /// Menü-Öffnen und über die `.syncStatusGeaendert`-Notification aufgerufen.
+    private func aktualisiereStatus() {
+        aktualisiereIcon()
+        aktualisiereFehlerMenue()
+    }
+
+    private func aktualisiereIcon() {
+        guard let button = statusItem?.button else { return }
+        if AppSyncFehler.vorhanden,
+           let rot = NSImage(systemSymbolName: "xmark.circle.fill",
+                             accessibilityDescription: "Sync-Fehler")?
+               .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.systemRed])) {
+            button.image = rot
+            button.image?.isTemplate = false
+            button.toolTip = AppSyncFehler.meldung
+        } else {
+            let bild = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
+                               accessibilityDescription: "IliasDownloader")
+            bild?.isTemplate = true
+            button.image = bild
+            button.toolTip = "IliasDownloader"
+        }
+    }
+
+    /// Zeigt die letzte Fehlermeldung (rot) als ersten Menüpunkt, solange der
+    /// letzte Sync fehlschlug; sonst versteckt.
+    private func aktualisiereFehlerMenue() {
+        guard let infoFehler else { return }
+        if let meldung = AppSyncFehler.meldung {
+            infoFehler.isHidden = false
+            let text = "⚠ Sync-Fehler: \(meldung)"
+            let attr = NSMutableAttributedString(string: text)
+            attr.addAttribute(.foregroundColor, value: NSColor.systemRed,
+                              range: NSRange(location: 0, length: text.count))
+            infoFehler.attributedTitle = attr
+        } else {
+            infoFehler.isHidden = true
+        }
     }
 
     // MARK: - Menü-Aktionen
@@ -201,10 +264,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSApp.setActivationPolicy(.regular)
         hauptFenster?.makeKeyAndOrderFront(nil)
         NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
-    }
-
-    @objc private func beenden() {
-        NSApp.terminate(nil)
     }
 
     // MARK: - Benachrichtigungen

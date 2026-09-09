@@ -13,7 +13,7 @@ struct FachDetailView: View {
     @State private var ausschlussWoerter: [String] = []
     @State private var abgabeWoerter: [String] = []
     @State private var plan: [String: String] = [:]
-    @State private var syncZeilen: [String] = []
+    @State private var syncEintraege: [SyncEintrag] = []
     @State private var zeigeOrdnerPicker = false
     @State private var sucheText = ""
     @State private var suchTreffer: [SuchTreffer] = []
@@ -152,15 +152,9 @@ struct FachDetailView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
-                            if syncLogNotEmpty {
-                                ScrollView {
-                                    Text(syncLogText)
-                                        .font(.system(.footnote, design: .monospaced))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .frame(maxHeight: 200)
-                                .background(Color(nsColor: .textBackgroundColor))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            if !syncEintraege.isEmpty {
+                                syncKacheln
+                                syncVerlauf
                             }
                         }
                     }
@@ -195,8 +189,147 @@ struct FachDetailView: View {
         }
     }
 
-    private var syncLogNotEmpty: Bool { !syncZeilen.isEmpty }
-    private var syncLogText: String { syncZeilen.joined(separator: "\n") }
+    // MARK: - Grafischer Sync-Verlauf
+
+    /// Ein Eintrag im grafischen Sync-Verlauf („Was wird gerade getan“).
+    private struct SyncEintrag: Identifiable {
+        let id = UUID()
+        let status: SyncStatus
+        let name: String
+    }
+
+    private enum SyncStatus {
+        case neu, aktualisiert, uebersprungen, fehler
+
+        var symbol: String {
+            switch self {
+            case .neu: return "arrow.down.circle.fill"
+            case .aktualisiert: return "arrow.triangle.2.circlepath.circle.fill"
+            case .uebersprungen: return "minus.circle.fill"
+            case .fehler: return "xmark.circle.fill"
+            }
+        }
+
+        var farbe: Color {
+            switch self {
+            case .neu: return .green
+            case .aktualisiert: return .blue
+            case .uebersprungen: return .orange
+            case .fehler: return .red
+            }
+        }
+
+        var kurz: String {
+            switch self {
+            case .neu: return "neu"
+            case .aktualisiert: return "aktualisiert"
+            case .uebersprungen: return "übersprungen"
+            case .fehler: return "fehler"
+            }
+        }
+    }
+
+    private struct SyncZaehler {
+        var neu = 0
+        var aktualisiert = 0
+        var uebersprungen = 0
+        var fehler = 0
+    }
+
+    private var syncZaehler: SyncZaehler {
+        syncEintraege.reduce(into: SyncZaehler()) { z, eintrag in
+            switch eintrag.status {
+            case .neu: z.neu += 1
+            case .aktualisiert: z.aktualisiert += 1
+            case .uebersprungen: z.uebersprungen += 1
+            case .fehler: z.fehler += 1
+            }
+        }
+    }
+
+    private var syncKacheln: some View {
+        let z = syncZaehler
+        return HStack(spacing: 8) {
+            SyncKachel(icon: "arrow.down.circle.fill", farbe: .green, zahl: z.neu, label: "Neu")
+            SyncKachel(icon: "arrow.triangle.2.circlepath.circle.fill", farbe: .blue, zahl: z.aktualisiert, label: "Aktualisiert")
+            SyncKachel(icon: "minus.circle.fill", farbe: .orange, zahl: z.uebersprungen, label: "Übersprungen")
+            SyncKachel(icon: "xmark.circle.fill", farbe: .red, zahl: z.fehler, label: "Fehler")
+        }
+    }
+
+    private var syncVerlauf: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(syncEintraege.reversed()) { eintrag in
+                    HStack(spacing: 8) {
+                        Image(systemName: eintrag.status.symbol)
+                            .foregroundStyle(eintrag.status.farbe)
+                        Text(eintrag.name)
+                            .font(.system(.footnote, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text(eintrag.status.kurz)
+                            .font(.caption2)
+                            .foregroundStyle(eintrag.status.farbe)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .padding(8)
+        }
+        .frame(maxHeight: 200)
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// Wandelt eine Sync-Zeile des Python-Cores in einen grafischen Eintrag um.
+    /// Nur eingerückte Datei-Marker (zwei Leerzeichen) werden ausgewertet –
+    /// "[ok] Auto-Login …" (Spalte 0) ist kein Download. Alles andere wird
+    /// ignoriert: minimale, aufgeräumte Anzeige ohne Roh-Text.
+    private func parseSyncZeile(_ zeile: String) -> SyncEintrag? {
+        guard zeile.hasPrefix("  [") else { return nil }
+        let inhalt = String(zeile.dropFirst(3))
+        guard let end = inhalt.firstIndex(of: "]") else { return nil }
+        let marker = String(inhalt[..<end])
+        let rest = String(inhalt[inhalt.index(after: end)...]).trimmingCharacters(in: .whitespaces)
+
+        switch marker {
+        case "ok", "neu":
+            return SyncEintrag(status: .neu, name: syncDateiname(aus: rest, marker: marker))
+        case "version":
+            return SyncEintrag(status: .aktualisiert, name: syncVersionDatei(aus: rest) ?? rest)
+        case "überspringen":
+            var name = rest
+            if let c = rest.range(of: ": ") {
+                name = String(rest[c.upperBound...])
+            }
+            return SyncEintrag(status: .uebersprungen, name: name)
+        case "fehler":
+            return SyncEintrag(status: .fehler, name: rest)
+        default:
+            return nil
+        }
+    }
+
+    /// Dateiname aus "[ok] name (via …)" bzw. "[neu] name -> ziel".
+    private func syncDateiname(aus rest: String, marker: String) -> String {
+        var name = rest
+        if let pfeil = rest.range(of: " ->"), marker == "neu" {
+            name = String(rest[..<pfeil.lowerBound]).trimmingCharacters(in: .whitespaces)
+        } else if let klammer = rest.range(of: " ("), marker == "ok" {
+            name = String(rest[..<klammer.lowerBound])
+        }
+        return name
+    }
+
+    /// Dateiname aus "[version] datei=<Name> pfad=<Pfad>".
+    private func syncVersionDatei(aus rest: String) -> String? {
+        for teil in rest.split(separator: " ") where teil.hasPrefix("datei=") {
+            return String(teil.dropFirst("datei=".count))
+        }
+        return nil
+    }
 
     private var zielText: String {
         fachOrdner().path
@@ -323,11 +456,37 @@ struct FachDetailView: View {
         // Erst Regeln/Plan gespeichert abwarten, dann dieses Fach über die ID synchronisieren -
         // sonst kann der Sync mit den alten Regeln starten.
         let id = fach.id
-        syncZeilen = []
+        syncEintraege = []
         speichern {
             self.model.syncFach(id: id, onLine: { zeile in
-                syncZeilen.append(zeile)
+                if let eintrag = self.parseSyncZeile(zeile) {
+                    self.syncEintraege.append(eintrag)
+                }
             }, completion: { _ in })
         }
+    }
+}
+
+/// Kleine Zähler-Kachel im grafischen Sync-Verlauf („3 Neu“, „1 Fehler“ …).
+private struct SyncKachel: View {
+    let icon: String
+    let farbe: Color
+    let zahl: Int
+    let label: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .foregroundStyle(farbe)
+            Text("\(zahl)")
+                .font(.headline.monospacedDigit())
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

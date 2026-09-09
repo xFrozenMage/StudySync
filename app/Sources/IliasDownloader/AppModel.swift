@@ -34,6 +34,9 @@ final class AppModel: ObservableObject {
     /// Zeitpunkt der letzten Fehlerbenachrichtigung – fürs Rate-Limit im Auto-
     /// Sync (30s-Timer) inkl. manuellem Sync, um Banner-Spam zu vermeiden.
     private var letzteFehlerBenachrichtigung: Date?
+    /// Letzte lesbare "[fehler]"-Zeile des laufenden Syncs (für die Menüleiste).
+    /// Wird bei jedem Sync zurückgesetzt und bei Erfolg gelöscht.
+    private var letzteFehlerZeile: String?
 
     private let tage = [
         "sonntag", "montag", "dienstag", "mittwoch",
@@ -346,6 +349,7 @@ final class AppModel: ObservableObject {
         }
         syncRunning = true
         let fachIds = faecher.map { $0.id }
+        letzteFehlerZeileZuruecksetzen()
         let onZeile: (String) -> Void = { [weak self] zeile in
             onLine(zeile)
             self?.behandeleEngineZeile(zeile)
@@ -382,6 +386,7 @@ final class AppModel: ObservableObject {
             return
         }
         syncRunning = true
+        letzteFehlerZeileZuruecksetzen()
         let onZeile: (String) -> Void = { [weak self] zeile in
             onLine(zeile)
             self?.behandeleEngineZeile(zeile)
@@ -438,6 +443,11 @@ final class AppModel: ObservableObject {
     /// "[version]"-Zeilen sind Silent Updates (nicht eingerückte "[ok]" wie
     /// z. B. der Auto-Login sind KEINE Downloads).
     private func behandeleEngineZeile(_ zeile: String) {
+        if zeile.contains("[fehler]") {
+            // Lesbare Fehlermeldung für die Menüleisten-Anzeige festhalten
+            // (z. B. "[fehler] Download 'Blatt.pdf': Netzwerkfehler").
+            fangeFehlerZeile(zeile)
+        }
         if zeile.hasPrefix("  [version]") {
             var datei = ""
             for teil in zeile.split(separator: " ") where teil.hasPrefix("datei=") {
@@ -458,11 +468,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Vom Sync-Anfang: die letzte Fehlerzeile ist wieder leer.
+    private func letzteFehlerZeileZuruecksetzen() {
+        letzteFehlerZeile = nil
+    }
+
+    /// Merkt sich die letzte lesbare "[fehler]"-Zeile des laufenden Syncs.
+    private func fangeFehlerZeile(_ zeile: String) {
+        guard let end = zeile.firstIndex(of: "]") else { return }
+        let text = String(zeile[zeile.index(after: end)...]).trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty {
+            letzteFehlerZeile = text
+        }
+    }
+
     private func benachrichtigeSync(id: Int?, fehler: String?) {
-        if fehler == nil {
-            AppStatistiken.syncErfolgreich()
-        } else {
+        if let fehler {
+            // Lesbare Meldung für die Menüleiste: die letzte "[fehler]"-Zeile des
+            // Syncs (z.B. "Download 'Blatt.pdf': Netzwerkfehler") ist kürzer und
+            // verständlicher als der volle Engine-Stack. Fallback: erster Fehler-
+            // Zeile aus der Exception, gekürzt auf eine Zeile.
+            let lesbar = letzteFehlerZeile ?? String(fehler.split(whereSeparator: \.isNewline).first.map(String.init) ?? fehler)
+            AppSyncFehler.gemeldet(String(lesbar.prefix(160)))
             AppStatistiken.syncFehlgeschlagen()
+        } else {
+            AppSyncFehler.zuruecksetzen()
+            AppStatistiken.syncErfolgreich()
         }
         let name: String
         if let id, let fach = faecher.first(where: { $0.id == id }) {
