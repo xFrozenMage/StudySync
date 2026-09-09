@@ -22,6 +22,7 @@ struct EinstellungenView: View {
     @State private var hinweisStil: String = "…"
     @State private var stilBanner = true
     @State private var passwortStatus: PasswortStatus = .unbekannt
+    @State private var zeigeBeendenWarnung = false
 
     var body: some View {
         Form {
@@ -121,9 +122,31 @@ struct EinstellungenView: View {
             } footer: {
                 Text("Zeigt die bisherigen Download- und Sync-Zahlen in einem eigenen Fenster.")
             }
+
+            Section {
+                Button(role: .destructive) {
+                    zeigeBeendenWarnung = true
+                } label: {
+                    Label("App beenden", systemImage: "power")
+                }
+                .buttonStyle(.borderedProminent)
+                .alert("App wirklich beenden?", isPresented: $zeigeBeendenWarnung) {
+                    Button("Beenden", role: .destructive) {
+                        AppQuit.erlaubt = true
+                        NSApp.terminate(nil)
+                    }
+                    Button("Abbrechen", role: .cancel) {}
+                } message: {
+                    Text("Die App wird vollständig beendet – danach funktioniert sie nicht mehr: kein Auto-Sync, keine automatischen Aktualisierungen, keine Abgabe-Erinnerungen. Um sie wieder zu nutzen, musst du sie manuell öffnen.")
+                }
+            } header: {
+                Text("Beenden")
+            } footer: {
+                Text("Die App ist als Hintergrund-Dienst gedacht (auch ⌘Q wird abgefangen). Mit diesem Knopf kannst du sie bewusst beenden – etwa vor einer Neuinstallation. Anschließend erscheint kein Menüleisten-Symbol mehr.")
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 420)
+        .frame(width: 460, height: 470)
         .onAppear {
             aktualisiereStil()
             if autoLoginAktiv {

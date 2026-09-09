@@ -159,6 +159,13 @@ enum AppSyncFehler {
     }
 }
 
+/// Erlaubt das ECHTE Beenden über „App beenden“ unten in den Einstellungen.
+/// `applicationShouldTerminate` lässt nur für genau diesen einen Aufruf durch –
+/// ⌘Q und alle anderen Beenden-Wege bleiben weiterhin blockiert.
+enum AppQuit {
+    static var erlaubt = false
+}
+
 extension Notification.Name {
     /// Menüleiste aktualisieren (Icon + Fehlermeldungs-Eintrag), weil ein Sync
     /// erfolgreich war oder fehlgeschlagen ist.

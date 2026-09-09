@@ -162,11 +162,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// unter dem Menüleisten-Symbol weiter. Ein echtes Beenden ist damit nur
     /// noch per `killall IliasDownloader` möglich (z. B. vor Update/Deinstall).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Einzige Ausnahme: der Nutzer hat in den Einstellungen bewusst
+        // „App beenden“ gewählt (mit Warnung). Dann wirklich beenden.
+        if AppQuit.erlaubt {
+            AppQuit.erlaubt = false
+            return .terminateNow
+        }
+        // ⌘Q / sonstige Beenden-Aufrufe: Fenster nur verstecken, App läuft
+        // unter dem Menüleisten-Symbol im Hintergrund weiter.
         NSApp.setActivationPolicy(.accessory)
         hauptFenster?.orderOut(nil)
         Benachrichtigung.senden(
             titel: "IliasDownloader läuft weiter",
-            body: "Die App bleibt im Hintergrund aktiv (Menüleisten-Symbol). Beenden ist nur noch per „killall IliasDownloader“ möglich."
+            body: "Die App bleibt im Hintergrund aktiv. Beenden geht in den Einstellungen ganz unten über „App beenden“."
         )
         return .terminateCancel
     }

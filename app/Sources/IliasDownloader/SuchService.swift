@@ -78,14 +78,40 @@ struct SuchService {
         // anwendbar (z. B. "ß" → "ss"), das würde zum Crash führen.
         // Alle Suchbegriffe müssen vorkommen (AND), wie auch bei der Titelsuche –
         // nur "2026" in einem Treffer reicht sonst für "Klausur 2026".
-        guard woerter.allSatisfy({ text.range(of: $0, options: .caseInsensitive) != nil }),
-              let word = woerter.first,
-              let r = text.range(of: word, options: .caseInsensitive) else { return nil }
-        let from = text.index(r.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
-        let to = text.index(r.upperBound, offsetBy: 40, limitedBy: text.endIndex) ?? text.endIndex
-        return String(text[from..<to])
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard woerter.allSatisfy({ text.range(of: $0, options: .caseInsensitive) != nil }) else { return nil }
+
+        // Jedes Wort bekommt ein Kontext-Fenster von ±40 Zeichen um sein erstes
+        // Vorkommen. Überlappende Fenster werden verschmolzen, so dass das Snippet
+        // auch erklärt, WARUM das Dokument gematcht wurde: stehen alle Begriffe an
+        // einer Stelle, gibt es ein gemeinsames Snippet; liegen sie weit auseinander
+        // (z. B. "Klausur" auf Seite 1, "2026" auf Seite 10), werden die Fenster
+        // mit " … " verkettet statt nur das erste Wort anzuzeigen.
+        let rahmen = 40
+        let fenster: [(start: String.Index, ende: String.Index)] = woerter
+            .compactMap { text.range(of: $0, options: .caseInsensitive) }
+            .map { r in (
+                text.index(r.lowerBound, offsetBy: -rahmen, limitedBy: text.startIndex) ?? text.startIndex,
+                text.index(r.upperBound, offsetBy: rahmen, limitedBy: text.endIndex) ?? text.endIndex
+            ) }
+            .sorted { $0.start < $1.start }
+
+        var verschmolzen: [(start: String.Index, ende: String.Index)] = []
+        for f in fenster {
+            if let letztes = verschmolzen.last, f.start < letztes.ende {
+                verschmolzen[verschmolzen.count - 1].ende = max(letztes.ende, f.ende)
+            } else {
+                verschmolzen.append(f)
+            }
+        }
+
+        let snippet = verschmolzen
+            .map {
+                String(text[$0.start..<$0.ende])
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            .joined(separator: " … ")
+        return String(snippet.prefix(400))
     }
 
     private func istVerzeichnis(_ url: URL) -> Bool {
