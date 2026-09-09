@@ -24,9 +24,12 @@ from autosync import (
     MARKER_DIR,
     STATE,
     WOCHENTAGE,
+    _freigeben,
     _holeAutoLoginDaten,
     _log,
     _marker,
+    _sperre,
+    _warte_takt,
     _write_state,
     offener_slot,
     setze_erledigt,
@@ -73,41 +76,49 @@ def _run_einmal(now: datetime | None = None) -> None:
         marker = _marker(fach["id"])
         if marker.exists() and now.timestamp() - marker.stat().st_mtime < 3600:
             continue  # läuft gerade noch bzw. wurde gerade eben gestartet
-        marker.write_text(now.isoformat())
-        _log(f"Start Sync: {fach['name']} [{key}] (Slot {occ.isoformat(timespec='minutes')})")
-        ok = False
+        if not _sperre(key):
+            # Global belegt (App oder Daemon sync gerade dieses/andere Fächer):
+            # nicht parallel anfassen, im nächsten Loop (30s) erneut versuchen.
+            continue
         try:
-            args = [sys.executable, str(HERE / "run.py"),
-                    "sync", "--faechtner", "--fach-id", str(fach["id"])]
-            stdin_text = None
-            auto = _holeAutoLoginDaten()
-            if auto:
-                user, passwort = auto
-                args += ["--auto-login", "--no-browser"]
-                stdin_text = f"{user}\n{passwort}\n"
-                _log(f"Auto-Login aktiviert (Benutzer {user}) – strikt (kein sichtbarer Browser).")
-            else:
-                # Ohne Auto-Login nie ein sichtbares Browserfenster öffnen (Hintergrund).
-                args += ["--no-browser"]
-            result = subprocess.run(
-                args,
-                cwd=str(HERE),
-                input=stdin_text,
-                capture_output=True,
-                text=True,
-                timeout=3000,
-            )
-            _log((result.stdout or result.stderr)[-2000:])
-            ok = result.returncode == 0
-        except Exception as e:  # noqa: BLE001
-            _log(f"Fehler bei {fach['name']}: {e}")
+            _warte_takt()
+            marker.write_text(now.isoformat())
+            _log(f"Start Sync: {fach['name']} [{key}] (Slot {occ.isoformat(timespec='minutes')})")
+            ok = False
+            try:
+                args = [sys.executable, str(HERE / "run.py"),
+                        "sync", "--faechtner", "--fach-id", str(fach["id"])]
+                stdin_text = None
+                auto = _holeAutoLoginDaten()
+                if auto:
+                    user, passwort = auto
+                    args += ["--auto-login", "--no-browser"]
+                    stdin_text = f"{user}\n{passwort}\n"
+                    _log(f"Auto-Login aktiviert (Benutzer {user}) – strikt (kein sichtbarer Browser).")
+                else:
+                    # Ohne Auto-Login nie ein sichtbares Browserfenster öffnen (Hintergrund).
+                    args += ["--no-browser"]
+                result = subprocess.run(
+                    args,
+                    cwd=str(HERE),
+                    input=stdin_text,
+                    capture_output=True,
+                    text=True,
+                    timeout=3000,
+                )
+                _log((result.stdout or result.stderr)[-2000:])
+                ok = result.returncode == 0
+            except Exception as e:  # noqa: BLE001
+                _log(f"Fehler bei {fach['name']}: {e}")
+            finally:
+                marker.unlink(missing_ok=True)
+                if ok:
+                    # Nur bei Erfolg den Slot als erledigt markieren – sonst wird der
+                    # Sync beim nächsten Lauf erneut versucht (stabil bei Netz/503).
+                    setze_erledigt(state, fach["id"], occ)
+                    _write_state(state)
         finally:
-            marker.unlink(missing_ok=True)
-            if ok:
-                # Nur bei Erfolg den Slot als erledigt markieren – sonst wird der
-                # Sync beim nächsten Lauf erneut versucht (stabil bei Netz/503).
-                setze_erledigt(state, fach["id"], occ)
-                _write_state(state)
+            _freigeben()
 
 
 def naechster_termin(now: datetime | None = None) -> datetime | None:

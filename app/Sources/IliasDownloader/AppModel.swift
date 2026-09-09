@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UserNotifications
+import Darwin
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -595,6 +596,80 @@ final class AppModel: ObservableObject {
         return Date().timeIntervalSince1970 - mtime < 3600
     }
 
+    // MARK: - Globaler Sync-Mutex + 30s-Takt (geteilt mit dem Python-Daemon)
+    //
+    // Damit es NIE zwei Syncs gleichzeitig gibt – egal ob die App oder der
+    // Daemon zuschlägt – wird ein globaler Lock (logs/.sync_lock) per atomarem
+    // O_EXCL erzeugt. Solange er liegt, darf niemand einen weiteren Sync
+    // starten. Zusätzlich hält eine Pacing-Datei den jüngsten Sync-Start fest;
+    // sie garantiert, dass zwischen zwei Fächern (auch App↔Daemon) mindestens
+    // 30 Sekunden liegen. Nach einem Absturz verfällt der Lock nach 15 min.
+    private static let syncLockVeraltetSeit = 900.0
+    private static let syncTaktSekunden = 30.0
+    private static let syncLockDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f
+    }()
+
+    private var syncLockPfad: URL {
+        engine.projectDir.appendingPathComponent("logs/.sync_lock")
+    }
+    private var syncPacePfad: URL {
+        engine.projectDir.appendingPathComponent("logs/.autosync_pace.json")
+    }
+
+    private func sperreSync(fachId: Int) -> Bool {
+        let pfad = syncLockPfad
+        for _ in 0..<2 {
+            if FileManager.default.fileExists(atPath: pfad.path) {
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: pfad.path),
+                   let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970,
+                   Date().timeIntervalSince1970 - mtime < Self.syncLockVeraltetSeit {
+                    return false
+                }
+                try? FileManager.default.removeItem(at: pfad)
+            }
+            let fd = open(pfad.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            if fd >= 0 {
+                let inhalt = "{\"pid\":\(ProcessInfo.processInfo.processIdentifier)," +
+                             "\"fach\":\(fachId),\n" +
+                             "\"start\":\"\(Self.syncLockDateFormatter.string(from: Date()))\"}\n"
+                let data = Data(inhalt.utf8)
+                _ = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
+                close(fd)
+                return true
+            }
+            if errno == EEXIST { return false }
+        }
+        return false
+    }
+
+    private func freigabeSync() {
+        try? FileManager.default.removeItem(at: syncLockPfad)
+    }
+
+    /// Unter gehaltenem Lock: warten bis mindestens 30s seit dem letzten
+    /// Sync-Start vergangen sind, dann den eigenen Start eintragen.
+    private func warteTakt() async {
+        while true {
+            var rest = 0.0
+            if let data = try? Data(contentsOf: syncPacePfad),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+               let letzterStr = obj["letzter_start"],
+               let letzter = Self.syncLockDateFormatter.date(from: letzterStr) {
+                rest = Self.syncTaktSekunden - Date().timeIntervalSince(letzter)
+            }
+            if rest <= 0 { break }
+            try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000))
+        }
+        let obj = ["letzter_start": Self.syncLockDateFormatter.string(from: Date())]
+        if let data = try? JSONSerialization.data(withJSONObject: obj) {
+            try? data.write(to: syncPacePfad, options: .atomic)
+        }
+    }
+
     private func pruefeAutomatik() {
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         leseAutoState()
@@ -612,24 +687,33 @@ final class AppModel: ObservableObject {
             return nil
         }
         guard let kandidat = kandidaten.first else { return }
+        // Globaler Sync-Mutex (App + Daemon teilen ihn): belegt → nächster
+        // Timer-Durchlauf (30s) versucht es erneut. So starten nie zwei Fächer
+        // gleichzeitig, egal wer sie anpackt.
+        guard sperreSync(fachId: kandidat.fach.id) else { return }
         autoLaeuft = true
         autoState[String(kandidat.fach.id)] = erledigtKey(kandidat.occ)
         schreibeAutoState()
-        syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
-            guard let self else { return }
-            self.autoLaeuft = false
-            if fehler != nil {
-                // Sync fehlgeschlagen (Netz, Session, Crash): Markierung zurücknehmen,
-                // damit das Fach beim nächsten Timer-Durchlauf erneut versucht wird.
-                // Kein sofortiger Neuaufruf – sonst Endlos-Spam solange der Fehler besteht.
-                self.leseAutoState()
-                self.autoState.removeValue(forKey: String(kandidat.fach.id))
-                self.schreibeAutoState()
-                return
-            }
-            // Nur bei Erfolg direkt das nächste fällige Fach abarbeiten.
-            self.pruefeAutomatik()
-        })
+        Task { @MainActor in
+            // 30s-Abstand zum letzten Sync-Start (anderer Prozess/anderes Fach).
+            await warteTakt()
+            syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
+                guard let self else { return }
+                self.autoLaeuft = false
+                self.freigabeSync()
+                if fehler != nil {
+                    // Sync fehlgeschlagen (Netz, Session, Crash): Markierung zurücknehmen,
+                    // damit das Fach beim nächsten Timer-Durchlauf erneut versucht wird.
+                    // Kein sofortiger Neuaufruf – sonst Endlos-Spam solange der Fehler besteht.
+                    self.leseAutoState()
+                    self.autoState.removeValue(forKey: String(kandidat.fach.id))
+                    self.schreibeAutoState()
+                    return
+                }
+                // Nur bei Erfolg direkt das nächste fällige Fach abarbeiten.
+                self.pruefeAutomatik()
+            })
+        }
     }
 
     func aktualisiereAutoInfo() {

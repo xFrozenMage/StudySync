@@ -54,6 +54,8 @@ class DaemonTest(unittest.TestCase):
                  mock.patch.object(daemon, "STATE", state_path), \
                  mock.patch.object(amod, "STATE", state_path), \
                  mock.patch.object(amod, "MARKER_DIR", Path(d.name)), \
+                 mock.patch.object(amod, "SYNC_LOCK", Path(d.name) / ".sync_lock"), \
+                 mock.patch.object(amod, "SYNC_PACE", Path(d.name) / ".autosync_pace.json"), \
                  mock.patch.object(amod, "LOG", Path(d.name) / "autosync.log"), \
                  mock.patch.object(daemon.subprocess, "run") as run:
                 daemon._run_einmal(datetime(2026, 9, 6, 12, 0))
@@ -73,6 +75,8 @@ class DaemonTest(unittest.TestCase):
                  mock.patch.object(daemon, "STATE", state_path), \
                  mock.patch.object(amod, "STATE", state_path), \
                  mock.patch.object(amod, "MARKER_DIR", Path(d.name)), \
+                 mock.patch.object(amod, "SYNC_LOCK", Path(d.name) / ".sync_lock"), \
+                 mock.patch.object(amod, "SYNC_PACE", Path(d.name) / ".autosync_pace.json"), \
                  mock.patch.object(amod, "LOG", Path(d.name) / "autosync.log"), \
                  mock.patch.object(daemon, "_holeAutoLoginDaten", return_value=None), \
                  mock.patch.object(daemon.subprocess, "run") as run:
