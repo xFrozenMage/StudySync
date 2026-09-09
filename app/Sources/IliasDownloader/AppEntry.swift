@@ -220,7 +220,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             completionHandler()
             return
         }
-        Benachrichtigung.notifikationAbgeschlossen(response.notification.request.identifier)
+        // „Vorschau“ ist nur Anschauen: Die Benachrichtigung bleibt als offen
+        // erhalten (sie wird still wieder zugestellt), damit der Nutzer danach
+        // noch über Hinzufügen/Bearbeiten/Löschen entscheiden kann.
+        if response.actionIdentifier != "VORSCHAU" {
+            Benachrichtigung.notifikationAbgeschlossen(response.notification.request.identifier)
+        }
         Benachrichtigung.actionHandler?(response)
         completionHandler()
     }

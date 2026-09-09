@@ -116,14 +116,15 @@ enum Benachrichtigung {
         }
     }
 
-    /// Kategorie mit "Hinzufügen"/"Bearbeiten"/"Löschen" für Abgabetermin-Vorschläge.
+    /// Kategorie mit "Vorschau"/"Hinzufügen"/"Bearbeiten"/"Löschen" für Abgabetermin-Vorschläge.
     static func registriereKategorien() {
+        let vorschau = UNNotificationAction(identifier: "VORSCHAU", title: "Vorschau")
         let hinzufuegen = UNNotificationAction(identifier: "HINZUFUEGEN", title: "Hinzufügen")
         let bearbeiten = UNNotificationAction(identifier: "BEARBEITEN", title: "Bearbeiten")
         let loeschen = UNNotificationAction(identifier: "LOESCHEN", title: "Löschen", options: [.destructive])
         let kategorie = UNNotificationCategory(
             identifier: "ABGABEN",
-            actions: [hinzufuegen, bearbeiten, loeschen],
+            actions: [vorschau, hinzufuegen, bearbeiten, loeschen],
             intentIdentifiers: [],
             options: [.customDismissAction]
         )

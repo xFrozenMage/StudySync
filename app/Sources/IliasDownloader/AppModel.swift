@@ -109,6 +109,11 @@ final class AppModel: ObservableObject {
             bearbeiteReminder(fachId: fachId, quelle: quelle)
         case "LOESCHEN":
             speicher.markiereVerworfen(fachId: fachId, quelle: quelle)
+        case "VORSCHAU":
+            let datei = fachOrdner(fachId: fachId)
+                .appendingPathComponent("Uebungen")
+                .appendingPathComponent(quelle)
+            VorschauFenster.shared.zeige(datei: datei)
         default:
             break
         }
