@@ -186,4 +186,6 @@ extension Notification.Name {
     static let syncStatusGeaendert = Notification.Name("de.iliasdownloader.syncStatusGeaendert")
     /// config.json wurde importiert → Fachliste und Ordner-Überwachung neu laden.
     static let configImportiert = Notification.Name("de.iliasdownloader.configImportiert")
+    /// Git-Prüfung abgeschlossen → Menüleiste aktualisieren (Update-Eintrag/Icon).
+    static let updateStatusGeaendert = Notification.Name("de.iliasdownloader.updateStatusGeaendert")
 }

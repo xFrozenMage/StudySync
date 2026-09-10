@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var infoLetzterSync: NSMenuItem?
     private var infoFaecher: NSMenuItem?
     private var infoFehler: NSMenuItem?
+    private var updateMenuItem: NSMenuItem?
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
     private var statistikFenster: NSWindow?
@@ -43,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self?.model.reloadAll()
             }
         }
+        NotificationCenter.default.addObserver(forName: .updateStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.aktualisiereStatus()
+            }
+        }
+        // Git-Prüfung beim Start: zeigt ggf. ein Update im Menüleisten-Menü an.
+        AppUpdate.shared.pruefe()
         if !AppEinstellungen.erststartErledigt {
             zeigeWillkommensfenster()
         }
@@ -200,6 +208,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         infoLetzterSync = NSMenuItem(title: model.letzterSyncInfo, action: nil, keyEquivalent: "")
         infoFaecher = NSMenuItem(title: fachZeile, action: nil, keyEquivalent: "")
         infoFehler = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        // Update-Eintrag (nur sichtbar, wenn origin/main neue Commits hat).
+        updateMenuItem = NSMenuItem(title: "", action: #selector(fuehreUpdateAus), keyEquivalent: "")
+        updateMenuItem?.target = self
+        updateMenuItem?.isHidden = true
+        menue.addItem(updateMenuItem ?? NSMenuItem())
         menue.addItem(infoFehler ?? NSMenuItem())
         menue.addItem(infoAutoSync ?? NSMenuItem())
         menue.addItem(infoLetzterSync ?? NSMenuItem())
@@ -227,14 +240,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         infoAutoSync?.title = model.autoSyncInfo
         infoLetzterSync?.title = model.letzterSyncInfo
         infoFaecher?.title = fachZeile
+        AppUpdate.shared.pruefe()
         aktualisiereStatus()
     }
 
-    /// Icon + Fehler-Eintrag an den letzten Sync-Status anpassen. Wird beim
-    /// Menü-Öffnen und über die `.syncStatusGeaendert`-Notification aufgerufen.
+    /// Icon + Fehler-/Update-Eintrag an den letzten Status anpassen. Wird beim
+    /// Menü-Öffnen und über die Notifications (`.syncStatusGeaendert`,
+    /// `.updateStatusGeaendert`) aufgerufen.
     private func aktualisiereStatus() {
         aktualisiereIcon()
         aktualisiereFehlerMenue()
+        aktualisiereUpdateMenue()
     }
 
     private func aktualisiereIcon() {
@@ -246,6 +262,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             button.image = rot
             button.image?.isTemplate = false
             button.toolTip = AppSyncFehler.meldung
+        } else if AppUpdate.shared.verfuegbar,
+                  let meldung = AppUpdate.shared.meldung,
+                  let gruen = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
+                                      accessibilityDescription: "Update verfügbar")?
+                      .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.systemGreen])) {
+            // Git-Meldung direkt im Menüleisten-Icon (Tooltip) anzeigen.
+            button.image = gruen
+            button.image?.isTemplate = false
+            button.toolTip = "Update verfügbar: \(meldung)"
         } else {
             let bild = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
                                accessibilityDescription: "IliasDownloader")
@@ -271,12 +296,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    /// „Neues Feld“ im Menü – nur sichtbar, wenn ein App-Update vorliegt.
+    /// Zeigt die Git-Meldung und startet auf Klick Update + Neustart.
+    private func aktualisiereUpdateMenue() {
+        guard let updateMenuItem else { return }
+        let appUpdate = AppUpdate.shared
+        guard appUpdate.verfuegbar, let meldung = appUpdate.meldung, !meldung.isEmpty else {
+            updateMenuItem.isHidden = true
+            return
+        }
+        updateMenuItem.isHidden = false
+        let commits = appUpdate.anzahlNeueCommits
+        let text = "Update verfügbar: „\(meldung)“ (\(commits) \(commits == 1 ? "Commit" : "Commits"))"
+        let attr = NSMutableAttributedString(string: text)
+        attr.addAttribute(.foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: text.count))
+        updateMenuItem.attributedTitle = attr
+    }
+
     // MARK: - Menü-Aktionen
 
     @objc private func appOeffnen() {
         NSApp.setActivationPolicy(.regular)
         hauptFenster?.makeKeyAndOrderFront(nil)
         NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
+
+    /// Klick auf „Update verfügbar …“: Bestätigen, dann Pull + Build + Neustart.
+    @objc private func fuehreUpdateAus() {
+        let alert = NSAlert()
+        alert.messageText = "App-Update installieren?"
+        alert.informativeText = "Die App zieht die neuesten Commits aus dem Git-Repository, baut sich neu und startet sich danach selbst neu. Offene Änderungen in den Einstellungen gehen dabei verloren."
+        alert.addButton(withTitle: "Jetzt aktualisieren")
+        alert.addButton(withTitle: "Abbrechen")
+        if alert.runModal() == .alertFirstButtonReturn {
+            Benachrichtigung.senden(
+                titel: "Update läuft",
+                body: "IliasDownloader wird aktualisiert und neu gestartet …"
+            )
+            AppUpdate.shared.ladeHerunterUndStarteNeu()
+        }
     }
 
     // MARK: - Benachrichtigungen
