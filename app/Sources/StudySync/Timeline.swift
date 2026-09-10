@@ -58,7 +58,7 @@ struct TimelineWoche: Identifiable {
     }
 }
 
-enum TimelineKategorie {
+enum TimelineKategorie: Hashable {
     case uebung, folie, sonstiges
 
     var ordnerName: String {
@@ -76,6 +76,13 @@ enum TimelineKategorie {
         case .sonstiges: return "Sonstiges"
         }
     }
+}
+
+/// Identifiziert einen ausklappbaren Knoten (Woche + Kategorie) – es kann
+/// immer nur ein Fächer gleichzeitig geöffnet sein.
+struct TimelineKnotenID: Hashable {
+    let woche: Int
+    let kategorie: TimelineKategorie
 }
 
 /// Baut aus dem Fach-Zielordner die Wochen-Struktur der Semester-Historie.
@@ -260,6 +267,8 @@ struct TimelineBaum: View {
     let wochen: [TimelineWoche]
     let sucheText: String
 
+    @State private var expandedKnoten: TimelineKnotenID? = nil
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .top) {
@@ -324,7 +333,7 @@ struct TimelineBaum: View {
                     .padding(.vertical, 16)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche, sucheText: sucheText)
+                    TimelineZeile(woche: woche, sucheText: sucheText, expandedKnoten: $expandedKnoten)
                 }
                 HStack(spacing: 0) {
                     Spacer().frame(width: 90)
@@ -351,17 +360,13 @@ private struct TimelineKopf: View {
 private struct TimelineZeile: View {
     let woche: TimelineWoche
     let sucheText: String
-    
+
+    @Binding var expandedKnoten: TimelineKnotenID?
+
     @State private var isHovered = false
-    @State private var expU = false
-    @State private var expF = false
-    @State private var expS = false
-    
+
     var isExpanded: Bool {
-        if expU { return true }
-        if expF { return true }
-        if expS { return true }
-        return false
+        expandedKnoten != nil
     }
 
     var body: some View {
@@ -383,11 +388,11 @@ private struct TimelineZeile: View {
                     .frame(width: 80, alignment: .trailing)
                     .padding(.trailing, 10)
 
-                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, isExpanded: $expU)
+                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, isExpanded: knotenBinding(.uebung))
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, isExpanded: $expF)
+                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, isExpanded: knotenBinding(.folie))
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, isExpanded: $expS)
+                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, isExpanded: knotenBinding(.sonstiges))
                     .frame(maxWidth: .infinity)
             }
             .frame(height: 48)
@@ -403,6 +408,20 @@ private struct TimelineZeile: View {
             .opacity(woche.hatTreffer(suche: sucheText) ? 1.0 : 0.2)
             .zIndex(isExpanded ? 1000 : (isHovered ? 100 : 0))
         }
+    }
+
+    private func knotenBinding(_ kategorie: TimelineKategorie) -> Binding<Bool> {
+        let id = TimelineKnotenID(woche: woche.id, kategorie: kategorie)
+        return Binding(
+            get: { expandedKnoten == id },
+            set: { neu in
+                if neu {
+                    expandedKnoten = id
+                } else if expandedKnoten == id {
+                    expandedKnoten = nil
+                }
+            }
+        )
     }
 
     private var wocheDatumText: String {
