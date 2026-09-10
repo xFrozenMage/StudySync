@@ -45,6 +45,7 @@ struct FachDetailView: View {
     @State private var zeigeSuchPopover = false
     @State private var zeigeEntfernenDialog = false
     @State private var planSpeicherTimer: Timer?
+    @State private var timelineWochen: [TimelineWoche] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -168,6 +169,9 @@ struct FachDetailView: View {
                             }
                         }
                     }
+                    abschnitt("Semester-Historie") {
+                        TimelinePanel(wochen: timelineWochen)
+                    }
                 }
                 .padding(20)
             }
@@ -175,17 +179,24 @@ struct FachDetailView: View {
         .padding(20)
         .onAppear {
             uebernehmeNeu(fach)
+            ladeTimeline()
         }
         .onChange(of: fach) { _, neuerFach in
             // Solange ungespeichert, NICHT übernehmen (siehe ungespeichert).
             guard !edit.ungespeichert else { return }
             uebernehmeNeu(neuerFach)
+            ladeTimeline()
         }
         .onChange(of: edit.folieWoerter) { _, _ in markiereDirty() }
         .onChange(of: edit.uebungWoerter) { _, _ in markiereDirty() }
         .onChange(of: edit.ausschlussWoerter) { _, _ in markiereDirty() }
         .onChange(of: edit.abgabeWoerter) { _, _ in markiereDirty() }
         .onChange(of: edit.plan) { _, _ in markiereDirty() }
+        .onChange(of: model.syncRunning) { _, laeuft in
+            if !laeuft {
+                ladeTimeline()
+            }
+        }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 _ = url.startAccessingSecurityScopedResource()
@@ -476,6 +487,18 @@ struct FachDetailView: View {
                     self.syncEintraege.append(eintrag)
                 }
             }, completion: { _ in })
+        }
+    }
+
+    /// Baut die Semester-Historie aus dem Fach-Zielordner neu auf (Hintergrund-Scan).
+    private func ladeTimeline() {
+        let fach = self.fach
+        let engine = self.model.engine
+        Task.detached(priority: .utility) {
+            let wochen = TimelineScanner.scan(fach: fach, engine: engine)
+            await MainActor.run {
+                self.timelineWochen = wochen
+            }
         }
     }
 }
