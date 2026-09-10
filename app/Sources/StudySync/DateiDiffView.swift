@@ -22,7 +22,7 @@ enum DiffEintrag: Identifiable {
 
 enum DiffEngine {
 
-    static func extrahiereZeilen(_ url: URL, limit: Int = 1500) -> [String] {
+    static func extrahiereZeilen(_ url: URL, limit: Int = 1200) -> [String] {
         guard let doc = PDFDocument(url: url) else { return [] }
         var zeilen: [String] = []
         for i in 0..<doc.pageCount {
@@ -36,10 +36,12 @@ enum DiffEngine {
     }
 
     static func diff(alt: [String], neu: [String]) -> [DiffEintrag] {
-        let limit = 1500
+        let limit = 1200
         let a = Array(alt.prefix(limit))
         let b = Array(neu.prefix(limit))
-        let ops = lcsOps(a, b) { normalisiert($0) == normalisiert($1) }
+        let an = a.map { normalisiert($0) }
+        let bn = b.map { normalisiert($0) }
+        let ops = lcsOps(a, an, b, bn, { $0 == $1 })
 
         var ergebnis: [DiffEintrag] = []
         var blockAlt: [String] = []
@@ -89,7 +91,21 @@ enum DiffEngine {
         let neuText = blockNeu.joined(separator: "\n")
         let altWorte = altText.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).map(String.init)
         let neuWorte = neuText.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).map(String.init)
-        let ops = lcsOps(altWorte, neuWorte) { $0.lowercased() == $1.lowercased() }
+
+        if altWorte.count + neuWorte.count > 4000 {
+            var segmente: [DiffSegment] = []
+            for zeile in blockAlt {
+                segmente.append(DiffSegment(text: zeile, kategorie: .entfernt))
+            }
+            for zeile in blockNeu {
+                segmente.append(DiffSegment(text: zeile, kategorie: .hinzugefuegt))
+            }
+            return .block(segmente)
+        }
+
+        let al = altWorte.map { $0.lowercased() }
+        let nl = neuWorte.map { $0.lowercased() }
+        let ops = lcsOps(altWorte, al, neuWorte, nl, { $0 == $1 })
         var segmente: [DiffSegment] = []
         for op in ops {
             switch op.typ {
@@ -117,13 +133,13 @@ enum DiffEngine {
         let neu: String?
     }
 
-    private static func lcsOps(_ a: [String], _ b: [String], _ gleich: (String, String) -> Bool) -> [Op] {
+    private static func lcsOps(_ a: [String], _ an: [String], _ b: [String], _ bn: [String], _ gleich: (String, String) -> Bool) -> [Op] {
         let n = a.count
         let m = b.count
         var dp = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
         for i in stride(from: n - 1, through: 0, by: -1) {
             for j in stride(from: m - 1, through: 0, by: -1) {
-                if gleich(a[i], b[j]) {
+                if gleich(an[i], bn[j]) {
                     dp[i][j] = dp[i + 1][j + 1] + 1
                 } else {
                     dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
@@ -134,7 +150,7 @@ enum DiffEngine {
         var i = 0
         var j = 0
         while i < n && j < m {
-            if gleich(a[i], b[j]) {
+            if gleich(an[i], bn[j]) {
                 ops.append(Op(typ: .gleich, alt: a[i], neu: nil))
                 i += 1
                 j += 1
@@ -170,7 +186,10 @@ struct TimelineDiffView: View {
     private var backups: [URL] { datei.backups }
 
     private var vergleichsTitel: String {
-        "Aktuelle Version  ↔  \(versionsLabel(backups[zielIndex].lastPathComponent))"
+        guard backups.isEmpty == false, backups.indices.contains(zielIndex) else {
+            return "Keine frühere Version vorhanden"
+        }
+        return "Aktuelle Version  ↔  \(versionsLabel(backups[zielIndex].lastPathComponent))"
     }
 
     var body: some View {
