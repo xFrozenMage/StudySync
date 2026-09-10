@@ -152,10 +152,10 @@ class WebSession:
     def download(self, rel_path: str, dest: Path) -> str:
         """Lädt eine Datei herunter und schreibt sie nach dest.
 
-        Rückgabe: Status von versions.ersetze_mit_version:
-          "eigene"/"update"/"unveraendert"/"neu" – siehe dort. Eine vom
-          Nutzer selbst platzierte Datei (kein Cache-Eintrag) wird nicht
-          überschrieben.
+        Rückgabe: (Status, geschriebener Pfad) von versions.ersetze_mit_version –
+        "update"/"unveraendert"/"neu"/"parallel", siehe dort. Eine vom Nutzer
+        selbst platzierte Datei bleibt unangetastet; der neue Inhalt landet
+        dann als „<Name> (N)“ daneben.
         """
         self._throttle(0.8)
         rel_path = rel_path.split("?")[0]
@@ -264,24 +264,27 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
         folder, _, name = rel.rpartition("/")
         dest = sorter.final_dest(folder, name)
         try:
-            status = session.download(rel, dest)
+            status, ziel = session.download(rel, dest)
         except Exception as e:
             fehler += 1
             print(f"  [fehler] {name}: {e}")
             continue
-        if status == "update":
+        if status == "parallel":
             neu += 1
             if on_file:
-                on_file(name, "version", dest)
-            print(f"  [version] datei={dest.name} pfad={dest}")
-        elif status in ("eigene", "unveraendert"):
+                on_file(name, "neu", ziel)
+            rel_ziel = ziel.relative_to(target_root) if ziel.is_relative_to(target_root) else ziel
+            print(f"  [neu] {rel_ziel} (eigene Datei {dest.name} belegt den Namen)")
+        elif status == "update":
+            neu += 1
+            if on_file:
+                on_file(name, "version", ziel)
+            print(f"  [version] datei={ziel.name} pfad={ziel}")
+        elif status == "unveraendert":
             skip += 1
             if on_file:
                 on_file(name, "skip", dest)
-            if status == "eigene":
-                print(f"  [überspringen] eigene Datei nicht überschrieben: {name}")
-            else:
-                print(f"  [überspringen] unverändert: {name}")
+            print(f"  [überspringen] unverändert: {name}")
         else:
             neu += 1
             if on_file:

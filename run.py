@@ -625,28 +625,27 @@ def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) 
     Zeile für die App (Notification „Blatt wurde aktualisiert“) ausgegeben.
     Eine am Ziel bereits liegende Datei, die NIE vom Sync geladen wurde
     (kein Cache-Eintrag, also vom Nutzer selbst platziert), wird NICHT
-    überschrieben.
+    überschrieben: Der Sync legt seine Version stattdessen als
+    „<Name> (N).pdf“ daneben ab.
     """
     if not pruefe_version:
-        # Auch ohne Version-Kontrolle nur selbst geladene Dateien ersetzen:
-        # eine am Ziel liegende eigene Datei darf nicht überschrieben werden.
+        # Nur selbst geladene Dateien ersetzen. Eine am Ziel liegende eigene
+        # Datei (kein Cache-Eintrag) wird nicht überschrieben: Der Sync legt
+        # seine Version als "Name (N)" daneben ab.
         if dest.is_file() and not versions.ist_sync_eigentum(dest):
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-            print(f"  [überspringen] eigene Datei nicht überschrieben: {dest.name}", flush=True)
+            status, ziel = versions.ersetze_mit_version(tmp, dest)
+            print(f"  [ok] {ziel.name} (eigene Datei {dest.name} belegt den Namen)", flush=True)
             return
         os.replace(tmp, dest)
         print(message, flush=True)
         return
-    status = versions.ersetze_mit_version(tmp, dest)
+    status, ziel = versions.ersetze_mit_version(tmp, dest)
     if status == "update":
         # Kein zusätzliches "[ok]"-Print: Die App zählt Downloads an den
         # eingerückten "[neu]"/"[ok]"-Zeilen und Updates an "[version]".
-        print(f"  [version] datei={dest.name} pfad={dest}", flush=True)
-    elif status == "eigene":
-        print(f"  [überspringen] eigene Datei nicht überschrieben: {dest.name}", flush=True)
+        print(f"  [version] datei={ziel.name} pfad={ziel}", flush=True)
+    elif status == "parallel":
+        print(f"  [ok] {ziel.name} (eigene Datei {dest.name} belegt den Namen)", flush=True)
     elif status == "unveraendert":
         print(f"  [überspringen] unverändert: {dest.name}", flush=True)
     else:

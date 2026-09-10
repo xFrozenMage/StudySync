@@ -87,9 +87,10 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
               versuche: int = 3) -> str:
     """Lädt eine PDF und legt sie unter dest ab.
 
-    Rückgabe: Status von versions.ersetze_mit_version:
-      "eigene"/"update"/"unveraendert"/"neu" – siehe dort. Eine vom Nutzer
-      selbst platzierte Datei (kein Cache-Eintrag) wird nicht überschrieben.
+    Rückgabe: (Status, geschriebener Pfad) von versions.ersetze_mit_version –
+    "update"/"unveraendert"/"neu"/"parallel", siehe dort. Eine vom Nutzer
+    selbst platzierte Datei bleibt unangetastet; der neue Inhalt landet dann
+    als „<Name> (N)“ daneben.
     """
     req = urllib.request.Request(url, method="GET")
     req.add_header("User-Agent", "StudySync/0.1")
@@ -132,23 +133,26 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     for folder, name, url in pdfs:
         dest = sorter.final_dest(folder, name)
         try:
-            status = _download(url, referer=link, dest=dest)
+            status, ziel = _download(url, referer=link, dest=dest)
         except Exception as e:
             print(f"  [fehler] {name}: {e}")
             continue
-        if status == "update":
+        if status == "parallel":
             neu += 1
             if on_file:
-                on_file(name, "version", dest)
-            print(f"  [version] datei={dest.name} pfad={dest}")
-        elif status in ("eigene", "unveraendert"):
+                on_file(name, "neu", ziel)
+            rel_ziel = ziel.relative_to(target_root) if ziel.is_relative_to(target_root) else ziel
+            print(f"  [neu] {rel_ziel} (eigene Datei {dest.name} belegt den Namen)")
+        elif status == "update":
+            neu += 1
+            if on_file:
+                on_file(name, "version", ziel)
+            print(f"  [version] datei={ziel.name} pfad={ziel}")
+        elif status == "unveraendert":
             skip += 1
             if on_file:
                 on_file(name, "skip", dest)
-            if status == "eigene":
-                print(f"  [überspringen] eigene Datei nicht überschrieben: {name}")
-            else:
-                print(f"  [überspringen] unverändert: {name}")
+            print(f"  [überspringen] unverändert: {name}")
         else:
             neu += 1
             if on_file:

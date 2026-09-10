@@ -271,9 +271,10 @@ Standard-Zielordner: `downloads/` (änderbar über `download_dir` in `config.jso
 
 Selbst platzierte Dateien in den Zielordnern (z. B. eigene Dateien in den
 Wochen-Ordnern) werden vom Sync nie überschrieben: Er aktualisiert nur
-Dateien, die er selbst zuvor geladen hat (erkennbar am Hash-Cache). Eine
-eigene Datei, deren Name einer ILIAS-Datei entspricht, wird übergangen
-(Ausgabe „[überspringen] eigene Datei nicht überschrieben“).
+Dateien, die er selbst zuvor geladen hat (erkennbar am Hash-Cache). Legst du
+selbst eine Datei ab, deren Name einer ILIAS-Datei entspricht, bleibt deine
+Datei unangetastet und der Sync legt die geladene Version als
+„`<Name> (1)`“ daneben ab (Ausgabe „`[ok] … (eigene Datei … belegt den Namen)`“).
 
 ---
 

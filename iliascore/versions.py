@@ -10,8 +10,9 @@ gleichem Dateinamen, gilt die Datei als aktualisiert:
 - Der Aufrufer erhält einen Status-String („update“/„neu“/„unveraendert“) und
   kann so die „Blatt wurde aktualisiert“-Meldung an die App geben.
 - Liegt am Ziel bereits eine Datei, die NIE vom Sync geladen wurde (kein
-  Cache-Eintrag, also vom Nutzer selbst platziert), wird sie NICHT
-  überschrieben – der Aufrufer erhält „eigene“.
+  Cache-Eintrag, also vom Nutzer selbst platziert), bleibt sie unangetastet.
+  Der neue Inhalt wird stattdessen als „<Name> (N)<Suffix>“ daneben abgelegt –
+  der Aufrufer erhält „parallel“.
 
 Zugriffe sind thread-sicher (Downloads laufen in mehreren Threads); die
 Cache-Datei wird atomar geschrieben (Temp + os.replace).
@@ -194,7 +195,22 @@ def sichere_vorgaenger(pdf: Path) -> None:
         pass
 
 
-def ersetze_mit_version(tmp: Path, dest: Path) -> str:
+def parallel_pfad(dest: Path) -> Path:
+    """Nächster „<Name> (<N>)<Suffix>“-Zielpfad neben einer belegten Datei.
+
+    Existierende Kandidaten werden übersprungen, sofern sie NICHT vom Sync
+    selbst abgelegt wurden (kein Hash-Cache-Eintrag) – so entsteht keine
+    zweite Kopie, wenn die ILIAS-Version bereits am „(<N>)“-Pfad liegt.
+    """
+    n = 1
+    while True:
+        kandidat = dest.with_name(f"{dest.stem} ({n}){dest.suffix}")
+        if not kandidat.is_file() or ist_sync_eigentum(kandidat):
+            return kandidat
+        n += 1
+
+
+def ersetze_mit_version(tmp: Path, dest: Path) -> tuple[str, Path]:
     """Ersetzt dest atomar durch tmp mit Silent-Update-Erkennung.
 
     Ablauf:
@@ -203,26 +219,31 @@ def ersetze_mit_version(tmp: Path, dest: Path) -> str:
     3. Im Update-Fall die alte Version als „<Name>.v<N>.pdf“ sichern.
     4. Atomar ersetzen (os.replace).
 
-    Rückgabe (Status-String):
-      "eigene"       – dest existiert bereits, hat aber KEINEN Eintrag im
-                       Hash-Cache: Die Datei wurde nie vom Sync geladen und
-                       stammt damit vom Nutzer selbst. Sie wird NICHT
-                       überschrieben (tmp wird verworfen).
-      "update"       – Inhalt geändert; alte Version als v<N>-Backup
-                       gesichert und dest ersetzt.
+    Rückgabe: (Status, tatsächlich geschriebener Pfad).
+      "update"       – Inhalt geändert; dest ersetzt, alte Version als
+                       v<N>-Backup gesichert.
       "unveraendert" – dest existierte bereits mit identischem Inhalt.
       "neu"          – dest wurde neu erstellt.
+      "parallel"     – Unter dest liegt eine vom Nutzer selbst platzierte
+                       Datei (kein Cache-Eintrag): Sie bleibt unangetastet.
+                       Der neue Inhalt wird als „<Name> (N)<Suffix>“ daneben
+                       abgelegt (und als Sync-Eigentum registriert, damit er
+                       bei späteren Läufen aktualisiert statt dupliziert wird).
     """
-    schluessel = hash_schluessel(dest)
-    cache = holen()
     if dest.is_file() and not ist_sync_eigentum(dest):
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        return "eigene"
+        ziel = parallel_pfad(dest)
+        if ist_sync_eigentum(ziel):
+            return _ersetze_sync_eigentum(tmp, ziel), ziel
+        os.replace(tmp, ziel)
+        registriere_aktualisierung(holen(), hash_schluessel(ziel), datei_sha256(ziel))
+        return "parallel", ziel
+    return _ersetze_sync_eigentum(tmp, dest), dest
+
+
+def _ersetze_sync_eigentum(tmp: Path, dest: Path) -> str:
+    """Ersetzt eine vom Sync verwaltete Datei (Update-Erkennung)."""
     neuer_hash = datei_sha256(tmp)
-    geaendert = registriere_aktualisierung(cache, schluessel, neuer_hash)
+    geaendert = registriere_aktualisierung(holen(), hash_schluessel(dest), neuer_hash)
     vorher = dest.is_file()
     if geaendert and vorher:
         sichere_vorgaenger(dest)

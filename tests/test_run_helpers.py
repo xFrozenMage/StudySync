@@ -55,10 +55,12 @@ class RunHelpersTest(unittest.TestCase):
             tmp.write_bytes(b"%PDF-ilias")
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 run._finish_download(tmp, dest, "[ok] test.txt", False)
-            # Selbst platzierte Datei (kein Sync-Eigentum) bleibt unangetastet
+            # Eigene Datei bleibt unangetastet, ILIAS-Version liegt als "(1)" daneben
             self.assertEqual(dest.read_bytes(), b"eigene daten")
+            parallel = Path(d, "test (1).txt")
+            self.assertEqual(parallel.read_bytes(), b"%PDF-ilias")
             self.assertFalse(tmp.exists())
-            self.assertIn("eigene Datei nicht überschrieben", out.getvalue())
+            self.assertIn("belegt den Namen", out.getvalue())
 
     def test_finish_download_ersetzt_sync_eigentum(self):
         import contextlib
