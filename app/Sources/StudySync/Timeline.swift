@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import Foundation
 import PDFKit
 import SwiftUI
@@ -229,74 +228,6 @@ enum TimelineScanner {
 
 // MARK: - Views
 
-/// Gemeinsamer Zustand der Knoten: Pin + Hover je Tag (Spalten-Woche).
-/// Liegt auf TimelineBaum-Ebene, damit die Karten vom Knoten entkoppelt als
-/// frei schwebendes Overlay gezeichnet werden können (kein Clipping, kein
-/// Layout-Einfluss) und das Deck beim Hovern über die Karten offen bleibt.
-final class TimelineDeckZustand: ObservableObject {
-    struct Knoten {
-        var pin = false
-        var hover = false
-    }
-
-    @Published private(set) var knoten: [Int: Knoten] = [:]
-    private var ausblendTimer: Timer?
-
-    func istOffen(_ id: Int) -> Bool {
-        guard let k = knoten[id] else { return false }
-        return k.pin || k.hover
-    }
-
-    func istHover(_ id: Int) -> Bool {
-        knoten[id]?.hover ?? false
-    }
-
-    func setzePin(_ wert: Bool, id: Int) {
-        var k = knoten[id] ?? Knoten()
-        k.pin = wert
-        knoten[id] = k
-    }
-
-    /// Hover mit kurzem Delay ausblenden (0,15 s), damit der Übergang
-    /// Knoten ↔ Deck beim Maus-Verlassen nicht flackert.
-    func setzeHover(_ wert: Bool, id: Int) {
-        if wert {
-            ausblendTimer?.invalidate()
-            var k = knoten[id] ?? Knoten()
-            k.hover = true
-            knoten[id] = k
-        } else {
-            planeAusblendung(id: id)
-        }
-    }
-
-    private func planeAusblendung(id: Int) {
-        ausblendTimer?.invalidate()
-        ausblendTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                var k = self?.knoten[id] ?? Knoten()
-                k.hover = false
-                self?.knoten[id] = k
-            }
-        }
-    }
-}
-
-/// Ein Knoten meldet seine Bildschirmposition + Offen-Status an das Panel,
-/// damit dort die Karten exakt darüber positioniert werden können.
-private struct TimelineDeckAnker: Identifiable, Equatable {
-    let id: Int
-    let offen: Bool
-    let bounds: Anchor<CGRect>
-}
-
-private struct TimelineDeckAnkerKey: PreferenceKey {
-    static var defaultValue: [TimelineDeckAnker] = []
-    static func reduce(value: inout [TimelineDeckAnker], nextValue: () -> [TimelineDeckAnker]) {
-        value.append(contentsOf: nextValue())
-    }
-}
-
 /// Ausklappbarer Abschnitt „Semester-Historie“ (in der Fachansicht ganz unten).
 struct TimelinePanel: View {
     let wochen: [TimelineWoche]
@@ -313,40 +244,10 @@ struct TimelinePanel: View {
 }
 
 /// Wurzel-Knoten + drei Spalten, darunter eine Zeile pro Kalenderwoche.
-/// Die Karten-Deck übernehmen die Knoten NICHT selbst – offene Decks werden
-/// hier in einem Overlay exakt über dem Knoten positioniert. Dadurch schwebt
-/// das Deck über allen Zeilen und wird von keiner Zelle/Zeile beschnitten.
 struct TimelineBaum: View {
     let wochen: [TimelineWoche]
-    @StateObject private var zustand = TimelineDeckZustand()
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
-                inhalt
-            }
-            .overlayPreferenceValue(TimelineDeckAnkerKey.self) { anker in
-                ForEach(anker) { a in
-                    if a.offen {
-                        let rect = geo[a.bounds]
-                        // Die Karten liegen als Schwebe-Overlay auf Panel-Ebene:
-                        // Zentriert auf dem Knoten-Mittelpunkt zeichnet das Deck die
-                        // Karten (per internem Offset) genau darüber – ohne dass eine
-                        // Zeile/Zelle das Deck beschneiden oder Layout-Positionen verändern könnte.
-                        KartenDeck(
-                            dateien: dateien(fuer: a.id),
-                            externHover: { an in zustand.setzeHover(an, id: a.id) }
-                        )
-                        .position(x: rect.midX, y: rect.midY)
-                        .zIndex(100)
-                    }
-                }
-            }
-        }
-        .frame(minHeight: 40)
-    }
-
-    private var inhalt: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Wurzel-Knoten (reine Optik, macht nichts)
             Circle()
@@ -385,24 +286,12 @@ struct TimelineBaum: View {
                     .padding(.vertical, 8)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche, zustand: zustand)
+                    TimelineZeile(woche: woche)
                 }
             }
         }
         .padding(.top, 6)
         .padding(.bottom, 8)
-    }
-
-    /// Knoten-ID → Dateien der Kategorie (id = woche.id * 10 + Spalte).
-    private func dateien(fuer id: Int) -> [TimelineDatei] {
-        let wocheId = id / 10
-        let spalte = id % 10
-        guard let woche = wochen.first(where: { $0.id == wocheId }) else { return [] }
-        switch spalte {
-        case 0: return woche.uebungen
-        case 1: return woche.folien
-        default: return woche.sonstiges
-        }
     }
 }
 
@@ -421,16 +310,18 @@ private struct TimelineKopf: View {
 /// Eine Wochen-Zeile: drei Spalten-Knoten + kleines Wochen-Datum darunter.
 private struct TimelineZeile: View {
     let woche: TimelineWoche
-    @ObservedObject var zustand: TimelineDeckZustand
+    /// Hebt die ganze Zeile bei sichtbarem Karten-Deck über Nachbar-Zeilen,
+    /// damit das Deck (das nach oben ragt) nicht von der Zeile darüber verdeckt wird.
+    @State private var deckAktiv = false
 
     var body: some View {
         VStack(spacing: 2) {
             HStack(spacing: 0) {
-                TimelineKnoten(id: woche.id * 10, dateien: woche.uebungen, farbe: .green, leer: woche.istLeer, zustand: zustand)
+                TimelineKnoten(dateien: woche.uebungen, farbe: .green, leer: woche.istLeer, deckAktiv: $deckAktiv)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(id: woche.id * 10 + 1, dateien: woche.folien, farbe: .blue, leer: woche.istLeer, zustand: zustand)
+                TimelineKnoten(dateien: woche.folien, farbe: .blue, leer: woche.istLeer, deckAktiv: $deckAktiv)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(id: woche.id * 10 + 2, dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer, zustand: zustand)
+                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer, deckAktiv: $deckAktiv)
                     .frame(maxWidth: .infinity)
             }
 
@@ -439,6 +330,7 @@ private struct TimelineZeile: View {
                 .foregroundStyle(woche.istLeer ? Color.secondary.opacity(0.6) : Color.secondary)
         }
         .frame(height: 46)
+        .zIndex(deckAktiv ? 1 : 0)
     }
 
     private var wocheDatumText: String {
@@ -446,40 +338,58 @@ private struct TimelineZeile: View {
     }
 }
 
-/// Ein Knoten einer Spalte: durchgehende Linie + Punkt. Bei Dateien meldet er
-/// seine Position ans Panel (Preference), dort wird das Karten-Deck gezeichnet.
-/// Ein Linksklick pinnt das Deck an; ein Update (Silent Update) färbt den
-/// Knoten orange und versieht ihn mit einem kleinen Icon.
+/// Ein Knoten einer Spalte: durchgehende Linie + Punkt. Bei Dateien zeigt er
+/// beim Hovern ein Karten-Deck darüber; ein Linksklick pinnt das Deck an,
+/// sodass es offen bleibt. Ein Update (Silent Update) färbt den Knoten orange
+/// und versieht ihn mit einem kleinen Icon.
 private struct TimelineKnoten: View {
-    let id: Int
     let dateien: [TimelineDatei]
     let farbe: Color
     let leer: Bool
-    @ObservedObject var zustand: TimelineDeckZustand
+    @Binding var deckAktiv: Bool
+
+    @State private var isHovering = false
+    @State private var isPinned = false
+    /// Verzögerte Deck-Ausblendung, damit der Übergang Knoten ↔ Deck beim
+    /// Entfernen der Maus nicht ein einzelnes Frame lang aufklappt.
+    @State private var ausblendTask: DispatchWorkItem?
 
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
-    private var deckOffen: Bool { !dateien.isEmpty && zustand.istOffen(id) }
-    private var isHovering: Bool { zustand.istHover(id) }
+    private var deckZeigen: Bool { !dateien.isEmpty && (isHovering || isPinned) }
 
     var body: some View {
-        knotenGrafig
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard !dateien.isEmpty else { return }
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                    zustand.setzePin(
-                        !(zustand.knoten[id]?.pin == true),
-                        id: id
-                    )
+        ZStack {
+            // Knoten aus Linie + Punkt – nur AUF DIESEM Bereich wirkt der Pin-Klick.
+            knotenGrafig
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !dateien.isEmpty else { return }
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                        isPinned.toggle()
+                    }
                 }
+
+            // Karten-Deck über dem Knoten (ohne Layout-Einfluss auf das Raster).
+            // Der vertikale Sitz (Unterkante am Knoten-Punkt) übernimmt das Deck selbst.
+            if deckZeigen {
+                KartenDeck(dateien: dateien, externHover: halteDeck(value:))
+                    .transition(.opacity)
+                    .zIndex(100)
             }
-            .onHover { an in zustand.setzeHover(an, id: id) }
-            .frame(height: 40)
-            .anchorPreference(key: TimelineDeckAnkerKey.self, value: .bounds) { bounds in
-                [TimelineDeckAnker(id: id, offen: deckOffen, bounds: bounds)]
+        }
+        .frame(height: 40)
+        .onHover { an in
+            if an {
+                ausblendTask?.cancel()
+                isHovering = true
+            } else {
+                planeAusblendung()
             }
-            .help(leer ? "In dieser Woche nichts hochgeladen" : "")
+        }
+        .onChange(of: deckZeigen) { _, _ in deckAktiv = deckZeigen }
+        .zIndex(deckZeigen ? 2 : 0)
+        .help(leer ? "In dieser Woche nichts hochgeladen" : "")
     }
 
     @ViewBuilder
@@ -520,6 +430,24 @@ private struct TimelineKnoten: View {
                 .scaleEffect(scaled ? 1.35 : 1.0)
                 .animation(.spring(response: 0.2, dampingFraction: 0.7), value: scaled)
         }
+    }
+
+    /// Hält das Deck offen, solange der Mauszeiger über den Karten liegt
+    /// (die Karten liegen außerhalb der Knoten-Hover-Fläche).
+    private func halteDeck(value an: Bool) {
+        if an {
+            ausblendTask?.cancel()
+            isHovering = true
+        } else {
+            planeAusblendung()
+        }
+    }
+
+    private func planeAusblendung() {
+        ausblendTask?.cancel()
+        let w = DispatchWorkItem { isHovering = false }
+        ausblendTask = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
     }
 }
 
