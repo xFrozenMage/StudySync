@@ -10,8 +10,11 @@ struct TimelineDatei: Identifiable {
     let url: URL
     let kategorie: TimelineKategorie
     let datum: Date
-    let aktualisiert: Bool
-    
+    /// Frühere Versionen dieser Datei („<Name>.v<N>.pdf“), neueste zuerst.
+    let backups: [URL]
+
+    var aktualisiert: Bool { backups.isEmpty == false }
+
     var istNeu: Bool {
         Date().timeIntervalSince(datum) < 86400
     }
@@ -175,7 +178,7 @@ enum TimelineScanner {
         guard fm.fileExists(atPath: ordner.path, isDirectory: &isDir), isDir.boolValue else { return [] }
 
         var gefunden: [URL] = []
-        var originalenMitBackup: Set<String> = []
+        var backupsByStem: [String: [URL]] = [:]
         guard let enumerator = fm.enumerator(
             at: ordner,
             includingPropertiesForKeys: [.isRegularFileKey],
@@ -185,8 +188,8 @@ enum TimelineScanner {
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
             let name = url.lastPathComponent
             if istBackupDatei(name) {
-                if let original = originalName(name) {
-                    originalenMitBackup.insert(original)
+                if let stem = originalName(name) {
+                    backupsByStem[stem, default: []].append(url)
                 }
                 continue
             }
@@ -198,13 +201,16 @@ enum TimelineScanner {
             let name = url.lastPathComponent
             if name.isEmpty { return nil }
             if name == ".DS_Store" { return nil }
+            let stem = (name as NSString).deletingPathExtension
+            let backups = (backupsByStem[stem] ?? [])
+                .sorted { versionNummer($0.lastPathComponent) > versionNummer($1.lastPathComponent) }
             return TimelineDatei(
                 id: url,
                 name: name,
                 url: url,
                 kategorie: kategorie,
                 datum: dateiDatum(url),
-                aktualisiert: originalenMitBackup.contains(name)
+                backups: backups
             )
         }
     }
@@ -216,6 +222,11 @@ enum TimelineScanner {
     private static func originalName(_ name: String) -> String? {
         guard let treffer = name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) else { return nil }
         return String(name[..<treffer.lowerBound])
+    }
+
+    private static func versionNummer(_ name: String) -> Int {
+        guard let treffer = name.range(of: #"v\d+"#, options: .regularExpression) else { return 0 }
+        return Int(name[treffer].dropFirst()) ?? 0
     }
 
     private static func dateiDatum(_ url: URL) -> Date {
@@ -689,6 +700,7 @@ private struct TimelineDateiKarte: View {
     let isFocused: Bool
 
     @State private var thumbnail: NSImage? = nil
+    @State private var zeigtDiff = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -738,6 +750,32 @@ private struct TimelineDateiKarte: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
         )
+        .overlay(alignment: .topTrailing) {
+            if datei.aktualisiert {
+                Button {
+                    zeigtDiff = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.left.arrow.right.square")
+                            .font(.system(size: 8, weight: .semibold))
+                        Text("Änderungen")
+                            .font(.system(size: 8.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.9))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+                .padding(.trailing, 4)
+                .help("Datei wurde aktualisiert – Klick: Änderungen anzeigen")
+            }
+        }
+        .sheet(isPresented: $zeigtDiff) {
+            TimelineDiffView(datei: datei)
+        }
         .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
         .onDrag { NSItemProvider(object: datei.url as NSURL) }
         .onTapGesture {
@@ -746,6 +784,11 @@ private struct TimelineDateiKarte: View {
         .contextMenu {
             Button("Öffnen") {
                 NSWorkspace.shared.open(datei.url)
+            }
+            if datei.aktualisiert {
+                Button("Änderungen anzeigen") {
+                    zeigtDiff = true
+                }
             }
             Button("Im Finder zeigen") {
                 NSWorkspace.shared.activateFileViewerSelecting([datei.url])
