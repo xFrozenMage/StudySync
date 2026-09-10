@@ -38,6 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self?.aktualisiereStatus()
             }
         }
+        NotificationCenter.default.addObserver(forName: .configImportiert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.model.reloadAll()
+            }
+        }
         if !AppEinstellungen.erststartErledigt {
             zeigeWillkommensfenster()
         }

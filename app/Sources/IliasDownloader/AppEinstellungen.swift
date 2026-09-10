@@ -83,6 +83,20 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "autoLoginBenutzer") }
     }
 
+    /// Kalender-ID der Erinnerungen-Liste, in der bestätigte Abgabe-Termine
+    /// angelegt werden. nil = Systemstandard (bzw. bisheriges Verhalten:
+    /// „Uni Aufgaben“ falls vorhanden).
+    static var erinnerungenListeId: String? {
+        get { defaults.string(forKey: "erinnerungenListeId") }
+        set {
+            if let v = newValue, !v.isEmpty {
+                defaults.set(v, forKey: "erinnerungenListeId")
+            } else {
+                defaults.removeObject(forKey: "erinnerungenListeId")
+            }
+        }
+    }
+
     /// True, wenn Benutzer + gespeichertes Passwort für den Auto-Login bereitstehen.
     static var autoLoginVerfuegbar: Bool {
         guard autoLoginAktiv, !autoLoginBenutzer.isEmpty else { return false }
@@ -170,4 +184,6 @@ extension Notification.Name {
     /// Menüleiste aktualisieren (Icon + Fehlermeldungs-Eintrag), weil ein Sync
     /// erfolgreich war oder fehlgeschlagen ist.
     static let syncStatusGeaendert = Notification.Name("de.iliasdownloader.syncStatusGeaendert")
+    /// config.json wurde importiert → Fachliste und Ordner-Überwachung neu laden.
+    static let configImportiert = Notification.Name("de.iliasdownloader.configImportiert")
 }

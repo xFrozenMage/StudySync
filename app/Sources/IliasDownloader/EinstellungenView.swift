@@ -1,5 +1,6 @@
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 import UserNotifications
 
 /// Status des im Schlüsselbund hinterlegten Auto-Login-Passworts.
@@ -8,6 +9,13 @@ enum PasswortStatus: Equatable {
     case gespeichert(benutzer: String)
     case nichtGespeichert
     case fehler
+}
+
+/// Rückmeldung nach Config-Import/-Export (als Alert angezeigt).
+private struct ConfigHinweis: Identifiable {
+    let id = UUID()
+    let text: String
+    let fehler: Bool
 }
 
 /// Einstellungen-Fenster (erreichbar über „IliasDownloader → Einstellungen…“).
@@ -23,8 +31,39 @@ struct EinstellungenView: View {
     @State private var stilBanner = true
     @State private var passwortStatus: PasswortStatus = .unbekannt
     @State private var zeigeBeendenWarnung = false
+    @State private var configHinweis: ConfigHinweis?
+    @State private var erinnerungsListen: [(id: String, titel: String)] = []
+    @State private var erinnerungsListeId = AppEinstellungen.erinnerungenListeId ?? ""
 
     var body: some View {
+        TabView {
+            allgemeinTab
+                .tabItem { Label("Allgemein", systemImage: "gearshape") }
+                .tag(1)
+            benachrichtigungenTab
+                .tabItem { Label("Benachrichtigungen", systemImage: "bell") }
+                .tag(2)
+            hintergrundTab
+                .tabItem { Label("Hintergrund", systemImage: "play.circle") }
+                .tag(3)
+            konfigurationTab
+                .tabItem { Label("Konfiguration", systemImage: "slider.horizontal.3") }
+                .tag(4)
+        }
+        .frame(width: 460, height: 500)
+        .onAppear {
+            aktualisiereStil()
+            ladeErinnerungsListen()
+            if autoLoginAktiv {
+                pruefePasswortStatus()
+            }
+        }
+    }
+
+    // MARK: - Tabs
+
+    /// Tab „Allgemein“: Benachrichtigungs-Grundeinstellungen + Auto-Sync-Schalter.
+    private var allgemeinTab: some View {
         Form {
             Section {
                 Toggle("Abgabetermine vorschlagen", isOn: $abgabenVorschlaege)
@@ -38,7 +77,49 @@ struct EinstellungenView: View {
             } footer: {
                 Text("Vorschläge erscheinen nur für Abgaben, die du noch nicht erledigt hast.")
             }
+        }
+        .formStyle(.grouped)
+    }
 
+    /// Tab „Benachrichtigungen“: Hinweisstil + Ziel-Liste für Erinnerungen.
+    private var benachrichtigungenTab: some View {
+        Form {
+            Section {
+                LabeledContent("Hinweisstil", value: hinweisStil)
+                Button("Systemeinstellungen öffnen (Hinweisstil)") {
+                    oeffneHinweisStilEinstellungen()
+                }
+            } header: {
+                Text("Benachrichtigungen")
+            } footer: {
+                Text("„Dauerhaft“ hält den Vorschlag stehen, bis du reagierst – wie beim Wecker. Das lässt sich nur in den macOS-Systemeinstellungen umstellen; unsere App nimmt den Rest automatisch vor.")
+            }
+
+            Section {
+                Picker("Erinnerungs-Liste", selection: $erinnerungsListeId) {
+                    Text("Standard (System wählt)").tag("")
+                    ForEach(erinnerungsListen, id: \.id) { liste in
+                        Text(liste.titel).tag(liste.id)
+                    }
+                }
+                .onChange(of: erinnerungsListeId) { neue in
+                    AppEinstellungen.erinnerungenListeId = neue.isEmpty ? nil : neue
+                }
+                .onAppear { ladeErinnerungsListen() }
+            } header: {
+                Text("Erinnerungs-Liste")
+            } footer: {
+                Text(erinnerungsListen.isEmpty
+                     ? "Keine Listen gefunden – bitte den „Erinnerungen“-Zugriff unter Systemeinstellungen → Datenschutz & Sicherheit → Erinnerungen erlauben."
+                     : "Bestätigte Abgabe-Termine werden in dieser Liste der Erinnerungen-App angelegt. „Standard“ nutzt weiterhin „Uni Aufgaben“, falls vorhanden – sonst die Standardliste des Systems.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    /// Tab „Hintergrund“: Login-Item + Auto-Login für abgelaufene Sessions.
+    private var hintergrundTab: some View {
+        Form {
             Section {
                 Toggle("Beim Anmelden im Hintergrund starten", isOn: $beimAnmeldenStarten)
                     .onChange(of: beimAnmeldenStarten) { AppEinstellungen.beimAnmeldenStarten = $0 }
@@ -99,16 +180,37 @@ struct EinstellungenView: View {
             } footer: {
                 Text("Wenn die Session im ILIAS abläuft, meldet sich die App automatisch mit deinen gespeicherten Zugangsdaten an – ohne Browser zu öffnen. Das Passwort liegt nur im Apple Schlüsselbund und wird beim Reparieren nie im Klartext geloggt.")
             }
+        }
+        .formStyle(.grouped)
+    }
 
+    /// Tab „Konfiguration“: Config-Transfer, Statistik und Beenden.
+    private var konfigurationTab: some View {
+        Form {
             Section {
-                LabeledContent("Hinweisstil", value: hinweisStil)
-                Button("Systemeinstellungen öffnen (Hinweisstil)") {
-                    oeffneHinweisStilEinstellungen()
+                HStack(spacing: 8) {
+                    Button {
+                        exportiereConfig()
+                    } label: {
+                        Label("Config exportieren", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        importiereConfig()
+                    } label: {
+                        Label("Config importieren…", systemImage: "square.and.arrow.down")
+                    }
+                }
+                .alert(item: $configHinweis) { hinweis in
+                    Alert(
+                        title: Text(hinweis.fehler ? "Config abgelehnt" : "Config übernommen"),
+                        message: Text(hinweis.text),
+                        dismissButton: .default(Text("OK"))
+                    )
                 }
             } header: {
-                Text("Benachrichtigungen")
+                Text("Konfiguration")
             } footer: {
-                Text("„Dauerhaft“ hält den Vorschlag stehen, bis du reagierst – wie beim Wecker. Das lässt sich nur in den macOS-Systemeinstellungen umstellen; unsere app nimmt den Rest automatisch vor.")
+                Text("Export speichert deine config.json (Fächer, Stichworte, Sync-Zeitplan) als „ilias-config.json“ in den Downloads-Ordner. Import übernimmt eine solche Datei wieder – ungültige Dateien werden abgelehnt.")
             }
 
             Section {
@@ -146,13 +248,6 @@ struct EinstellungenView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 470)
-        .onAppear {
-            aktualisiereStil()
-            if autoLoginAktiv {
-                pruefePasswortStatus()
-            }
-        }
     }
 
     /// Erklärtext zum Login-Item – orientiert sich am SCHALTER-Zustand, damit
@@ -236,5 +331,78 @@ struct EinstellungenView: View {
 
     private func oeffneHinweisStilEinstellungen() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+    }
+
+    /// Lädt die verfügbaren Erinnerungs-Listen; eine gewählte Liste, die in der
+    /// Zwischenzeit gelöscht wurde, wird dabei still auf „Standard“ zurückgesetzt.
+    private func ladeErinnerungsListen() {
+        erinnerungsListen = ErinnerungenStore.shared.verfuegbareListen()
+        if !erinnerungsListeId.isEmpty,
+           !erinnerungsListen.contains(where: { $0.id == erinnerungsListeId }) {
+            erinnerungsListeId = ""
+            AppEinstellungen.erinnerungenListeId = nil
+        }
+    }
+
+    /// Kopiert config.json als „ilias-config.json“ in den Downloads-Ordner.
+    private func exportiereConfig() {
+        let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
+        guard FileManager.default.fileExists(atPath: engine.configUrl.path) else {
+            configHinweis = ConfigHinweis(
+                text: "Keine config.json gefunden (unter „\(engine.configUrl.path)“).",
+                fehler: true
+            )
+            return
+        }
+        guard let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+            configHinweis = ConfigHinweis(text: "Downloads-Ordner wurde nicht gefunden.", fehler: true)
+            return
+        }
+        do {
+            let ziel = downloads.appendingPathComponent("ilias-config.json")
+            try Data(contentsOf: engine.configUrl).write(to: ziel, options: .atomic)
+            configHinweis = ConfigHinweis(
+                text: "Deine Config wurde nach „\(ziel.path)“ exportiert.\nDu kannst sie dort kopieren oder zum Teilen nutzen.",
+                fehler: false
+            )
+        } catch {
+            configHinweis = ConfigHinweis(
+                text: "Export fehlgeschlagen: \(error.localizedDescription)",
+                fehler: true
+            )
+        }
+    }
+
+    /// Lässt eine Config-Datei auswählen, prüft sie und übernimmt sie als config.json.
+    private func importiereConfig() {
+        let panel = NSOpenPanel()
+        panel.title = "Config-Datei auswählen"
+        panel.message = "Wähle eine exportierte ilias-config.json"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        NSApp.activate(ignoringOtherApps: true)
+        panel.runModal()
+
+        guard panel.url != nil else { return } // Abgebrochen
+        guard let url = panel.url else { return }
+        let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
+        do {
+            let data = try Data(contentsOf: url)
+            // Validierung: Muss gültiges JSON UND eine vollständige Konfiguration
+            // sein (alle Pflichtfelder des Konfig-Schemas) – sonst ablehnen.
+            _ = try JSONDecoder().decode(Konfig.self, from: data)
+            try data.write(to: engine.configUrl, options: .atomic)
+            NotificationCenter.default.post(name: .configImportiert, object: nil)
+            configHinweis = ConfigHinweis(
+                text: "Config aus „\(url.lastPathComponent)“ wurde übernommen.\nDie Fachliste wird neu geladen und das Fenster wird aktualisiert.",
+                fehler: false
+            )
+        } catch {
+            configHinweis = ConfigHinweis(
+                text: "Die Datei „\(url.lastPathComponent)“ ist keine gültige IliasDownloader-Config und wurde abgelehnt.\n\(error.localizedDescription)",
+                fehler: true
+            )
+        }
     }
 }

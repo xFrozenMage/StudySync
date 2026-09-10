@@ -24,6 +24,32 @@ final class ErinnerungenStore {
         }
     }
 
+    /// Ziel-Liste für neue Erinnerungen: Erst die in den Einstellungen gewählte
+    /// Liste (falls vorhanden), sonst die bisherige Vorliebe „Uni Aufgaben“,
+    /// sonst die System-Standardliste. Nur im Notfall die erste verfügbare.
+    private func zielKalender() -> EKCalendar? {
+        let alle = store.calendars(for: .reminder)
+        if let id = AppEinstellungen.erinnerungenListeId,
+           alle.contains(where: { $0.calendarIdentifier == id }) {
+            return store.calendar(withIdentifier: id)
+        }
+        if let uni = alle.first(where: { $0.title.caseInsensitiveCompare("Uni Aufgaben") == .orderedSame }) {
+            return uni
+        }
+        if let standard = store.defaultCalendarForNewReminders() {
+            return standard
+        }
+        return alle.first
+    }
+
+    /// Alle Erinnerungs-Listen (Kalender), sortiert nach Titel – für die
+    /// Listen-Auswahl in den Einstellungen.
+    func verfuegbareListen() -> [(id: String, titel: String)] {
+        store.calendars(for: .reminder)
+            .map { ($0.calendarIdentifier, $0.title) }
+            .sorted { $0.titel.localizedCaseInsensitiveCompare($1.titel) == .orderedAscending }
+    }
+
     func bestaetige(termin: Abgabetermin, fachName: String, hinweisDatum: String) {
         let status = EKEventStore.authorizationStatus(for: .reminder)
         Benachrichtigung.logg("Erinnerung anlegen: authStatus=\(status.rawValue) termin=\(termin.titel)")
@@ -49,13 +75,8 @@ final class ErinnerungenStore {
                     // Fälligkeits-Alarm, damit macOS zur Abgabezeit einen Systemalarm auslöst.
                     er.addAlarm(EKAlarm(absoluteDate: d))
                 }
-                if let calendar = self.store.calendars(for: .reminder)
-                    .first(where: { $0.title.caseInsensitiveCompare("Uni Aufgaben") == .orderedSame }) {
-                    er.calendar = calendar
-                } else if let calendar = self.store.defaultCalendarForNewReminders() {
-                    er.calendar = calendar
-                } else {
-                    er.calendar = self.store.calendars(for: .reminder).first
+                if let kalender = self.zielKalender() {
+                    er.calendar = kalender
                 }
                 do {
                     try self.store.save(er, commit: true)
