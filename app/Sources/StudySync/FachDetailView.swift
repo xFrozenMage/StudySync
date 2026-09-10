@@ -170,7 +170,7 @@ struct FachDetailView: View {
                         }
                     }
                     abschnitt("Semester-Historie") {
-                        TimelinePanel(wochen: timelineWochen)
+                        TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
                     }
                 }
                 .padding(20)

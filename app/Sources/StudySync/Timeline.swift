@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import PDFKit
+import QuickLook
 
 /// Eine Datei im Semester-Verlauf: einsortiert in eine der drei Kategorien.
 struct TimelineDatei: Identifiable {
@@ -8,29 +9,38 @@ struct TimelineDatei: Identifiable {
     let name: String
     let url: URL
     let kategorie: TimelineKategorie
-    /// Erstellungszeit der Datei auf der Platte (= Downloadzeit).
     let datum: Date
-    /// true = neben der Datei existiert ein .v<N>-Backup (Silent Update).
     let aktualisiert: Bool
+    
+    var istNeu: Bool {
+        Date().timeIntervalSince(datum) < 86400
+    }
 }
 
 /// Eine Woche im Semester-Verlauf (ISO-Kalenderwoche).
 struct TimelineWoche: Identifiable {
-    /// Stabiler Bezeichner: ISO-Jahr * 100 + Kalenderwoche (z. B. 202541).
     let id: Int
-    /// Montag dieser Woche (Anzeige-Datum, chronologische Sortierung).
     let montag: Date
 
     var uebungen: [TimelineDatei] = []
     var folien: [TimelineDatei] = []
     var sonstiges: [TimelineDatei] = []
     
-    /// Gibt an, wie viele Wochen seit dem letzten Eintrag vergangen sind (Standard 1).
     var abstandZurVorwoche: Int = 1
+    var istAktuelleWoche: Bool = false
 
     var wochenNummer: Int { id % 100 }
-    var istLeer: Bool { uebungen.isEmpty && folien.isEmpty && sonstiges.isEmpty }
-    var hatUpdate: Bool { (uebungen + folien + sonstiges).contains { $0.aktualisiert } }
+    
+    var istLeer: Bool {
+        if uebungen.isEmpty == false { return false }
+        if folien.isEmpty == false { return false }
+        if sonstiges.isEmpty == false { return false }
+        return true
+    }
+    
+    var hatUpdate: Bool {
+        (uebungen + folien + sonstiges).contains { $0.aktualisiert }
+    }
 
     func dateien(_ kategorie: TimelineKategorie) -> [TimelineDatei] {
         switch kategorie {
@@ -39,9 +49,15 @@ struct TimelineWoche: Identifiable {
         case .sonstiges: return sonstiges
         }
     }
+    
+    func hatTreffer(suche: String) -> Bool {
+        if suche.isEmpty { return true }
+        let lower = suche.lowercased()
+        let alle = uebungen + folien + sonstiges
+        return alle.contains { $0.name.lowercased().contains(lower) }
+    }
 }
 
-/// Kategorien im Fach-Zielordner, wie der Python-Core sie anlegt.
 enum TimelineKategorie {
     case uebung, folie, sonstiges
 
@@ -100,19 +116,24 @@ enum TimelineScanner {
         
         wochen.sort { $0.id < $1.id }
         
-        // Berechne den Abstand zur jeweiligen Vorwoche für den Zeit-Sprung-Indikator
-        for i in 1..<wochen.count {
-            let diffDays = kalender.dateComponents([.day], from: wochen[i-1].montag, to: wochen[i].montag).day ?? 7
-            wochen[i].abstandZurVorwoche = max(1, diffDays / 7)
+        let jetztId = wochenId(Date(), kalender: kalender)
+        
+        for i in 0..<wochen.count {
+            wochen[i].istAktuelleWoche = (wochen[i].id == jetztId)
+        }
+        
+        if wochen.count > 1 {
+            for i in 1..<wochen.count {
+                let diffDays = kalender.dateComponents([.day], from: wochen[i-1].montag, to: wochen[i].montag).day ?? 7
+                wochen[i].abstandZurVorwoche = max(1, diffDays / 7)
+            }
         }
 
         return wochen
     }
 
-    // MARK: - Interne Helfer
-
     private static func fachOrdner(fach: Fach, engine: EngineClient) -> URL {
-        if let pfad = fach.pfad, !pfad.isEmpty {
+        if let pfad = fach.pfad, pfad.isEmpty == false {
             return URL(fileURLWithPath: pfad)
         }
         let base: URL
@@ -168,7 +189,8 @@ enum TimelineScanner {
 
         return gefunden.compactMap { url in
             let name = url.lastPathComponent
-            guard !name.isEmpty, name != ".DS_Store" else { return nil }
+            if name.isEmpty { return nil }
+            if name == ".DS_Store" { return nil }
             return TimelineDatei(
                 id: url,
                 name: name,
@@ -181,7 +203,7 @@ enum TimelineScanner {
     }
 
     private static func istBackupDatei(_ name: String) -> Bool {
-        name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) != nil
+        name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) == nil ? false : true
     }
 
     private static func originalName(_ name: String) -> String? {
@@ -216,27 +238,24 @@ enum TimelineScanner {
 
 // MARK: - Views
 
-/// Anzeige der Semester-Historie (in der Fachansicht ganz unten).
 struct TimelinePanel: View {
     let wochen: [TimelineWoche]
+    var sucheText: String = ""
+    @State private var aufgeklappt = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline)
-                Text("· Links: öffnen · Rechts: Menü")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            TimelineBaum(wochen: wochen)
+        DisclosureGroup(isExpanded: $aufgeklappt) {
+            TimelineBaum(wochen: wochen, sucheText: sucheText)
+        } label: {
+            Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
+                .font(.subheadline)
         }
     }
 }
 
-/// Wurzel-Knoten + drei Spalten, darunter eine Zeile pro Kalenderwoche.
 struct TimelineBaum: View {
     let wochen: [TimelineWoche]
+    let sucheText: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -250,7 +269,7 @@ struct TimelineBaum: View {
                     }
                     .padding(.bottom, 8)
 
-                    if !wochen.isEmpty {
+                    if wochen.isEmpty == false {
                         HStack(spacing: 0) {
                             Spacer().frame(width: 90)
                             Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
@@ -269,7 +288,6 @@ struct TimelineBaum: View {
                     let wurzelX = mitteX
 
                     ZStack {
-                        // Linien als Gradienten in die jeweilige Spaltenfarbe
                         Path { p in
                             p.move(to: CGPoint(x: wurzelX, y: 3))
                             p.addLine(to: CGPoint(x: ersteX, y: m.size.height))
@@ -288,7 +306,6 @@ struct TimelineBaum: View {
                         }
                         .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .indigo.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, lineCap: .round))
 
-                        // Wurzel-Knoten
                         Circle()
                             .fill(Color.secondary.opacity(0.7))
                             .frame(width: 9, height: 9)
@@ -298,15 +315,14 @@ struct TimelineBaum: View {
             }
 
             if wochen.isEmpty {
-                Text("Noch keine heruntergeladenen Dateien.")
+                Text("Noch keine heruntergeladenen Dateien vorhanden.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 16)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche)
+                    TimelineZeile(woche: woche, sucheText: sucheText)
                 }
-                // Abschluss der Linien am Ende
                 HStack(spacing: 0) {
                     Spacer().frame(width: 90)
                     Rectangle().fill(Color.clear).frame(width: 3, height: 10).frame(maxWidth: .infinity)
@@ -318,7 +334,6 @@ struct TimelineBaum: View {
     }
 }
 
-/// Kleine Spalten-Überschrift.
 private struct TimelineKopf: View {
     let kategorie: TimelineKategorie
 
@@ -330,39 +345,61 @@ private struct TimelineKopf: View {
     }
 }
 
-/// Eine Wochen-Zeile mit sanftem Hover-Highlight.
 private struct TimelineZeile: View {
     let woche: TimelineWoche
+    let sucheText: String
+    
     @State private var isHovered = false
+    @State private var expU = false
+    @State private var expF = false
+    @State private var expS = false
+    
+    var isExpanded: Bool {
+        if expU { return true }
+        if expF { return true }
+        if expS { return true }
+        return false
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            // Datum Spalte
-            Text(wocheDatumText)
-                .font(.caption2)
-                .foregroundStyle(Color.secondary)
-                .frame(width: 80, alignment: .trailing)
-                .padding(.trailing, 10)
-
-            // Timeline Spalten
-            TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche)
-                .frame(maxWidth: .infinity)
-            TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche)
-                .frame(maxWidth: .infinity)
-            TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche)
-                .frame(maxWidth: .infinity)
-        }
-        .frame(height: 48)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isHovered ? Color.white.opacity(0.04) : Color.clear)
-        )
-        .onHover { hover in
-            withAnimation(.easeInOut(duration: 0.15)) {
-                isHovered = hover
+        VStack(spacing: 0) {
+            if woche.istAktuelleWoche {
+                HStack {
+                    Spacer().frame(width: 90)
+                    Rectangle()
+                        .fill(Color.red.opacity(0.8))
+                        .frame(height: 1)
+                        .padding(.trailing, 10)
+                }
             }
+            
+            HStack(spacing: 0) {
+                Text(wocheDatumText)
+                    .font(.caption2)
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: 80, alignment: .trailing)
+                    .padding(.trailing, 10)
+
+                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, isExpanded: $expU)
+                    .frame(maxWidth: .infinity)
+                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, isExpanded: $expF)
+                    .frame(maxWidth: .infinity)
+                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, isExpanded: $expS)
+                    .frame(maxWidth: .infinity)
+            }
+            .frame(height: 48)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isHovered ? Color.white.opacity(0.04) : Color.clear)
+            )
+            .onHover { hover in
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isHovered = hover
+                }
+            }
+            .opacity(woche.hatTreffer(suche: sucheText) ? 1.0 : 0.2)
+            .zIndex(isExpanded ? 1000 : (isHovered ? 100 : 0))
         }
-        .zIndex(isHovered ? 100 : 0)
     }
 
     private var wocheDatumText: String {
@@ -370,39 +407,36 @@ private struct TimelineZeile: View {
     }
 }
 
-/// Ein Knoten, der auf Klick reagiert und Time-Skips durch gestrichelte Linien visualisiert.
 private struct TimelineKnoten: View {
     let dateien: [TimelineDatei]
     let farbe: Color
     let abstand: Int
 
+    @Binding var isExpanded: Bool
     @State private var isHovered = false
-    @State private var isExpanded = false
 
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
 
     var body: some View {
         ZStack {
-            Color.white.opacity(0.001) // Hitbox
+            Color.white.opacity(0.001)
 
-            // Vertikale Verbindungslinie
             GeometryReader { geo in
                 Path { p in
+                    if abstand > 1 {
+                        p.move(to: CGPoint(x: geo.size.width / 2 - 2, y: 0))
+                        p.addLine(to: CGPoint(x: geo.size.width / 2 + 2, y: 0))
+                    }
                     p.move(to: CGPoint(x: geo.size.width / 2, y: 0))
                     p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height))
                 }
                 .stroke(
                     Color.secondary.opacity(dateien.isEmpty ? 0.15 : 0.4),
-                    style: StrokeStyle(
-                        lineWidth: 3,
-                        lineCap: .round,
-                        dash: abstand > 1 ? [6, 5] : [] // Gestrichelt bei Zeitsprung
-                    )
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round)
                 )
             }
             .frame(width: 3)
 
-            // Interaktive Node
             if dateien.isEmpty {
                 Circle()
                     .stroke(Color.secondary.opacity(0.3), lineWidth: 2)
@@ -415,7 +449,6 @@ private struct TimelineKnoten: View {
                     .frame(width: 12, height: 12)
                     .shadow(color: nodeColor.opacity(isHovered ? 0.8 : 0.4), radius: isHovered ? 6 : 3)
                     .scaleEffect(isHovered ? 1.25 : 1.0)
-                    // Badge für Dateianzahl
                     .overlay(alignment: .topTrailing) {
                         if dateien.count > 1 {
                             Text("\(dateien.count)")
@@ -428,7 +461,6 @@ private struct TimelineKnoten: View {
                                 .offset(x: 12, y: -8)
                         }
                     }
-                    // Update-Icon
                     .overlay {
                         if hatUpdate {
                             Image(systemName: "arrow.triangle.2.circlepath")
@@ -436,10 +468,9 @@ private struct TimelineKnoten: View {
                                 .foregroundStyle(.white)
                         }
                     }
-                    // PDFs bei Klick ausfahren
                     .overlay(alignment: .bottom) {
                         if isExpanded {
-                            KartenFaecher(dateien: dateien, farbe: farbe)
+                            KartenFaecher(dateien: dateien, farbe: farbe, isExpanded: $isExpanded)
                                 .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
                                 .zIndex(100)
                         }
@@ -461,17 +492,18 @@ private struct TimelineKnoten: View {
     }
 }
 
-/// Stellt die Dateien als interaktives Kartendeck dar (mit Apple-Dock "Relative Hover" Mechanik).
 private struct KartenFaecher: View {
     let dateien: [TimelineDatei]
     let farbe: Color
+    
+    @Binding var isExpanded: Bool
 
     @State private var hoveredIndex: Int? = nil
     @State private var hoverTask: Task<Void, Never>? = nil
+    @State private var quickLookURL: URL? = nil
 
     var body: some View {
         let count = dateien.count
-
         let stepX = min(30.0, 220.0 / Double(max(1, count - 1)))
         let totalX = stepX * Double(count - 1)
         let hitWidth = CGFloat(totalX) + 120.0
@@ -480,6 +512,11 @@ private struct KartenFaecher: View {
             Color.white.opacity(0.001)
                 .frame(width: hitWidth, height: 240)
                 .offset(y: -70)
+                .onTapGesture {
+                    withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                        isExpanded = false
+                    }
+                }
 
             ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
                 let isFocused = hoveredIndex == index
@@ -495,18 +532,27 @@ private struct KartenFaecher: View {
                 let yArc = (normalizedPos * normalizedPos) * 12.0
 
                 let focusAbstand = hoveredIndex.map { index - $0 } ?? 0
-                let hoverAktiv = hoveredIndex != nil
-                let pushX: Double = !hoverAktiv ? 0 : (focusAbstand < 0 ? -45 - Double(abs(focusAbstand)) * 4 : (focusAbstand > 0 ? 45 + Double(abs(focusAbstand)) * 4 : 0))
-                let pushAngle: Double = !hoverAktiv ? 0 : (focusAbstand < 0 ? -15 : (focusAbstand > 0 ? 15 : -baseAngle))
-                let pushY: Double = !hoverAktiv ? 0 : (focusAbstand == 0 ? -25 : 10)
-                let zIdx: Double = !hoverAktiv ? Double(index) : (focusAbstand < 0 ? Double(index) : (focusAbstand > 0 ? Double(count - index) : 1000))
+                let hoverAktiv = hoveredIndex == nil ? false : true
+                let pushX: Double = hoverAktiv == false ? 0 : (focusAbstand < 0 ? -45 - Double(abs(focusAbstand)) * 4 : (focusAbstand > 0 ? 45 + Double(abs(focusAbstand)) * 4 : 0))
+                let pushAngle: Double = hoverAktiv == false ? 0 : (focusAbstand < 0 ? -15 : (focusAbstand > 0 ? 15 : -baseAngle))
+                let pushY: Double = hoverAktiv == false ? 0 : (focusAbstand == 0 ? -25 : 10)
+                let zIdx: Double = hoverAktiv == false ? Double(index) : (focusAbstand < 0 ? Double(index) : (focusAbstand > 0 ? Double(count - index) : 1000))
 
                 TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
                     .rotationEffect(.degrees(baseAngle + pushAngle), anchor: .bottom)
                     .offset(x: baseX + pushX, y: yArc + pushY)
                     .zIndex(zIdx)
             }
+            
+            Button("") {
+                if let idx = hoveredIndex {
+                    quickLookURL = dateien[idx].url
+                }
+            }
+            .keyboardShortcut(.space, modifiers: [])
+            .opacity(0)
         }
+        .quickLookPreview($quickLookURL)
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
             case .active(let location):
@@ -515,7 +561,7 @@ private struct KartenFaecher: View {
                 var targetIndex = Int(percentage * CGFloat(count))
                 targetIndex = max(0, min(count - 1, targetIndex))
 
-                if hoveredIndex != targetIndex {
+                if hoveredIndex == targetIndex { } else {
                     withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
                         hoveredIndex = targetIndex
                     }
@@ -523,7 +569,7 @@ private struct KartenFaecher: View {
             case .ended:
                 hoverTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 200_000_000)
-                    guard !Task.isCancelled else { return }
+                    guard Task.isCancelled == false else { return }
                     withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
                         hoveredIndex = nil
                     }
@@ -533,7 +579,6 @@ private struct KartenFaecher: View {
     }
 }
 
-/// Eine einzelne Datei-Karte mit asynchron generiertem PDF-Thumbnail.
 private struct TimelineDateiKarte: View {
     let datei: TimelineDatei
     let farbe: Color
@@ -560,6 +605,14 @@ private struct TimelineDateiKarte: View {
             .frame(height: 95)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .padding(4)
+            .overlay(alignment: .topLeading) {
+                if datei.istNeu {
+                    Circle()
+                        .fill(Color.blue)
+                        .frame(width: 8, height: 8)
+                        .offset(x: 8, y: 8)
+                }
+            }
 
             Text(datei.name)
                 .font(.system(size: 10, weight: .medium))
@@ -582,12 +635,23 @@ private struct TimelineDateiKarte: View {
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
         )
         .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
+        .onDrag { NSItemProvider(object: datei.url as NSURL) }
         .onTapGesture {
             NSWorkspace.shared.open(datei.url)
         }
         .contextMenu {
+            Button("Öffnen") {
+                NSWorkspace.shared.open(datei.url)
+            }
             Button("Im Finder zeigen") {
                 NSWorkspace.shared.activateFileViewerSelecting([datei.url])
+            }
+            Button("Pfad kopieren") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(datei.url.path, forType: .string)
+            }
+            if #available(macOS 13.0, *) {
+                ShareLink(item: datei.url)
             }
         }
         .task {
@@ -598,8 +662,8 @@ private struct TimelineDateiKarte: View {
     private func generiereThumbnail(fuer url: URL) async -> NSImage? {
         guard url.pathExtension.lowercased() == "pdf" else { return nil }
         return await Task.detached(priority: .userInitiated) {
-            guard let doc = PDFDocument(url: url),
-                  let page = doc.page(at: 0) else { return nil }
+            guard let doc = PDFDocument(url: url) else { return nil }
+            guard let page = doc.page(at: 0) else { return nil }
             let bounds = page.bounds(for: .mediaBox)
             let scale = 200.0 / max(bounds.height, 1)
             let targetSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
@@ -608,7 +672,6 @@ private struct TimelineDateiKarte: View {
     }
 }
 
-/// Kleine Datums-Formatierung (z. B. „07.10.“) für die Wochen-Labels.
 enum TimelineFormat {
     private static let montagFormatter: DateFormatter = {
         let f = DateFormatter()
