@@ -252,15 +252,17 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
             return ergebnis
         if no_browser_fallback:
             raise AutoLoginFehler(
-                "Auto-Login fehlgeschlagen – Browser-Fallback deaktiviert (Daemon/Strikt). "
-                "Kein Browser geöffnet."
+                "Auto-Login fehlgeschlagen (falsche oder abgelaufene Zugangsdaten) – "
+                "kein sichtbarer Browser geöffnet. Bitte Zugangsdaten in der App "
+                "unter Einstellungen → „Auto-Login (ILIAS)“ neu eintragen."
             )
         print("[i] Fallback: manueller Login im sichtbaren Fenster.")
 
     if no_browser_fallback:
         raise AutoLoginFehler(
-            "Nicht eingeloggt und Browser-Fallback deaktiviert (Daemon/Strikt). "
-            "Kein sichtbarer Browser geöffnet."
+            "Nicht eingeloggt (keine gültige Session) – kein sichtbarer Browser "
+            "geöffnet. Bitte Zugangsdaten für den Auto-Login in der App unter "
+            "Einstellungen → „Auto-Login (ILIAS)“ eintragen."
         )
 
     # Manueller Login im Browserfenster (headless=False => sichtbar)
@@ -972,6 +974,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                     # keinen Login – also nur den ILIAS-Teil überspringen, nicht alles.
                     print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
                     login_ok = False
+                    # Trotzdem als Fehler werten (returncode != 0): Die App zeigt
+                    # darüber Menüleiste/Notification an, und der Auto-Sync lässt
+                    # den Slot offen für den nächsten Versuch – sonst bliebe die
+                    # fehlgeschlagene Auto-Anmeldung völlig unbemerkt.
+                    gescheitert = True
                 if login_ok:
                     try:
                         all_courses_list = get_courses(page)
@@ -1014,6 +1021,8 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
         # "Letzter Sync" darf bei einem abgebrochenen Lauf nicht als Erfolg gelten.
         if not gescheitert:
             _schreibe_sync_marker(fach_id)
+        # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Fächer/Dateien).
+        _ = versions.aufraeumen()
         print("\nFertig.")
         return 1 if gescheitert else 0
 
@@ -1059,6 +1068,8 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             print(f"[fehler] Kurs {c.get('name')}: {e}")
     context.close()
     browser.close()
+    # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Kurse/Dateien).
+    _ = versions.aufraeumen()
     print("\nFertig.")
 
 
