@@ -284,7 +284,7 @@ struct TimelineBaum: View {
                 }
             }
         }
-        .padding(.top, 6)
+        .padding(.top, 140) // Genug Platz nach oben, damit der erste Fächer nicht abgeschnitten wird!
         .padding(.bottom, 8)
     }
 }
@@ -327,7 +327,7 @@ private struct TimelineZeile: View {
         .onHover { hover in
             isHovered = hover
         }
-        // Z-Index erhöhen, damit die Karten aus dieser Zeile nicht abgeschnitten werden
+        // Z-Index erhöhen, damit die Karten aus dieser Zeile nicht von der Zeile darüber überdeckt werden
         .zIndex(isHovered ? 100 : 0)
     }
 
@@ -361,6 +361,15 @@ private struct TimelineKnoten: View {
                 Circle()
                     .fill(hatUpdate ? Color.orange : farbe)
                     .frame(width: 10, height: 10)
+                    // Fächer als Overlay verankern! Dadurch vergrößert sich die echte Hitbox automatisch
+                    // und der Hover bricht nicht ab, wenn man die 44px der Zeile verlässt.
+                    .overlay(alignment: .bottom) {
+                        if isHovered {
+                            KartenFaecher(dateien: dateien, farbe: farbe)
+                                .alignmentGuide(.bottom) { d in d[.bottom] + 15 } // Leicht über den Punkt heben
+                                .zIndex(100)
+                        }
+                    }
                     .overlay {
                         if hatUpdate {
                             Image(systemName: "arrow.triangle.2.circlepath")
@@ -369,12 +378,6 @@ private struct TimelineKnoten: View {
                                 .offset(x: -4, y: -4)
                         }
                     }
-
-                if isHovered {
-                    KartenFaecher(dateien: dateien, farbe: farbe)
-                        .offset(y: -80) // Höher setzen, da die Karten im Hochformat sind
-                        .zIndex(100)
-                }
             }
         }
         .contentShape(Rectangle())
@@ -400,28 +403,25 @@ private struct KartenFaecher: View {
                 let isFocused = hoveredID == datei.id
                 let count = dateien.count
 
-                // Dynamische Berechnung für einen schönen Fächer (verhindert Klumpen)
-                let stepAngle = min(15.0, 120.0 / Double(max(1, count - 1)))
+                // Dynamische Berechnung für einen schönen Fächer
+                let stepAngle = min(12.0, 100.0 / Double(max(1, count - 1)))
                 let totalAngle = stepAngle * Double(count - 1)
                 let startAngle = -totalAngle / 2.0
                 let angle = count > 1 ? startAngle + (Double(index) * stepAngle) : 0
 
-                let stepX = min(30.0, 250.0 / Double(max(1, count - 1)))
+                let stepX = min(30.0, 220.0 / Double(max(1, count - 1)))
                 let totalX = stepX * Double(count - 1)
                 let startX = -totalX / 2.0
                 let xOffset = count > 1 ? startX + (Double(index) * stepX) : 0
 
-                // Leichter Bogen (Parabel) für die Karten
+                // Leichter Bogen (Parabel) für die Karten. Positiv = nach unten in SwiftUI
                 let normalizedPos = count > 1 ? (Double(index) / Double(count - 1)) * 2 - 1 : 0
-                let yArc = (normalizedPos * normalizedPos) * 15.0
-
-                // Wenn fokussiert, Karte deutlich anheben
-                let yOffset = isFocused ? -30.0 : yArc
+                let yArc = (normalizedPos * normalizedPos) * 12.0
 
                 TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
-                    // Anchor Bottom ist entscheidend für den Fächer-Effekt!
-                    .rotationEffect(.degrees(isFocused ? 0 : angle), anchor: .bottom)
-                    .offset(x: xOffset, y: yOffset)
+                    // Karte bleibt rotiert, auch beim Hover (verhindert Jitter durch Bounding-Box-Veränderung)
+                    .rotationEffect(.degrees(angle), anchor: .bottom)
+                    .offset(x: xOffset, y: yArc)
                     .zIndex(isFocused ? 1000 : Double(index))
                     .onHover { hover in
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
@@ -434,7 +434,7 @@ private struct KartenFaecher: View {
                     }
             }
         }
-        .padding(40) // Unsichtbarer Rahmen, damit der Hover nicht sofort abbricht, wenn man die Maus bewegt
+        .padding(30) // Puffer, damit schnelle Mausbewegungen abgefangen werden
     }
 }
 
@@ -476,7 +476,7 @@ private struct TimelineDateiKarte: View {
                 .padding(.bottom, 6)
                 .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: 90, height: 135) // A4-ähnliches Seitenverhältnis
+        .frame(width: 90, height: 135)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color(nsColor: .windowBackgroundColor))
@@ -488,7 +488,8 @@ private struct TimelineDateiKarte: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
         )
-        .scaleEffect(isFocused ? 1.2 : 1.0, anchor: .bottom)
+        // Karte skaliert beim Hover vom unteren Ankerpunkt aus (Jitter-frei!)
+        .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
         .onTapGesture {
             NSWorkspace.shared.open(datei.url)
         }
@@ -498,19 +499,16 @@ private struct TimelineDateiKarte: View {
             }
         }
         .task {
-            // Asynchrone Thumbnail-Erstellung im Hintergrund
             thumbnail = await generiereThumbnail(fuer: datei.url)
         }
     }
 
     private func generiereThumbnail(fuer url: URL) async -> NSImage? {
         guard url.pathExtension.lowercased() == "pdf" else { return nil }
-        // Task.detached entkoppelt das PDF-Rendering vom Main-Thread, damit die UI flüssig bleibt
         return await Task.detached(priority: .userInitiated) {
             guard let doc = PDFDocument(url: url),
                   let page = doc.page(at: 0) else { return nil }
             let bounds = page.bounds(for: .mediaBox)
-            // Skalieren auf ~200px Höhe für Retina-Schärfe
             let scale = 200.0 / max(bounds.height, 1)
             let targetSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
             return page.thumbnail(of: targetSize, for: .mediaBox)
