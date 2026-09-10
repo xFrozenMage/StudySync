@@ -222,8 +222,13 @@ struct TimelinePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
-                .font(.subheadline)
+            HStack(spacing: 6) {
+                Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline)
+                Text("· Rechtsklick auf Karte: Menü")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
             TimelineBaum(wochen: wochen)
         }
     }
