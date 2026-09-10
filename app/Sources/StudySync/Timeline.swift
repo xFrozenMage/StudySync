@@ -336,7 +336,7 @@ struct TimelineBaum: View {
                     .padding(.vertical, 16)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), expandedKnoten: $expandedKnoten)
+                    TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), sucheText: sucheText, inhaltsIndex: inhaltsIndex, expandedKnoten: $expandedKnoten)
                 }
                 HStack(spacing: 0) {
                     Spacer().frame(width: 90)
@@ -412,6 +412,8 @@ private struct TimelineKopf: View {
 private struct TimelineZeile: View {
     let woche: TimelineWoche
     let treffer: Bool
+    let sucheText: String
+    let inhaltsIndex: [String: String]
 
     @Binding var expandedKnoten: TimelineKnotenID?
 
@@ -440,11 +442,11 @@ private struct TimelineZeile: View {
                     .frame(width: 80, alignment: .trailing)
                     .padding(.trailing, 10)
 
-                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, isExpanded: knotenBinding(.uebung))
+                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: knotenBinding(.uebung))
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, isExpanded: knotenBinding(.folie))
+                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: knotenBinding(.folie))
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, isExpanded: knotenBinding(.sonstiges))
+                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: knotenBinding(.sonstiges))
                     .frame(maxWidth: .infinity)
             }
             .frame(height: 48)
@@ -485,6 +487,8 @@ private struct TimelineKnoten: View {
     let dateien: [TimelineDatei]
     let farbe: Color
     let abstand: Int
+    let sucheText: String
+    let inhaltsIndex: [String: String]
 
     @Binding var isExpanded: Bool
     @State private var isHovered = false
@@ -544,7 +548,7 @@ private struct TimelineKnoten: View {
                     }
                     .overlay(alignment: .bottom) {
                         if isExpanded {
-                            KartenFaecher(dateien: dateien, farbe: farbe, isExpanded: $isExpanded)
+                            KartenFaecher(dateien: dateien, farbe: farbe, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: $isExpanded)
                                 .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
                                 .zIndex(100)
                         }
@@ -569,6 +573,8 @@ private struct TimelineKnoten: View {
 private struct KartenFaecher: View {
     let dateien: [TimelineDatei]
     let farbe: Color
+    let sucheText: String
+    let inhaltsIndex: [String: String]
     
     @Binding var isExpanded: Bool
 
@@ -616,6 +622,8 @@ private struct KartenFaecher: View {
                     .rotationEffect(.degrees(baseAngle + pushAngle), anchor: .bottom)
                     .offset(x: baseX + pushX, y: yArc + pushY)
                     .zIndex(zIdx)
+                    .opacity(istSuchTreffer(datei) ? 1.0 : 0.15)
+                    .animation(.easeInOut(duration: 0.15), value: sucheText)
             }
             
             Button("") {
@@ -649,6 +657,19 @@ private struct KartenFaecher: View {
                     }
                 }
             }
+        }
+    }
+
+    /// true, wenn die Karte dem Suchbegriff entspricht (Dateiname ODER PDF-Inhalt).
+    private func istSuchTreffer(_ datei: TimelineDatei) -> Bool {
+        let begriff = sucheText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard begriff.isEmpty == false else { return true }
+        let woerter = begriff.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
+        guard woerter.isEmpty == false else { return true }
+        let name = datei.name.lowercased()
+        return woerter.allSatisfy { wort in
+            if name.contains(wort) { return true }
+            return inhaltsIndex[datei.url.path]?.contains(wort) ?? false
         }
     }
 }
