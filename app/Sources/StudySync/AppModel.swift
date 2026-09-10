@@ -459,6 +459,7 @@ final class AppModel: ObservableObject {
             AppStatistiken.pdfAktualisiert()
             guard !datei.isEmpty else { return }
             Benachrichtigung.logg("Silent Update erkannt: \(datei)")
+            guard AppEinstellungen.benachrichtigeBlattAktualisiert else { return }
             let stem = (datei as NSString).deletingPathExtension
             Benachrichtigung.senden(
                 titel: "\(stem) aktualisiert",
@@ -513,8 +514,10 @@ final class AppModel: ObservableObject {
                 return
             }
             letzteFehlerBenachrichtigung = Date()
-            Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: "\(name)\n\(fehler)")
-        } else {
+            if AppEinstellungen.benachrichtigeSyncFehler {
+                Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: "\(name)\n\(fehler)")
+            }
+        } else if AppEinstellungen.benachrichtigeSyncAbgeschlossen {
             Benachrichtigung.senden(titel: "Sync abgeschlossen", body: name)
         }
     }

@@ -22,6 +22,10 @@ private struct ConfigHinweis: Identifiable {
 struct EinstellungenView: View {
     @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
+    @State private var benachrichtigeSyncAbgeschlossen = AppEinstellungen.benachrichtigeSyncAbgeschlossen
+    @State private var benachrichtigeSyncFehler = AppEinstellungen.benachrichtigeSyncFehler
+    @State private var benachrichtigeBlattAktualisiert = AppEinstellungen.benachrichtigeBlattAktualisiert
+    @State private var benachrichtigeAppUpdates = AppEinstellungen.benachrichtigeAppUpdates
     @State private var autoSyncAktiv = AppEinstellungen.autoSyncAktiv
     @State private var beimAnmeldenStarten = AppEinstellungen.beimAnmeldenStarten
     @State private var autoLoginAktiv = AppEinstellungen.autoLoginAktiv
@@ -67,8 +71,6 @@ struct EinstellungenView: View {
     private var allgemeinTab: some View {
         Form {
             Section {
-                Toggle("Abgabetermine vorschlagen", isOn: $abgabenVorschlaege)
-                    .onChange(of: abgabenVorschlaege) { AppEinstellungen.abgabenVorschlaege = $0 }
                 Toggle("Ton abspielen", isOn: $benachrichtigungsTon)
                     .onChange(of: benachrichtigungsTon) { AppEinstellungen.benachrichtigungsTon = $0 }
                 Toggle("Automatischer Sync (Vortags-Plan)", isOn: $autoSyncAktiv)
@@ -95,9 +97,27 @@ struct EinstellungenView: View {
         .formStyle(.grouped)
     }
 
-    /// Tab „Benachrichtigungen“: Hinweisstil + Ziel-Liste für Erinnerungen.
+    /// Tab „Benachrichtigungen“: Art der Benachrichtigungen + Hinweisstil +
+    /// Ziel-Liste für Erinnerungen.
     private var benachrichtigungenTab: some View {
         Form {
+            Section {
+                Toggle("Abgabetermine vorschlagen", isOn: $abgabenVorschlaege)
+                    .onChange(of: abgabenVorschlaege) { AppEinstellungen.abgabenVorschlaege = $0 }
+                Toggle("Sync abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
+                    .onChange(of: benachrichtigeSyncAbgeschlossen) { AppEinstellungen.benachrichtigeSyncAbgeschlossen = $0 }
+                Toggle("Sync fehlgeschlagen", isOn: $benachrichtigeSyncFehler)
+                    .onChange(of: benachrichtigeSyncFehler) { AppEinstellungen.benachrichtigeSyncFehler = $0 }
+                Toggle("Blatt wurde aktualisiert", isOn: $benachrichtigeBlattAktualisiert)
+                    .onChange(of: benachrichtigeBlattAktualisiert) { AppEinstellungen.benachrichtigeBlattAktualisiert = $0 }
+                Toggle("App-Update-Meldungen", isOn: $benachrichtigeAppUpdates)
+                    .onChange(of: benachrichtigeAppUpdates) { AppEinstellungen.benachrichtigeAppUpdates = $0 }
+            } header: {
+                Text("Benachrichtigt werden")
+            } footer: {
+                Text("Für jede Art von Meldung kannst du einzeln entscheiden, ob du benachrichtigt werden willst. „Blatt wurde aktualisiert“ meldet ersetzte Übungsblätter (Silent Updates), „App-Update-Meldungen“ meldet Installations- und Fehlerstatus des automatischen Updates.")
+            }
+
             Section {
                 LabeledContent("Hinweisstil", value: hinweisStil)
                 Button("Systemeinstellungen öffnen (Hinweisstil)") {

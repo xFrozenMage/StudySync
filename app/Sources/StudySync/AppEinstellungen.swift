@@ -23,6 +23,32 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "benachrichtigungsTon") }
     }
 
+    /// Einzelne Notification-Typen, die der Nutzer wahlweise abschalten kann.
+    /// Standard ist jeweils TRUE (alles empfohlen aktiv).
+    /// „Sync abgeschlossen“, wenn ein Sync fehlerfrei durchlief.
+    static var benachrichtigeSyncAbgeschlossen: Bool {
+        get { defaults.object(forKey: "benachrichtigeSyncAbgeschlossen") == nil ? true : defaults.bool(forKey: "benachrichtigeSyncAbgeschlossen") }
+        set { defaults.set(newValue, forKey: "benachrichtigeSyncAbgeschlossen") }
+    }
+
+    /// „Sync fehlgeschlagen“, wenn ein Sync abbrach (mit eigener Rate-Limit-Pause).
+    static var benachrichtigeSyncFehler: Bool {
+        get { defaults.object(forKey: "benachrichtigeSyncFehler") == nil ? true : defaults.bool(forKey: "benachrichtigeSyncFehler") }
+        set { defaults.set(newValue, forKey: "benachrichtigeSyncFehler") }
+    }
+
+    /// „<Blatt> aktualisiert“ (Silent Update: Dozent hat Datei ersetzt).
+    static var benachrichtigeBlattAktualisiert: Bool {
+        get { defaults.object(forKey: "benachrichtigeBlattAktualisiert") == nil ? true : defaults.bool(forKey: "benachrichtigeBlattAktualisiert") }
+        set { defaults.set(newValue, forKey: "benachrichtigeBlattAktualisiert") }
+    }
+
+    /// App-Update-Meldungen (Update installiert / fehlgeschlagen / läuft).
+    static var benachrichtigeAppUpdates: Bool {
+        get { defaults.object(forKey: "benachrichtigeAppUpdates") == nil ? true : defaults.bool(forKey: "benachrichtigeAppUpdates") }
+        set { defaults.set(newValue, forKey: "benachrichtigeAppUpdates") }
+    }
+
     /// Automatischer Sync (Vortag-Plan) verwenden.
     static var autoSyncAktiv: Bool {
         get { defaults.object(forKey: "autoSyncAktiv") == nil ? true : defaults.bool(forKey: "autoSyncAktiv") }

@@ -144,6 +144,7 @@ final class AppUpdate {
         UpdateStatus.loeschen()
         let erfolgreich = status.status == "ok"
         Benachrichtigung.logg("Update-Status beim Start: \(status.status) – \(status.meldung)")
+        guard AppEinstellungen.benachrichtigeAppUpdates else { return }
         Benachrichtigung.senden(
             titel: erfolgreich ? "Update installiert" : "Update fehlgeschlagen",
             body: status.meldung

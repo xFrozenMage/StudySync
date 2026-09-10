@@ -328,9 +328,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         syncFrameIndex += 1
     }
 
-    /// Vorgefertigte Rotations-Frames eines dick-gezeichneten Refresh-Pfeils
-    /// (eigene Bezier-Pfade statt SF Symbol, damit die Pfeile kräftiger sind).
+    /// Vorgefertigte Rotations-Frames des dünnen Original-SF-Symbols
+    /// (tray.and.arrow.down.fill) – leichte Drehung statt eigener Zeichnung.
     private static func syncBilder() -> [NSImage] {
+        guard let symbol = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
+                                   accessibilityDescription: "Sync läuft") else { return [] }
         let winkel: [CGFloat] = [-18, -12, -6, 0, 6, 12, 18, 12, 6, 0, -6, -12]
         return winkel.map { w in
             let bild = NSImage(size: NSSize(width: 18, height: 18))
@@ -341,44 +343,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             kontext?.translateBy(x: 9, y: 9)
             kontext?.rotate(by: w * .pi / 180)
             kontext?.translateBy(x: -9, y: -9)
-            Self.zeichneRefreshPfeil()
+            symbol.draw(in: NSRect(x: 2, y: 2, width: 14, height: 14))
             kontext?.restoreGState()
             bild.isTemplate = true
             return bild
-        }
-    }
-
-    /// Zeichnet zwei dicke Bögen mit kompakter gefüllter Pfeilspitze am Ende.
-    /// Gefüllte Spitzen sind auch bei 18 px eindeutig sichtbar (die offenen
-    /// »V«-Schenkel verschmolzen sonst mit dem Bogen).
-    private static func zeichneRefreshPfeil() {
-        let farbe = NSColor.black
-        let mitte = CGPoint(x: 9, y: 9)
-        let radius: CGFloat = 5.6
-        let fluegellänge: CGFloat = 4.0
-        let kantenhalbe: CGFloat = 1.9
-        farbe.setStroke()
-        farbe.setFill()
-        // Zwei 120°-Bögen mit erkennbarer Lücke; Spitzenrichtung oben rechts/unten links.
-        let arcs: [(CGFloat, CGFloat)] = [(330, 90), (150, 270)]
-        for (start, ende) in arcs {
-            let bogen = NSBezierPath()
-            bogen.appendArc(withCenter: mitte, radius: radius, startAngle: start, endAngle: ende, clockwise: false)
-            bogen.lineWidth = 2.4
-            bogen.lineCapStyle = .round
-            bogen.stroke()
-            // Gefüllte Pfeilspitze am Bogenende.
-            let rad = ende * .pi / 180
-            let tip = CGPoint(x: mitte.x + radius * cos(rad), y: mitte.y + radius * sin(rad))
-            let d = CGPoint(x: -sin(rad), y: cos(rad))   // Tangentenrichtung
-            let p = CGPoint(x: -d.y, y: d.x)             // Senkrechte
-            let b = CGPoint(x: tip.x - d.x * fluegellänge, y: tip.y - d.y * fluegellänge)
-            let kopf = NSBezierPath()
-            kopf.move(to: tip)
-            kopf.line(to: CGPoint(x: b.x + p.x * kantenhalbe, y: b.y + p.y * kantenhalbe))
-            kopf.line(to: CGPoint(x: b.x - p.x * kantenhalbe, y: b.y - p.y * kantenhalbe))
-            kopf.close()
-            kopf.fill()
         }
     }
 
@@ -466,10 +434,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         alert.addButton(withTitle: "Jetzt aktualisieren")
         alert.addButton(withTitle: "Abbrechen")
         if alert.runModal() == .alertFirstButtonReturn {
-            Benachrichtigung.senden(
-                titel: "Update läuft",
-                body: "StudySync wird aktualisiert und neu gestartet …"
-            )
+            if AppEinstellungen.benachrichtigeAppUpdates {
+                Benachrichtigung.senden(
+                    titel: "Update läuft",
+                    body: "StudySync wird aktualisiert und neu gestartet …"
+                )
+            }
             AppUpdate.shared.ladeHerunterUndStarteNeu()
         }
     }
