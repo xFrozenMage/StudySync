@@ -121,7 +121,7 @@ enum AppEinstellungen {
         case .enabled:
             return "Aktiv – die App startet automatisch mit macOS und läuft im Hintergrund."
         case .requiresApproval:
-            return "Erlaubnis nötig: Systemeinstellungen → Allgemein → Anmeldeobjekte → IliasDownloader aktivieren."
+            return "Erlaubnis nötig: Systemeinstellungen → Allgemein → Anmeldeobjekte → StudySync aktivieren."
         case .notFound:
             return "Die App muss in /Applications installiert sein (./build_app.sh), damit der automatische Start geht."
         default:
@@ -195,11 +195,11 @@ enum AppQuit {
 extension Notification.Name {
     /// Menüleiste aktualisieren (Icon + Fehlermeldungs-Eintrag), weil ein Sync
     /// erfolgreich war oder fehlgeschlagen ist.
-    static let syncStatusGeaendert = Notification.Name("de.iliasdownloader.syncStatusGeaendert")
+    static let syncStatusGeaendert = Notification.Name("de.studysync.syncStatusGeaendert")
     /// config.json wurde importiert → Fachliste und Ordner-Überwachung neu laden.
-    static let configImportiert = Notification.Name("de.iliasdownloader.configImportiert")
+    static let configImportiert = Notification.Name("de.studysync.configImportiert")
     /// Git-Prüfung abgeschlossen → Menüleiste aktualisieren (Update-Eintrag/Icon).
-    static let updateStatusGeaendert = Notification.Name("de.iliasdownloader.updateStatusGeaendert")
+    static let updateStatusGeaendert = Notification.Name("de.studysync.updateStatusGeaendert")
     /// Seitenleisten-Breite in den Einstellungen geändert → offene Fenster anpassen.
-    static let seitenleistenBreiteGeaendert = Notification.Name("de.iliasdownloader.seitenleistenBreiteGeaendert")
+    static let seitenleistenBreiteGeaendert = Notification.Name("de.studysync.seitenleistenBreiteGeaendert")
 }

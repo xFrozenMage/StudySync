@@ -61,7 +61,7 @@ struct FachListeView: View {
                 )
             }
         }
-        .navigationTitle("ILIAS Downloader")
+        .navigationTitle("StudySync")
         .sheet(isPresented: $showHinzufuegen) {
             FachHinzufuegenView()
         }

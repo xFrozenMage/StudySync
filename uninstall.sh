@@ -1,12 +1,12 @@
 #!/bin/bash
-# Deinstalliert den ILIAS-Downloader wieder.
+# Deinstalliert den StudySync wieder.
 #
 # Entfernt:
 #   - LaunchAgent (Auto-Sync-Daemon)
-#   - installierte App (/Applications/IliasDownloader.app)
+#   - installierte App (/Applications/StudySync.app)
 #   - venv (Python-Umgebung)
 #   - gebaute App im app/build
-#   - App-Ordner ~/Applications/IliasDownloader.app
+#   - App-Ordner ~/Applications/StudySync.app
 #
 # Option:  MIT --alles  wird zusätzlich config.json, session.json und downloads/
 #          gelöscht (eigene Daten). OHNE --alles bleiben deine Fächer/Downloads erhalten.
@@ -16,10 +16,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 UID_="$(id -u)"
 
-echo "Deinstalliere ILIAS-Downloader aus: $HERE"
+echo "Deinstalliere StudySync aus: $HERE"
 
 # 1) LaunchAgent stoppen + entfernen
-LABEL="de.iliasdownloader.autosync"
+LABEL="de.studysync.autosync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 if [ -f "$PLIST" ]; then
     echo "[1/6] Stoppe Auto-Sync-Daemon ..."
@@ -30,14 +30,14 @@ else
 fi
 
 # 2) App aus /Applications entfernen
-for APPTARGET in "/Applications/IliasDownloader.app" "$HOME/Applications/IliasDownloader.app"; do
+for APPTARGET in "/Applications/StudySync.app" "$HOME/Applications/StudySync.app"; do
     if [ -d "$APPTARGET" ]; then
         echo "[2/6] Entferne $APPTARGET ..."
         # Vor dem Löschen das SMAppService-Login-Item deregistrieren – sonst
         # bliebe ein verwaister Eintrag in den Anmeldeobjekten zurück, der beim
         # nächsten Start eine nicht mehr vorhandene App öffnen will.
-        if [ -f "$APPTARGET/Contents/MacOS/IliasDownloader" ]; then
-            "$APPTARGET/Contents/MacOS/IliasDownloader" --login-item-unregister >/dev/null 2>&1 || true
+        if [ -f "$APPTARGET/Contents/MacOS/StudySync" ]; then
+            "$APPTARGET/Contents/MacOS/StudySync" --login-item-unregister >/dev/null 2>&1 || true
         fi
         rm -rf "$APPTARGET"
     fi
@@ -73,4 +73,4 @@ else
     echo "      (Mit '--alles' würden auch deine Fächer/Downloads gelöscht.)"
 fi
 
-echo "Fertig. Der ILIAS-Downloader ist deinstalliert."
+echo "Fertig. Der StudySync ist deinstalliert."

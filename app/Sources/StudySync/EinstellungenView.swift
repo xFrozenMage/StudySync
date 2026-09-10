@@ -18,7 +18,7 @@ private struct ConfigHinweis: Identifiable {
     let fehler: Bool
 }
 
-/// Einstellungen-Fenster (erreichbar über „IliasDownloader → Einstellungen…“).
+/// Einstellungen-Fenster (erreichbar über „StudySync → Einstellungen…“).
 struct EinstellungenView: View {
     @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
@@ -273,7 +273,7 @@ struct EinstellungenView: View {
         }
         switch SMAppService.mainApp.status {
         case .requiresApproval:
-            return "Erlaubnis nötig: Systemeinstellungen → Allgemein → Anmeldeobjekte → IliasDownloader aktivieren."
+            return "Erlaubnis nötig: Systemeinstellungen → Allgemein → Anmeldeobjekte → StudySync aktivieren."
         case .notRegistered, .notFound:
             return "Wird beim nächsten App-Start automatisch registriert."
         default:
@@ -414,7 +414,7 @@ struct EinstellungenView: View {
             )
         } catch {
             configHinweis = ConfigHinweis(
-                text: "Die Datei „\(url.lastPathComponent)“ ist keine gültige IliasDownloader-Config und wurde abgelehnt.\n\(error.localizedDescription)",
+                text: "Die Datei „\(url.lastPathComponent)“ ist keine gültige StudySync-Config und wurde abgelehnt.\n\(error.localizedDescription)",
                 fehler: true
             )
         }

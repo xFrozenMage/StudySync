@@ -24,7 +24,7 @@ enum Benachrichtigung {
     /// Zugriffe laufen teils von Hintergrund-Tasks (`reAddTask`), teils vom Main-
     /// Thread (Notification-Callbacks) → Zugriff über eine serielle Queue synchronisieren.
     private static var beobachtete: [String: (zaehler: Int, request: UNNotificationRequest)] = [:]
-    private static let beobachteteQueue = DispatchQueue(label: "de.iliasdownloader.beobachtete")
+    private static let beobachteteQueue = DispatchQueue(label: "de.studysync.beobachtete")
     private static var reAddTask: Task<Void, Never>?
     /// Maximal so viele stumme Wiedervorlagen pro Vorschlag, bis aufgegeben wird.
     private static let MAX_READD = 6

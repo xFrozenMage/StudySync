@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             backing: .buffered,
             defer: false
         )
-        fenster.title = "ILIAS Downloader"
+        fenster.title = "StudySync"
         fenster.center()
         fenster.isReleasedWhenClosed = false
         fenster.delegate = self
@@ -180,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// „Immer im Hintergrund“-Schutz: Auch ⌘Q beendet die App NICHT mehr.
     /// Stattdessen wird nur das Fenster versteckt (+ Hinweis), die App läuft
     /// unter dem Menüleisten-Symbol weiter. Ein echtes Beenden ist damit nur
-    /// noch per `killall IliasDownloader` möglich (z. B. vor Update/Deinstall).
+    /// noch per `killall StudySync` möglich (z. B. vor Update/Deinstall).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Einzige Ausnahme: der Nutzer hat in den Einstellungen bewusst
         // „App beenden“ gewählt (mit Warnung). Dann wirklich beenden.
@@ -193,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSApp.setActivationPolicy(.accessory)
         hauptFenster?.orderOut(nil)
         Benachrichtigung.senden(
-            titel: "IliasDownloader läuft weiter",
+            titel: "StudySync läuft weiter",
             body: "Die App bleibt im Hintergrund aktiv. Beenden geht in den Einstellungen ganz unten über „App beenden“."
         )
         return .terminateCancel
@@ -205,10 +205,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             let bild = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
-                               accessibilityDescription: "IliasDownloader")
+                               accessibilityDescription: "StudySync")
             bild?.isTemplate = true
             button.image = bild
-            button.toolTip = "IliasDownloader"
+            button.toolTip = "StudySync"
         }
 
         infoAutoSync = NSMenuItem(title: model.autoSyncInfo, action: nil, keyEquivalent: "")
@@ -280,10 +280,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             button.toolTip = "Update verfügbar: \(meldung)"
         } else {
             let bild = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
-                               accessibilityDescription: "IliasDownloader")
+                               accessibilityDescription: "StudySync")
             bild?.isTemplate = true
             button.image = bild
-            button.toolTip = "IliasDownloader"
+            button.toolTip = "StudySync"
         }
     }
 
@@ -373,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if alert.runModal() == .alertFirstButtonReturn {
             Benachrichtigung.senden(
                 titel: "Update läuft",
-                body: "IliasDownloader wird aktualisiert und neu gestartet …"
+                body: "StudySync wird aktualisiert und neu gestartet …"
             )
             AppUpdate.shared.ladeHerunterUndStarteNeu()
         }
@@ -411,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 }
 
 @main
-struct IliasDownloaderApp: App {
+struct StudySyncApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {

@@ -17,8 +17,8 @@ Enthält:
 Alles Nötige liegt im Git-Repository – aus einem frischen Checkout lässt sich die komplette Umgebung inklusive App bauen:
 
 ```bash
-git clone https://github.com/xFrozenMage/IliasDownloader.git
-cd IliasDownloader
+git clone https://github.com/xFrozenMage/StudySync.git
+cd StudySync
 ./install.sh
 ```
 
@@ -26,15 +26,15 @@ cd IliasDownloader
 
 1. **Python-Umgebung**: `python3 -m venv venv`, `pip install -r requirements.txt`, `venv/bin/playwright install chromium`
 2. **App bauen & installieren**: `app/build_app.sh` → `swift build -c release`, App-Bundle mit Icon und Info.plist erstellen, signieren (Developer-Zertifikat, sonst ad-hoc), nach `/Applications` kopieren
-3. **Auto-Sync-Daemon**: LaunchAgent anlegen und laden (`~/Library/LaunchAgents/de.iliasdownloader.autosync.plist`)
+3. **Auto-Sync-Daemon**: LaunchAgent anlegen und laden (`~/Library/LaunchAgents/de.studysync.autosync.plist`)
 
 > Voraussetzung am Ziel-Mac: **Xcode** bzw. die Command-Line-Tools (für `swift build`, `sips`, `iconutil`, `codesign`).
 
 Die Schritt-für-Schritt-Variante ohne `install.sh`:
 
 ```bash
-git clone https://github.com/xFrozenMage/IliasDownloader.git
-cd IliasDownloader
+git clone https://github.com/xFrozenMage/StudySync.git
+cd StudySync
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
 venv/bin/playwright install chromium
@@ -196,7 +196,7 @@ run.py fach set-pfad --name "Technik" --pfad "/Users/du/Studium/Technik"   # lee
 Falls gewünscht, kann die App eine abgelaufene Session **automatisch und ohne sichtbaren Browser** erneuern:
 
 1. In der App: **Einstellungen → Auto-Login aktivieren**, Benutzername eingeben, Passwort speichern.
-2. Das Passwort landet **ausschließlich im Apple-Schlüsselbund** (Service `de.iliasdownloader`).
+2. Das Passwort landet **ausschließlich im Apple-Schlüsselbund** (Service `de.studysync`).
 3. Beim Ablaufen übernimmt die App die Anmeldung über den Uni-Login (Shibboleth), komplett headless.
 
 **Sicherheitsdesign (verifiziert):**
@@ -290,7 +290,7 @@ Standard-Zielordner: `downloads/` (änderbar über `download_dir` in `config.jso
 │   └── weekdetect.py      # Wochentag-/Zeit-Umrechnung
 ├── app/                   # SwiftUI-App
 │   ├── Package.swift
-│   ├── Sources/IliasDownloader/   # App: AppModel, Views, Schlüsselbund, …
+│   ├── Sources/StudySync/   # App: AppModel, Views, Schlüsselbund, …
 │   ├── build_app.sh       # Build → /Applications
 │   ├── make_icon.swift    # Icon-Generator (Fallback)
 │   └── icon/              # AppIcon (png/icns/iconset)

@@ -56,7 +56,7 @@ def _holeAutoLoginDaten():
     """
     try:
         aktiv = subprocess.run(
-            ["defaults", "read", "de.iliasdownloader", "autoLoginAktiv"],
+            ["defaults", "read", "de.studysync", "autoLoginAktiv"],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
     except Exception:
@@ -64,7 +64,7 @@ def _holeAutoLoginDaten():
     if aktiv != "1":
         return None
 
-    defaults = ["defaults", "read", "de.iliasdownloader", "autoLoginBenutzer"]
+    defaults = ["defaults", "read", "de.studysync", "autoLoginBenutzer"]
     try:
         user = subprocess.run(defaults, capture_output=True, text=True, check=True).stdout.strip()
     except Exception:
@@ -72,7 +72,7 @@ def _holeAutoLoginDaten():
     if not user:
         return None
     cmd = ["security", "find-generic-password", "-s",
-           "de.iliasdownloader", "-a", user, "-w"]
+           "de.studysync", "-a", user, "-w"]
     try:
         passwort = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()[0]
     except Exception:

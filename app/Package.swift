@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "IliasDownloader",
+    name: "StudySync",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "IliasDownloader",
-            path: "Sources/IliasDownloader"
+            name: "StudySync",
+            path: "Sources/StudySync"
         )
     ]
 )

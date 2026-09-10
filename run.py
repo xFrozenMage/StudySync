@@ -1245,7 +1245,7 @@ def cmd_autosync(args):
         sys.exit(autosync.main())
         return
 
-    label = "de.iliasdownloader.autosync"
+    label = "de.studysync.autosync"
     agent_dir = Path(os.path.expanduser("~/Library/LaunchAgents"))
     plist = agent_dir / f"{label}.plist"
     log_dir = HERE / "logs"

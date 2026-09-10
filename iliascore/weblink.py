@@ -47,7 +47,7 @@ def _http(host: str, path: str, method: str = "GET",
           timeout: float = 60.0, versuche: int = 3):
     url = host + path
     req = urllib.request.Request(url, method=method, data=body)
-    req.add_header("User-Agent", "IliasDownloader/0.1")
+    req.add_header("User-Agent", "StudySync/0.1")
     for k, v in (headers or {}).items():
         req.add_header(k, v)
     # Retry bei transienten Fehlern (503/Timeout) – Nextcloud antwortet auf

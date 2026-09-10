@@ -25,7 +25,7 @@ final class AppModel: ObservableObject {
     /// sonst gegenseitig überschreiben (Lost Update, z.B. Plan vs. Regeln).
     private var runFachKette: Task<Void, Never>?
 
-    private var ordnerWatchQueue = DispatchQueue(label: "de.iliasdownloader.ordnerwatch")
+    private var ordnerWatchQueue = DispatchQueue(label: "de.studysync.ordnerwatch")
     private var watchDict: [URL: DispatchSourceFileSystemObject] = [:]
     /// Debounce für Ordner-Watch-Events: Ist eine Leer-Prüfung bereits geplant
     /// (gewartet auf den 0,4s-Delay), werden weitere Events im selben Fenster

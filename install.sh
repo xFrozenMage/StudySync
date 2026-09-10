@@ -32,7 +32,7 @@ echo "[2/4] Baue App ..."
 # 3) Kein Auto-Sync-Daemon mehr: Der Sync läuft ausschließlich in der App
 #    (Login-Item + 30s-Timer). Ein evtl. vorhandener Rest-LaunchAgent aus
 #    früheren Versionen wird entfernt.
-LABEL="de.iliasdownloader.autosync"
+LABEL="de.studysync.autosync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 if [ -f "$PLIST" ]; then
     echo "[3/4] Entferne alten Auto-Sync-Daemon (Rest aus früherer Version) ..."
@@ -43,7 +43,7 @@ else
 fi
 
 echo "[4/4] Fertig!"
-echo "     Öffne die App jetzt mit:  open '/Applications/IliasDownloader.app'"
+echo "     Öffne die App jetzt mit:  open '/Applications/StudySync.app'"
 echo "     (Beim ersten Start: Rechtsklick > Öffnen, da nicht notarisiert.)"
 echo "     Danach in den Einstellungen Auto-Login + Fächer/Zeiten einrichten."
 echo "     Automatischer Sync läuft über die App (Login-Item), kein separater Daemon."

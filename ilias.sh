@@ -1,4 +1,4 @@
 #!/bin/bash
-# ILIAS-Downloader Start
+# StudySync Start
 cd "$(dirname "$0")"
 exec ./venv/bin/python run.py "$@"

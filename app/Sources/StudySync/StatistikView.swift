@@ -2,7 +2,7 @@ import Combine
 import SwiftUI
 
 extension Notification.Name {
-    static let statistikFensterOeffnen = Notification.Name("de.iliasdownloader.statistikFensterOeffnen")
+    static let statistikFensterOeffnen = Notification.Name("de.studysync.statistikFensterOeffnen")
 }
 
 /// Persistenz der Statistik-Zähler (UserDefaults, Bundle-Domain).

@@ -31,7 +31,7 @@ def is_supported(link: str) -> bool:
 
 def _page_html(link: str, timeout: float = 60.0) -> str:
     req = urllib.request.Request(link, method="GET")
-    req.add_header("User-Agent", "IliasDownloader/0.1")
+    req.add_header("User-Agent", "StudySync/0.1")
     _, data, _ = tls.fetch(req, timeout=timeout)
     return data.decode("utf-8", "replace")
 
@@ -91,7 +91,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     geändert hat (Silent Update – alte Version wurde als .v<N>-Backup gesichert).
     """
     req = urllib.request.Request(url, method="GET")
-    req.add_header("User-Agent", "IliasDownloader/0.1")
+    req.add_header("User-Agent", "StudySync/0.1")
     if referer:
         req.add_header("Referer", referer)
     _, data, _ = tls.fetch(req, timeout=timeout, versuche=versuche)

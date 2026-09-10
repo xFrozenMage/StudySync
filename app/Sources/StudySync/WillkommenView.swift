@@ -13,7 +13,7 @@ struct WillkommenView: View {
                 Image(systemName: "tray.and.arrow.down.fill")
                     .font(.system(size: 28))
                     .foregroundStyle(.tint)
-                Text("Willkommen bei ILIAS Downloader")
+                Text("Willkommen bei StudySync")
                     .font(.title2.bold())
             }
 

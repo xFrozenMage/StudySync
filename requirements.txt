@@ -1,4 +1,4 @@
-# Python-Abhängigkeiten des ILIAS-Downloaders.
+# Python-Abhängigkeiten des StudySync.
 # Nach Neuaufbau des venv:
 #   python3 -m venv venv && venv/bin/pip install -r requirements.txt
 #   venv/bin/playwright install chromium

@@ -1,24 +1,24 @@
 #!/bin/bash
-# Baut die ILIAS-Downloader-App (dünner SwiftUI-Wrapper um run.py).
+# Baut die StudySync-App (dünner SwiftUI-Wrapper um run.py).
 # Verwendung: ./build_app.sh
 set -euo pipefail
 
 PROJEKT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$APP_DIR/build"
-BUNDLE="$BUILD_DIR/IliasDownloader.app"
+BUNDLE="$BUILD_DIR/StudySync.app"
 CONTENT="$BUNDLE/Contents"
 
 echo "[1/3] Swift-Build (Release) ..."
 cd "$APP_DIR"
 swift build -c release
 
-BIN="$(swift build -c release --show-bin-path)/IliasDownloader"
+BIN="$(swift build -c release --show-bin-path)/StudySync"
 
 echo "[2/3] App-Bundle anlegen ..."
 rm -rf "$BUNDLE"
 mkdir -p "$CONTENT/MacOS" "$CONTENT/Resources"
-cp "$BIN" "$CONTENT/MacOS/IliasDownloader"
+cp "$BIN" "$CONTENT/MacOS/StudySync"
 
 # App-Icon generieren (aus make_icon.swift), falls noch nicht vorhanden
 if [ ! -f "$APP_DIR/icon/AppIcon.icns" ]; then
@@ -43,19 +43,19 @@ cat > "$CONTENT/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>IliasDownloader</string>
-    <key>CFBundleDisplayName</key><string>IliasDownloader</string>
-    <key>CFBundleIdentifier</key><string>de.iliasdownloader</string>
+    <key>CFBundleName</key><string>StudySync</string>
+    <key>CFBundleDisplayName</key><string>StudySync</string>
+    <key>CFBundleIdentifier</key><string>de.studysync</string>
     <key>CFBundleVersion</key><string>0.2</string>
     <key>CFBundleShortVersionString</key><string>0.2</string>
-    <key>CFBundleExecutable</key><string>IliasDownloader</string>
+    <key>CFBundleExecutable</key><string>StudySync</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSRemindersFullAccessUsageDescription</key><string>IliasDownloader legt deine bestätigten Abgabetermine als Erinnerung an.</string>
+    <key>NSRemindersFullAccessUsageDescription</key><string>StudySync legt deine bestätigten Abgabetermine als Erinnerung an.</string>
     <key>NSCalendarsFullAccessUsageDescription</key><string>Für die Anlage von Abgabeterminen als Erinnerung.</string>
     <key>NSAppleEventsUsageDescription</key><string>Zum Öffnen der Erinnerungen-App.</string>
     <key>ILIASProjectDir</key><string>$ESCAPED</string>
@@ -64,8 +64,8 @@ cat > "$CONTENT/Info.plist" <<EOF
 EOF
 
 echo "[3/3] Nach /Applications installieren ..."
-INSTALL="/Applications/IliasDownloader.app"
-ALT_INSTALL="$HOME/Applications/IliasDownloader.app"
+INSTALL="/Applications/StudySync.app"
+ALT_INSTALL="$HOME/Applications/StudySync.app"
 TARGET=""
 if [ -w "/Applications" ]; then
     TARGET="$INSTALL"
@@ -76,7 +76,7 @@ else
 fi
 # Atomarer Tausch statt rm+cp: Das frisch gebaute Bundle landet erst auf
 # "<TARGET>.new", dann wird per mv getauscht. So gibt es nie ein Zeitfenster,
-# in dem /Applications/IliasDownloader.app fehlt – stirbt der Prozess mittendrin,
+# in dem /Applications/StudySync.app fehlt – stirbt der Prozess mittendrin,
 # liegt höchstens ein altes ".old"-Bundle herum (manuell reaktivierbar).
 cp -R "$BUNDLE" "$TARGET.new"
 rm -rf "$TARGET.old" 2>/dev/null || true

@@ -66,7 +66,7 @@ final class AppUpdate {
         let script = """
         REPO="\(escRepo)"
         STATUS="\(statusPfad)"
-        LOG="/tmp/ilias-update.log"
+        LOG="/tmp/studysync-update.log"
         {
           mkdir -p "$(dirname "$STATUS")"
           ALTER_COMMIT="$(/usr/bin/git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unbekannt)"
@@ -77,8 +77,8 @@ final class AppUpdate {
             cp "$REPO/config.json" "$REPO/config.json.bak-$(date +%Y%m%d-%H%M%S)"
             echo "== $(date +%H:%M:%S) config.json gesichert =="
           fi
-          ZIEL="/Applications/IliasDownloader.app"
-          [ -d "$ZIEL" ] || ZIEL="$HOME/Applications/IliasDownloader.app"
+          ZIEL="/Applications/StudySync.app"
+          [ -d "$ZIEL" ] || ZIEL="$HOME/Applications/StudySync.app"
           if /usr/bin/git -C "$REPO" pull --ff-only origin main; then
             echo "== $(date +%H:%M:%S) Pull ok, baue neu …"
           else
@@ -88,7 +88,7 @@ final class AppUpdate {
           if [ "$ROLLBACK" = 0 ]; then
             if bash "$REPO/app/build_app.sh"; then
               echo "== $(date +%H:%M:%S) Build ok, alte App beenden …"
-              pkill -x IliasDownloader || true
+              pkill -x StudySync || true
               echo "== $(date +%H:%M:%S) pkill exit=$? =="
               sleep 2
               open "$ZIEL"
@@ -105,12 +105,12 @@ final class AppUpdate {
             else
               echo "== ROLLBACK FEHLGESCHLAGEN – Repo-Zustand bitte manuell prüfen =="
             fi
-            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"Update fehlgeschlagen – auf den vorherigen Stand zurückgesetzt. Details: /tmp/ilias-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
+            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"Update fehlgeschlagen – auf den vorherigen Stand zurückgesetzt. Details: /tmp/studysync-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
             exit 1
           fi
           echo "== $(date +%H:%M:%S) Health-Check …"
           sleep 5
-          if pgrep -x IliasDownloader >/dev/null; then
+          if pgrep -x StudySync >/dev/null; then
             echo "== Health-Check ok, Update abgeschlossen =="
             NEUER_COMMIT="$(/usr/bin/git -C "$REPO" rev-parse --short HEAD)"
             printf '{"status":"ok","zeit":"%s","meldung":"Update auf Commit %s erfolgreich installiert."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NEUER_COMMIT" > "$STATUS"
@@ -118,10 +118,10 @@ final class AppUpdate {
             echo "== $(date +%H:%M:%S) App nach Neustart NICHT gestartet – selbstheilender Rollback =="
             /usr/bin/git -C "$REPO" reset --hard "$ALTER_COMMIT" || true
             bash "$REPO/app/build_app.sh" || true
-            pkill -x IliasDownloader || true
+            pkill -x StudySync || true
             sleep 2
             open "$ZIEL" || true
-            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"App startete nach dem Update nicht – alter Stand wiederhergestellt. Details: /tmp/ilias-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
+            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"App startete nach dem Update nicht – alter Stand wiederhergestellt. Details: /tmp/studysync-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
           fi
         } > "$LOG" 2>&1
         """
@@ -161,7 +161,7 @@ final class AppUpdate {
 
 /// Ergebnis eines Selbstupdates, das die App beim nächsten Start liest.
 ///
-/// Wird vom Update-Skript in `~/Library/Application Support/IliasDownloader/
+/// Wird vom Update-Skript in `~/Library/Application Support/StudySync/
 /// update_status.json` geschrieben (Erfolg oder Fehlschlag + Meldedung) und
 /// hier beim Start ausgelesen und als Benachrichtigung angezeigt – damit ein
 /// fehlgeschlagenes Update nicht nur im /tmp-Log versackt.
@@ -175,7 +175,7 @@ struct UpdateStatus: Codable {
             for: .applicationSupportDirectory, in: .userDomainMask
         ).first!
         return appSupport
-            .appendingPathComponent("IliasDownloader", isDirectory: true)
+            .appendingPathComponent("StudySync", isDirectory: true)
             .appendingPathComponent("update_status.json")
     }
 
