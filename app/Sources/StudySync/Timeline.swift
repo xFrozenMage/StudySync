@@ -24,6 +24,9 @@ struct TimelineWoche: Identifiable {
     var uebungen: [TimelineDatei] = []
     var folien: [TimelineDatei] = []
     var sonstiges: [TimelineDatei] = []
+    
+    /// Gibt an, wie viele Wochen seit dem letzten Eintrag vergangen sind (Standard 1).
+    var abstandZurVorwoche: Int = 1
 
     var wochenNummer: Int { id % 100 }
     var istLeer: Bool { uebungen.isEmpty && folien.isEmpty && sonstiges.isEmpty }
@@ -62,9 +65,7 @@ enum TimelineKategorie {
 /// Baut aus dem Fach-Zielordner die Wochen-Struktur der Semester-Historie.
 enum TimelineScanner {
     /// Scannt den Zielordner eines Faches und gruppiert alle einsortierten
-    /// Dateien nach ISO-Kalenderwochen ihrer Erstellungszeit. Lücken zwischen
-    /// Wochen mit Dateien werden als leere Wochen aufgefüllt; die aktuelle
-    /// (noch laufende) Woche zählt nie als leer.
+    /// Dateien nach ISO-Kalenderwochen. Leere Wochen werden automatisch übersprungen.
     static func scan(fach: Fach, engine: EngineClient) -> [TimelineWoche] {
         let root = fachOrdner(fach: fach, engine: engine)
         let kategorien: [TimelineKategorie] = [.uebung, .folie, .sonstiges]
@@ -96,20 +97,15 @@ enum TimelineScanner {
             }
             return woche
         }
-
-        // Lücken zwischen ältester und neuester Woche mit leeren Wochen füllen.
-        guard let erste = wochen.min(by: { $0.id < $1.id }),
-              let letzte = wochen.max(by: { $0.id < $1.id }) else { return [] }
-        var cursor = erste.montag
-        let letzterMontag = letzte.montag
-        while cursor <= letzterMontag {
-            let id = wochenId(cursor, kalender: kalender)
-            if !buckete.keys.contains(id) {
-                wochen.append(TimelineWoche(id: id, montag: cursor))
-            }
-            cursor = kalender.date(byAdding: DateComponents(day: 7), to: cursor) ?? cursor
-        }
+        
         wochen.sort { $0.id < $1.id }
+        
+        // Berechne den Abstand zur jeweiligen Vorwoche für den Zeit-Sprung-Indikator
+        for i in 1..<wochen.count {
+            let diffDays = kalender.dateComponents([.day], from: wochen[i-1].montag, to: wochen[i].montag).day ?? 7
+            wochen[i].abstandZurVorwoche = max(1, diffDays / 7)
+        }
+
         return wochen
     }
 
@@ -128,8 +124,6 @@ enum TimelineScanner {
         return base.appendingPathComponent(timelineNameSafe(fach.name))
     }
 
-    /// Ordner-Name der Kategorie – respektiert die Fach-Überschreibungen
-    /// (fach.ziel), analog zum Python-Core (organize.build_kind).
     private static func ordnerName(_ fach: Fach, _ kategorie: TimelineKategorie) -> String {
         switch kategorie {
         case .uebung: return fach.ziel["uebung"] ?? "Uebungen"
@@ -147,9 +141,6 @@ enum TimelineScanner {
         return t.isEmpty ? "kurs" : t
     }
 
-    /// Liefert die einsortierten Dateien eines Kategorie-Ordners (rekursiv,
-    /// z. B. Uebungen/Woche 01/…). .v<N>-Backups werden herausgefiltert; ihre
-    /// Existenz markiert die aktuelle Datei als „aktualisiert“.
     private static func scanneOrdner(_ ordner: URL, kategorie: TimelineKategorie) -> [TimelineDatei] {
         let fm = FileManager.default
         var isDir: ObjCBool = false
@@ -171,7 +162,7 @@ enum TimelineScanner {
                 }
                 continue
             }
-            if name.hasSuffix(".part") { continue } // abgebrochene Downloads
+            if name.hasSuffix(".part") { continue }
             gefunden.append(url)
         }
 
@@ -189,12 +180,10 @@ enum TimelineScanner {
         }
     }
 
-    /// z. B. "Blatt.pdf.v1.pdf" → Backup-Datei des Silent Updates.
     private static func istBackupDatei(_ name: String) -> Bool {
         name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) != nil
     }
 
-    /// "Blatt.pdf.v1.pdf" → "Blatt.pdf" (Name der aktuellen Original-Datei).
     private static func originalName(_ name: String) -> String? {
         guard let treffer = name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) else { return nil }
         return String(name[..<treffer.lowerBound])
@@ -248,12 +237,8 @@ struct TimelineBaum: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-
-            // Wurzel-Knoten in der Mitte, über die ganze Kopfzeile mit den drei
-            // Startpunkten durch schräge Linien verbunden.
             ZStack(alignment: .top) {
                 VStack(spacing: 0) {
-                    // Spalten-Kopfzeile
                     HStack(spacing: 0) {
                         Spacer().frame(width: 90)
                         TimelineKopf(kategorie: .uebung).frame(maxWidth: .infinity)
@@ -262,7 +247,6 @@ struct TimelineBaum: View {
                     }
                     .padding(.bottom, 8)
 
-                    // Startpunkte der Linien
                     if !wochen.isEmpty {
                         HStack(spacing: 0) {
                             Spacer().frame(width: 90)
@@ -281,23 +265,34 @@ struct TimelineBaum: View {
                     let letzteX = 90 + spaltenbreite * 5 / 6
                     let wurzelX = mitteX
 
-ZStack {
-                    Path { p in
-                        for x in [ersteX, mitteX, letzteX] {
+                    ZStack {
+                        // Linien als Gradienten in die jeweilige Spaltenfarbe
+                        Path { p in
                             p.move(to: CGPoint(x: wurzelX, y: 3))
-                            p.addLine(to: CGPoint(x: x, y: m.size.height))
+                            p.addLine(to: CGPoint(x: ersteX, y: m.size.height))
                         }
-                    }
-                    .stroke(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .green.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, lineCap: .round))
 
-                    // Wurzel-Knoten exakt auf dem Konvergenzpunkt der drei Linien
-                    Circle()
-                        .fill(Color.secondary.opacity(0.7))
-                        .frame(width: 9, height: 9)
-                        .position(x: wurzelX, y: 3)
+                        Path { p in
+                            p.move(to: CGPoint(x: wurzelX, y: 3))
+                            p.addLine(to: CGPoint(x: mitteX, y: m.size.height))
+                        }
+                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .blue.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+
+                        Path { p in
+                            p.move(to: CGPoint(x: wurzelX, y: 3))
+                            p.addLine(to: CGPoint(x: letzteX, y: m.size.height))
+                        }
+                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .indigo.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+
+                        // Wurzel-Knoten
+                        Circle()
+                            .fill(Color.secondary.opacity(0.7))
+                            .frame(width: 9, height: 9)
+                            .position(x: wurzelX, y: 3)
+                    }
                 }
             }
-        }
 
             if wochen.isEmpty {
                 Text("Noch keine heruntergeladenen Dateien.")
@@ -311,7 +306,7 @@ ZStack {
                 // Abschluss der Linien am Ende
                 HStack(spacing: 0) {
                     Spacer().frame(width: 90)
-                    Rectangle().fill(Color.clear).frame(width: 2, height: 10).frame(maxWidth: .infinity)
+                    Rectangle().fill(Color.clear).frame(width: 3, height: 10).frame(maxWidth: .infinity)
                 }
             }
         }
@@ -320,7 +315,7 @@ ZStack {
     }
 }
 
-/// Kleine Spalten-Überschrift (Übungen / Folien / Sonstiges).
+/// Kleine Spalten-Überschrift.
 private struct TimelineKopf: View {
     let kategorie: TimelineKategorie
 
@@ -332,42 +327,36 @@ private struct TimelineKopf: View {
     }
 }
 
-/// Eine Wochen-Zeile: Datum links + drei Spalten-Knoten für die Fächer.
+/// Eine Wochen-Zeile mit sanftem Hover-Highlight.
 private struct TimelineZeile: View {
     let woche: TimelineWoche
-
     @State private var isHovered = false
-    @State private var hoverTask: Task<Void, Never>? = nil
 
     var body: some View {
         HStack(spacing: 0) {
             // Datum Spalte
             Text(wocheDatumText)
                 .font(.caption2)
-                .foregroundStyle(woche.istLeer ? Color.secondary.opacity(0.4) : Color.secondary)
+                .foregroundStyle(Color.secondary)
                 .frame(width: 80, alignment: .trailing)
                 .padding(.trailing, 10)
 
             // Timeline Spalten
-            TimelineKnoten(dateien: woche.uebungen, farbe: .green, leer: woche.istLeer)
+            TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche)
                 .frame(maxWidth: .infinity)
-            TimelineKnoten(dateien: woche.folien, farbe: .blue, leer: woche.istLeer)
+            TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche)
                 .frame(maxWidth: .infinity)
-            TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer)
+            TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche)
                 .frame(maxWidth: .infinity)
         }
-        .frame(height: 44)
-        .background(Color.white.opacity(0.001))
+        .frame(height: 48)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isHovered ? Color.white.opacity(0.04) : Color.clear)
+        )
         .onHover { hover in
-            hoverTask?.cancel()
-            if hover {
-                isHovered = true
-            } else {
-                hoverTask = Task {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run { isHovered = false }
-                }
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isHovered = hover
             }
         }
         .zIndex(isHovered ? 100 : 0)
@@ -378,72 +367,94 @@ private struct TimelineZeile: View {
     }
 }
 
-/// Ein Knoten einer Spalte: durchgehende Linie + Punkt; zeigt bei Hover aufgefächerte Karten.
+/// Ein Knoten, der auf Klick reagiert und Time-Skips durch gestrichelte Linien visualisiert.
 private struct TimelineKnoten: View {
     let dateien: [TimelineDatei]
     let farbe: Color
-    let leer: Bool
+    let abstand: Int
 
     @State private var isHovered = false
-    @State private var hoverTask: Task<Void, Never>? = nil
+    @State private var isExpanded = false
 
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
 
     var body: some View {
         ZStack {
-            Color.white.opacity(0.001)
+            Color.white.opacity(0.001) // Hitbox
 
-            Rectangle()
-                .fill(Color.secondary.opacity(leer ? 0.15 : 0.3))
-                .frame(width: 2)
-                .frame(maxHeight: .infinity)
+            // Vertikale Verbindungslinie
+            GeometryReader { geo in
+                Path { p in
+                    p.move(to: CGPoint(x: geo.size.width / 2, y: 0))
+                    p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height))
+                }
+                .stroke(
+                    Color.secondary.opacity(dateien.isEmpty ? 0.15 : 0.4),
+                    style: StrokeStyle(
+                        lineWidth: 3,
+                        lineCap: .round,
+                        dash: abstand > 1 ? [6, 5] : [] // Gestrichelt bei Zeitsprung
+                    )
+                )
+            }
+            .frame(width: 3)
 
+            // Interaktive Node
             if dateien.isEmpty {
                 Circle()
-                    .stroke(Color.secondary.opacity(0.3), lineWidth: 1.5)
-                    .frame(width: 6, height: 6)
+                    .stroke(Color.secondary.opacity(0.3), lineWidth: 2)
+                    .frame(width: 8, height: 8)
             } else {
+                let nodeColor = hatUpdate ? Color.orange : farbe
+
                 Circle()
-                    .fill(hatUpdate ? Color.orange : farbe)
-                    .frame(width: 10, height: 10)
-                    .overlay(alignment: .bottom) {
-                        if isHovered {
-                            KartenFaecher(dateien: dateien, farbe: farbe)
-                                .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
-                                .zIndex(100)
+                    .fill(nodeColor)
+                    .frame(width: 12, height: 12)
+                    .shadow(color: nodeColor.opacity(isHovered ? 0.8 : 0.4), radius: isHovered ? 6 : 3)
+                    .scaleEffect(isHovered ? 1.25 : 1.0)
+                    // Badge für Dateianzahl
+                    .overlay(alignment: .topTrailing) {
+                        if dateien.count > 1 {
+                            Text("\(dateien.count)")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .background(Color.black.opacity(0.75))
+                                .clipShape(Capsule())
+                                .offset(x: 12, y: -8)
                         }
                     }
+                    // Update-Icon
                     .overlay {
                         if hatUpdate {
                             Image(systemName: "arrow.triangle.2.circlepath")
                                 .font(.system(size: 7, weight: .bold))
                                 .foregroundStyle(.white)
-                                .offset(x: -4, y: -4)
+                        }
+                    }
+                    // PDFs bei Klick ausfahren
+                    .overlay(alignment: .bottom) {
+                        if isExpanded {
+                            KartenFaecher(dateien: dateien, farbe: farbe)
+                                .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
+                                .zIndex(100)
+                        }
+                    }
+                    .onHover { hover in
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            isHovered = hover
+                        }
+                    }
+                    .onTapGesture {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                        withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                            isExpanded.toggle()
                         }
                     }
             }
         }
-        .onHover { hover in
-            if !dateien.isEmpty {
-                hoverTask?.cancel()
-                if hover {
-                    withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                        isHovered = true
-                    }
-                } else {
-                    hoverTask = Task {
-                        try? await Task.sleep(nanoseconds: 250_000_000)
-                        guard !Task.isCancelled else { return }
-                        await MainActor.run {
-                            withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                                isHovered = false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .zIndex(isHovered ? 100 : 0)
+        .zIndex((isHovered || isExpanded) ? 100 : 0)
     }
 }
 
@@ -458,14 +469,11 @@ private struct KartenFaecher: View {
     var body: some View {
         let count = dateien.count
 
-        // Konstanten für die Fächer-Ausbreitung berechnen
         let stepX = min(30.0, 220.0 / Double(max(1, count - 1)))
         let totalX = stepX * Double(count - 1)
-        // Die Hitbox-Breite ist die visuelle Fächer-Breite + Puffer
         let hitWidth = CGFloat(totalX) + 120.0
 
         ZStack {
-            // Hitbox-Sensor für den RELATIVEN Hover (trackt die X-Koordinate der Maus)
             Color.white.opacity(0.001)
                 .frame(width: hitWidth, height: 240)
                 .offset(y: -70)
@@ -473,7 +481,6 @@ private struct KartenFaecher: View {
             ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
                 let isFocused = hoveredIndex == index
 
-                // 1. Basis-Winkel und Basis-X-Offset
                 let stepAngle = min(12.0, 100.0 / Double(max(1, count - 1)))
                 let startAngle = -(stepAngle * Double(count - 1)) / 2.0
                 let baseAngle = count > 1 ? startAngle + (Double(index) * stepAngle) : 0
@@ -484,8 +491,6 @@ private struct KartenFaecher: View {
                 let normalizedPos = count > 1 ? (Double(index) / Double(count - 1)) * 2 - 1 : 0
                 let yArc = (normalizedPos * normalizedPos) * 12.0
 
-                // 2. "Push Aside" Logik & Z-Index Layering
-                // (als reine let-Ausdrücke formuliert, damit die ForEach-Typ-Inferenz stabil bleibt)
                 let focusAbstand = hoveredIndex.map { index - $0 } ?? 0
                 let hoverAktiv = hoveredIndex != nil
                 let pushX: Double = !hoverAktiv ? 0 : (focusAbstand < 0 ? -45 - Double(abs(focusAbstand)) * 4 : (focusAbstand > 0 ? 45 + Double(abs(focusAbstand)) * 4 : 0))
@@ -499,16 +504,13 @@ private struct KartenFaecher: View {
                     .zIndex(zIdx)
             }
         }
-        // Das Herzstück des Upgrades: Continuous Hover übersetzt die X-Koordinate in die Karte!
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
             case .active(let location):
-                // Wieder drinnen → laufenden Schließ-Task abbrechen (kein Jitter)
                 hoverTask?.cancel()
-                // location.x geht von 0 bis hitWidth. Wir teilen diese Strecke in "Slices" auf.
                 let percentage = location.x / hitWidth
                 var targetIndex = Int(percentage * CGFloat(count))
-                targetIndex = max(0, min(count - 1, targetIndex)) // Clamping (Sicherheit)
+                targetIndex = max(0, min(count - 1, targetIndex))
 
                 if hoveredIndex != targetIndex {
                     withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
@@ -516,9 +518,8 @@ private struct KartenFaecher: View {
                     }
                 }
             case .ended:
-                // Grace Period: kurzes Rausfahren lässt den Fächer nicht sofort einklappen
                 hoverTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 200_000_000) // 200ms
+                    try? await Task.sleep(nanoseconds: 200_000_000)
                     guard !Task.isCancelled else { return }
                     withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
                         hoveredIndex = nil
@@ -539,7 +540,6 @@ private struct TimelineDateiKarte: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Vorschau-Bereich
             ZStack {
                 Color(nsColor: .controlBackgroundColor)
                 if let thumbnail = thumbnail {
@@ -558,7 +558,6 @@ private struct TimelineDateiKarte: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .padding(4)
 
-            // Text-Bereich
             Text(datei.name)
                 .font(.system(size: 10, weight: .medium))
                 .lineLimit(2)
