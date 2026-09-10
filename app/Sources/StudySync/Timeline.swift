@@ -1,14 +1,8 @@
 import AppKit
+import Combine
 import Foundation
 import PDFKit
 import SwiftUI
-
-/// Höhe des Karten-Decks (beeinflusst Layout NICHT – wird per Offset über den
-/// Knoten gelegt, damit das Wochen-Raster stabil bleibt).
-private let timelineDeckHoehe: CGFloat = 112
-/// Vertikaler Abstand: versetzt das Deck so, dass seine Unterkante am
-/// oberen Rand des Knoten-Punkts sitzt (Knotenzelle ist 34 pt hoch).
-private let timelineDeckAbstand: CGFloat = -96
 
 /// Eine Datei im Semester-Verlauf: einsortiert in eine der drei Kategorien.
 struct TimelineDatei: Identifiable {
@@ -235,6 +229,74 @@ enum TimelineScanner {
 
 // MARK: - Views
 
+/// Gemeinsamer Zustand der Knoten: Pin + Hover je Tag (Spalten-Woche).
+/// Liegt auf TimelineBaum-Ebene, damit die Karten vom Knoten entkoppelt als
+/// frei schwebendes Overlay gezeichnet werden können (kein Clipping, kein
+/// Layout-Einfluss) und das Deck beim Hovern über die Karten offen bleibt.
+final class TimelineDeckZustand: ObservableObject {
+    struct Knoten {
+        var pin = false
+        var hover = false
+    }
+
+    @Published private(set) var knoten: [Int: Knoten] = [:]
+    private var ausblendTimer: Timer?
+
+    func istOffen(_ id: Int) -> Bool {
+        guard let k = knoten[id] else { return false }
+        return k.pin || k.hover
+    }
+
+    func istHover(_ id: Int) -> Bool {
+        knoten[id]?.hover ?? false
+    }
+
+    func setzePin(_ wert: Bool, id: Int) {
+        var k = knoten[id] ?? Knoten()
+        k.pin = wert
+        knoten[id] = k
+    }
+
+    /// Hover mit kurzem Delay ausblenden (0,15 s), damit der Übergang
+    /// Knoten ↔ Deck beim Maus-Verlassen nicht flackert.
+    func setzeHover(_ wert: Bool, id: Int) {
+        if wert {
+            ausblendTimer?.invalidate()
+            var k = knoten[id] ?? Knoten()
+            k.hover = true
+            knoten[id] = k
+        } else {
+            planeAusblendung(id: id)
+        }
+    }
+
+    private func planeAusblendung(id: Int) {
+        ausblendTimer?.invalidate()
+        ausblendTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                var k = self?.knoten[id] ?? Knoten()
+                k.hover = false
+                self?.knoten[id] = k
+            }
+        }
+    }
+}
+
+/// Ein Knoten meldet seine Bildschirmposition + Offen-Status an das Panel,
+/// damit dort die Karten exakt darüber positioniert werden können.
+private struct TimelineDeckAnker: Identifiable, Equatable {
+    let id: Int
+    let offen: Bool
+    let bounds: Anchor<CGRect>
+}
+
+private struct TimelineDeckAnkerKey: PreferenceKey {
+    static var defaultValue: [TimelineDeckAnker] = []
+    static func reduce(value: inout [TimelineDeckAnker], nextValue: () -> [TimelineDeckAnker]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 /// Ausklappbarer Abschnitt „Semester-Historie“ (in der Fachansicht ganz unten).
 struct TimelinePanel: View {
     let wochen: [TimelineWoche]
@@ -251,10 +313,40 @@ struct TimelinePanel: View {
 }
 
 /// Wurzel-Knoten + drei Spalten, darunter eine Zeile pro Kalenderwoche.
+/// Die Karten-Deck übernehmen die Knoten NICHT selbst – offene Decks werden
+/// hier in einem Overlay exakt über dem Knoten positioniert. Dadurch schwebt
+/// das Deck über allen Zeilen und wird von keiner Zelle/Zeile beschnitten.
 struct TimelineBaum: View {
     let wochen: [TimelineWoche]
+    @StateObject private var zustand = TimelineDeckZustand()
 
     var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                inhalt
+            }
+            .overlayPreferenceValue(TimelineDeckAnkerKey.self) { anker in
+                ForEach(anker) { a in
+                    if a.offen {
+                        let rect = geo[a.bounds]
+                        // Die Karten liegen als Schwebe-Overlay auf Panel-Ebene:
+                        // Zentriert auf dem Knoten-Mittelpunkt zeichnet das Deck die
+                        // Karten (per internem Offset) genau darüber – ohne dass eine
+                        // Zeile/Zelle das Deck beschneiden oder Layout-Positionen verändern könnte.
+                        KartenDeck(
+                            dateien: dateien(fuer: a.id),
+                            externHover: { an in zustand.setzeHover(an, id: a.id) }
+                        )
+                        .position(x: rect.midX, y: rect.midY)
+                        .zIndex(100)
+                    }
+                }
+            }
+        }
+        .frame(minHeight: 40)
+    }
+
+    private var inhalt: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Wurzel-Knoten (reine Optik, macht nichts)
             Circle()
@@ -293,12 +385,24 @@ struct TimelineBaum: View {
                     .padding(.vertical, 8)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche)
+                    TimelineZeile(woche: woche, zustand: zustand)
                 }
             }
         }
         .padding(.top, 6)
         .padding(.bottom, 8)
+    }
+
+    /// Knoten-ID → Dateien der Kategorie (id = woche.id * 10 + Spalte).
+    private func dateien(fuer id: Int) -> [TimelineDatei] {
+        let wocheId = id / 10
+        let spalte = id % 10
+        guard let woche = wochen.first(where: { $0.id == wocheId }) else { return [] }
+        switch spalte {
+        case 0: return woche.uebungen
+        case 1: return woche.folien
+        default: return woche.sonstiges
+        }
     }
 }
 
@@ -317,18 +421,16 @@ private struct TimelineKopf: View {
 /// Eine Wochen-Zeile: drei Spalten-Knoten + kleines Wochen-Datum darunter.
 private struct TimelineZeile: View {
     let woche: TimelineWoche
-    /// Hebt die ganze Zeile bei sichtbarem Karten-Deck über Nachbar-Zeilen,
-    /// damit das Deck (das nach oben ragt) nicht von der Zeile darüber verdeckt wird.
-    @State private var deckAktiv = false
+    @ObservedObject var zustand: TimelineDeckZustand
 
     var body: some View {
         VStack(spacing: 2) {
             HStack(spacing: 0) {
-                TimelineKnoten(dateien: woche.uebungen, farbe: .green, leer: woche.istLeer, deckAktiv: $deckAktiv)
+                TimelineKnoten(id: woche.id * 10, dateien: woche.uebungen, farbe: .green, leer: woche.istLeer, zustand: zustand)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.folien, farbe: .blue, leer: woche.istLeer, deckAktiv: $deckAktiv)
+                TimelineKnoten(id: woche.id * 10 + 1, dateien: woche.folien, farbe: .blue, leer: woche.istLeer, zustand: zustand)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer, deckAktiv: $deckAktiv)
+                TimelineKnoten(id: woche.id * 10 + 2, dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer, zustand: zustand)
                     .frame(maxWidth: .infinity)
             }
 
@@ -337,7 +439,6 @@ private struct TimelineZeile: View {
                 .foregroundStyle(woche.istLeer ? Color.secondary.opacity(0.6) : Color.secondary)
         }
         .frame(height: 46)
-        .zIndex(deckAktiv ? 1 : 0)
     }
 
     private var wocheDatumText: String {
@@ -345,58 +446,40 @@ private struct TimelineZeile: View {
     }
 }
 
-/// Ein Knoten einer Spalte: durchgehende Linie + Punkt. Bei Dateien zeigt er
-/// beim Hovern ein Karten-Deck darüber; ein Linksklick pinnt das Deck an,
-/// sodass es offen bleibt. Ein Update (Silent Update) färbt den Knoten orange
-/// und versieht ihn mit einem kleinen Icon.
+/// Ein Knoten einer Spalte: durchgehende Linie + Punkt. Bei Dateien meldet er
+/// seine Position ans Panel (Preference), dort wird das Karten-Deck gezeichnet.
+/// Ein Linksklick pinnt das Deck an; ein Update (Silent Update) färbt den
+/// Knoten orange und versieht ihn mit einem kleinen Icon.
 private struct TimelineKnoten: View {
+    let id: Int
     let dateien: [TimelineDatei]
     let farbe: Color
     let leer: Bool
-    @Binding var deckAktiv: Bool
-
-    @State private var isHovering = false
-    @State private var isPinned = false
-    /// Verzögerte Deck-Ausblendung, damit der Übergang Knoten ↔ Deck beim
-    /// Entfernen der Maus nicht ein einzelnes Frame lang aufklappt.
-    @State private var ausblendTask: DispatchWorkItem?
+    @ObservedObject var zustand: TimelineDeckZustand
 
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
-    private var deckZeigen: Bool { !dateien.isEmpty && (isHovering || isPinned) }
+    private var deckOffen: Bool { !dateien.isEmpty && zustand.istOffen(id) }
+    private var isHovering: Bool { zustand.istHover(id) }
 
     var body: some View {
-        ZStack {
-            // Knoten aus Linie + Punkt – nur AUF DIESEM Bereich wirkt der Pin-Klick.
-            knotenGrafig
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard !dateien.isEmpty else { return }
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                        isPinned.toggle()
-                    }
+        knotenGrafig
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !dateien.isEmpty else { return }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    zustand.setzePin(
+                        !(zustand.knoten[id]?.pin == true),
+                        id: id
+                    )
                 }
-
-            // Karten-Deck über dem Knoten (ohne Layout-Einfluss auf das Raster).
-            if deckZeigen {
-                KartenDeck(dateien: dateien, externHover: halteDeck(value:))
-                    .offset(y: timelineDeckAbstand)
-                    .transition(.scale(scale: 0.85, anchor: .bottom).combined(with: .opacity))
-                    .zIndex(100)
             }
-        }
-        .frame(height: 34)
-        .onHover { an in
-            if an {
-                ausblendTask?.cancel()
-                isHovering = true
-            } else {
-                planeAusblendung()
+            .onHover { an in zustand.setzeHover(an, id: id) }
+            .frame(height: 40)
+            .anchorPreference(key: TimelineDeckAnkerKey.self, value: .bounds) { bounds in
+                [TimelineDeckAnker(id: id, offen: deckOffen, bounds: bounds)]
             }
-        }
-        .onChange(of: deckZeigen) { _, _ in deckAktiv = deckZeigen }
-        .zIndex(deckZeigen ? 2 : 0)
-        .help(leer ? "In dieser Woche nichts hochgeladen" : "")
+            .help(leer ? "In dieser Woche nichts hochgeladen" : "")
     }
 
     @ViewBuilder
@@ -407,69 +490,100 @@ private struct TimelineKnoten: View {
                 .frame(width: 2)
 
             if dateien.isEmpty {
-                Circle()
-                    .stroke(Color.secondary.opacity(0.55), lineWidth: 1.5)
-                    .frame(width: 7, height: 7)
+                KreisHohl(scaled: isHovering)
             } else {
-                Circle()
-                    .fill(hatUpdate ? Color.orange : farbe)
-                    .frame(width: 10, height: 10)
-                if hatUpdate {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: -4, y: -4)
+                ZStack {
+                    Circle()
+                        .fill(hatUpdate ? Color.orange : farbe)
+                        .frame(width: 10, height: 10)
+                    if hatUpdate {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(.white)
+                            .offset(x: -4, y: -4)
+                    }
                 }
+                .scaleEffect(isHovering ? 1.3 : 1.0)
+                .animation(.spring(response: 0.2, dampingFraction: 0.7), value: isHovering)
             }
         }
     }
 
-    /// Hält das Deck offen, solange der Mauszeiger über den Karten liegt
-    /// (die Karten liegen außerhalb der Knoten-Hover-Fläche).
-    private func halteDeck(value an: Bool) {
-        if an {
-            ausblendTask?.cancel()
-            isHovering = true
-        } else {
-            planeAusblendung()
+    /// Hohler Punkt für leere Wochen – wächst beim Hovern minimal mit, damit
+    /// die Hover-Fläche spürbarer wird.
+    private struct KreisHohl: View {
+        let scaled: Bool
+        var body: some View {
+            Circle()
+                .stroke(Color.secondary.opacity(0.55), lineWidth: 1.5)
+                .frame(width: 7, height: 7)
+                .scaleEffect(scaled ? 1.35 : 1.0)
+                .animation(.spring(response: 0.2, dampingFraction: 0.7), value: scaled)
         }
-    }
-
-    private func planeAusblendung() {
-        ausblendTask?.cancel()
-        let w = DispatchWorkItem { isHovering = false }
-        ausblendTask = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
     }
 }
 
-/// „Zusammengepferchte“ Karten des Knotens: schmal überlappend im Ruhezustand,
-/// beim Hovern fächern sie sich horizontal auf und lassen sich anklicken.
+/// Rundes Karten-Deck über dem Knoten: Karten stapeln sich als Halbkreis-Bogen.
+/// Fährt man über eine einzelne Karte, wird sie angehoben, gerade und größer –
+/// die übrigen Karten machen ihr ein Stück weit Platz (weiterer Bogen).
 private struct KartenDeck: View {
     let dateien: [TimelineDatei]
     var externHover: ((Bool) -> Void)?
 
-    @State private var deckHover = false
+    static let kartenHoehe: CGFloat = 84
+    static let stapelXDistanz: CGFloat = 7      // Bogen im Ruhezustand
+    static let stapelYDistanz: CGFloat = -6
+    static let stapelWinkel: CGFloat = 3.5
+    static let fokusXDistanz: CGFloat = 24      // Bogen bei Karten-Hover
+    static let fokusWinkel: CGFloat = 7
+    static let fokusAnhebung: CGFloat = -20
+    static let feder = Animation.spring(response: 0.28, dampingFraction: 0.65)
 
+    @State private var deckHover = false
+    @State private var hoveredIndex: Int? = nil
+
+    /// Kombinierter Zustand, damit alle Karten-Animationen synchron laufen.
+    private var anzeigeStand: String { "\(deckHover)-\(hoveredIndex.map(String.init) ?? "-")" }
+    private var istFokus: Bool { hoveredIndex != nil }
+
+    /// Das Deck passt sich der Kartenzahl an (gestapelter Bogen + angehobene Karte).
+    private var deckHoehe: CGFloat {
+        let stapel = CGFloat(max(0, dateien.count - 1)) * abs(Self.stapelYDistanz)
+        return Self.kartenHoehe + stapel + 26
+    }
     private var breite: CGFloat {
-        let n = CGFloat(max(0, dateien.count - 1))
-        return 100 + n * (deckHover ? 40 : 8)
+        Self.fokusXDistanz + CGFloat(max(0, dateien.count - 1)) * (istFokus ? Self.fokusXDistanz : Self.stapelXDistanz) + 4
     }
 
     var body: some View {
+        // Die Karten sind am Deck-Boden verankert; `.offset(y: -deckHoehe/2)`
+        // verschiebt den Inhalt nach oben, sodass die Unterkante am Knoten-Punkt
+        // sitzt (das Deck wird im Knoten zentriert platziert).
         ZStack(alignment: .bottomLeading) {
             ForEach(Array(dateien.enumerated()), id: \.offset) { index, datei in
+                let fokussiert = hoveredIndex == index
+                // Gewählte Karte liegt exakt gerade; die übrigen fächern im Bogen auf.
+                let winkel = fokussiert ? 0.0 : Double(index) * (istFokus ? Self.fokusWinkel : Self.stapelWinkel)
                 DateiKarte(datei: datei)
                     .offset(
-                        x: deckHover ? CGFloat(index) * 40 : CGFloat(index) * 8,
-                        y: deckHover ? 0 : CGFloat(index) * -5
+                        x: CGFloat(index) * (istFokus ? Self.fokusXDistanz : Self.stapelXDistanz),
+                        y: CGFloat(index) * Self.stapelYDistanz + (fokussiert ? Self.fokusAnhebung : 0)
                     )
-                    .rotationEffect(.degrees(deckHover ? 0 : Double(index) * 2.0))
-                    .animation(.spring(response: 0.4, dampingFraction: 0.6), value: deckHover)
-                    .zIndex(Double(dateien.count - index))
+                    .rotationEffect(.degrees(winkel))
+                    .scaleEffect(fokussiert ? 1.12 : 1.0)
+                    .animation(Self.feder, value: anzeigeStand)
+                    .zIndex(fokussiert ? 100 : Double(dateien.count - index))
+                    .onHover { an in
+                        if an {
+                            hoveredIndex = index
+                        } else if hoveredIndex == index {
+                            hoveredIndex = nil
+                        }
+                    }
             }
         }
-        .frame(width: breite, height: timelineDeckHoehe, alignment: .bottomLeading)
+        .frame(width: breite, height: deckHoehe, alignment: .bottomLeading)
+        .offset(y: -deckHoehe / 2)
         .onHover { an in
             deckHover = an
             externHover?(an)
@@ -485,7 +599,7 @@ private struct DateiKarte: View {
     @State private var bild: NSImage?
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             ZStack {
                 RoundedRectangle(cornerRadius: 4)
                     .fill(Color(nsColor: .controlBackgroundColor))
@@ -493,14 +607,14 @@ private struct DateiKarte: View {
                     Image(nsImage: bild)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 74, height: 62)
+                        .frame(width: 64, height: 50)
                 } else {
                     ProgressView()
                         .controlSize(.mini)
-                        .frame(width: 74, height: 62)
+                        .frame(width: 64, height: 50)
                 }
             }
-            .frame(width: 80, height: 66)
+            .frame(width: 70, height: 54)
             .overlay(alignment: .topTrailing) {
                 if datei.aktualisiert {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -517,7 +631,7 @@ private struct DateiKarte: View {
                 .truncationMode(.middle)
         }
         .padding(4)
-        .frame(width: 88, height: 104)
+        .frame(width: 78, height: KartenDeck.kartenHoehe)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
