@@ -74,8 +74,15 @@ elif [ -d "$HOME/Applications" ]; then
 else
     mkdir -p "$HOME/Applications" && TARGET="$ALT_INSTALL"
 fi
-rm -rf "$TARGET"
-cp -R "$BUNDLE" "$TARGET"
+# Atomarer Tausch statt rm+cp: Das frisch gebaute Bundle landet erst auf
+# "<TARGET>.new", dann wird per mv getauscht. So gibt es nie ein Zeitfenster,
+# in dem /Applications/IliasDownloader.app fehlt – stirbt der Prozess mittendrin,
+# liegt höchstens ein altes ".old"-Bundle herum (manuell reaktivierbar).
+cp -R "$BUNDLE" "$TARGET.new"
+rm -rf "$TARGET.old" 2>/dev/null || true
+mv "$TARGET" "$TARGET.old" 2>/dev/null || true
+mv "$TARGET.new" "$TARGET"
+rm -rf "$TARGET.old"
 # Cleanup vor dem Signieren: xattr/resource-forks und .DS_Store verhindern sonst
 # die Codesignierung ("resource fork ... not allowed").
 xattr -cr "$TARGET" >/dev/null 2>&1 || true

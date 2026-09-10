@@ -50,21 +50,80 @@ final class AppUpdate {
 
     /// Startet das Update als getrennten Shell-Prozess (nohup-artig), damit
     /// der laufende App-Prozess – der von der Shell per `pkill` beendet wird –
-    /// den Vorgang nicht mit abwürgt: Pull → Build (build_app.sh) → Neustart.
+    /// den Vorgang nicht mit abwürgt.
+    ///
+    /// Ablauf: config.json sichern → `git pull --ff-only` → Build
+    /// (build_app.sh) → pkill (alte App) → Neustart → Health-Check. JEDER
+    /// Fehlschlag stellt das Repo auf den vorherigen Commit zurück (Rollback);
+    /// schlägt der Self-Health-Check nach dem Neustart fehl, wird ebenso
+    /// zurückgesetzt, neu gebaut und neu gestartet. Das Endergebnis landet als
+    /// Marker unter `UpdateStatus.pfad`, den die App beim nächsten Start liest
+    /// und dem Nutzer als Benachrichtigung zeigt.
     func ladeHerunterUndStarteNeu() {
         let repo = Selbst.projektOrdner()
         let escRepo = repo.replacingOccurrences(of: "\"", with: "\\\"")
+        let statusPfad = UpdateStatus.pfad.path.replacingOccurrences(of: "\"", with: "\\\"")
         let script = """
-        cd "\(escRepo)" && { \
-        echo "== $(date +%H:%M:%S) Update gestartet ==" && \
-        /usr/bin/git pull --ff-only origin main && \
-        { echo "== $(date +%H:%M:%S) Pull ok, baue neu …" && \
-        bash app/build_app.sh && \
-        { echo "== $(date +%H:%M:%S) Build ok, alte App beenden …" && \
-        pkill -x IliasDownloader; echo "== $(date +%H:%M:%S) pkill exit=$? ==" && \
-        sleep 2 && open "/Applications/IliasDownloader.app" ; \
-        echo "== $(date +%H:%M:%S) Neustart angestoßen ==" ; } ; } ; \
-        } > /tmp/ilias-update.log 2>&1
+        REPO="\(escRepo)"
+        STATUS="\(statusPfad)"
+        LOG="/tmp/ilias-update.log"
+        {
+          mkdir -p "$(dirname "$STATUS")"
+          ALTER_COMMIT="$(/usr/bin/git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unbekannt)"
+          ROLLBACK=0
+          echo "== $(date +%H:%M:%S) Update gestartet, Rollback-Punkt: $ALTER_COMMIT =="
+          # E: config.json VOR allem anderen sichern (Fächerliste ist unersetzbar).
+          if [ -f "$REPO/config.json" ]; then
+            cp "$REPO/config.json" "$REPO/config.json.bak-$(date +%Y%m%d-%H%M%S)"
+            echo "== $(date +%H:%M:%S) config.json gesichert =="
+          fi
+          ZIEL="/Applications/IliasDownloader.app"
+          [ -d "$ZIEL" ] || ZIEL="$HOME/Applications/IliasDownloader.app"
+          if /usr/bin/git -C "$REPO" pull --ff-only origin main; then
+            echo "== $(date +%H:%M:%S) Pull ok, baue neu …"
+          else
+            echo "== $(date +%H:%M:%S) PULL FEHLGESCHLAGEN (Netz oder lokale Änderungen) =="
+            ROLLBACK=1
+          fi
+          if [ "$ROLLBACK" = 0 ]; then
+            if bash "$REPO/app/build_app.sh"; then
+              echo "== $(date +%H:%M:%S) Build ok, alte App beenden …"
+              pkill -x IliasDownloader || true
+              echo "== $(date +%H:%M:%S) pkill exit=$? =="
+              sleep 2
+              open "$ZIEL"
+              echo "== $(date +%H:%M:%S) Neustart angestoßen ($ZIEL) =="
+            else
+              echo "== $(date +%H:%M:%S) BUILD FEHLGESCHLAGEN =="
+              ROLLBACK=1
+            fi
+          fi
+          if [ "$ROLLBACK" = 1 ]; then
+            echo "== $(date +%H:%M:%S) FEHLGESCHLAGEN, rolle zurück auf $ALTER_COMMIT =="
+            if /usr/bin/git -C "$REPO" reset --hard "$ALTER_COMMIT"; then
+              echo "== Zurückgesetzt auf $ALTER_COMMIT =="
+            else
+              echo "== ROLLBACK FEHLGESCHLAGEN – Repo-Zustand bitte manuell prüfen =="
+            fi
+            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"Update fehlgeschlagen – auf den vorherigen Stand zurückgesetzt. Details: /tmp/ilias-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
+            exit 1
+          fi
+          echo "== $(date +%H:%M:%S) Health-Check …"
+          sleep 5
+          if pgrep -x IliasDownloader >/dev/null; then
+            echo "== Health-Check ok, Update abgeschlossen =="
+            NEUER_COMMIT="$(/usr/bin/git -C "$REPO" rev-parse --short HEAD)"
+            printf '{"status":"ok","zeit":"%s","meldung":"Update auf Commit %s erfolgreich installiert."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NEUER_COMMIT" > "$STATUS"
+          else
+            echo "== $(date +%H:%M:%S) App nach Neustart NICHT gestartet – selbstheilender Rollback =="
+            /usr/bin/git -C "$REPO" reset --hard "$ALTER_COMMIT" || true
+            bash "$REPO/app/build_app.sh" || true
+            pkill -x IliasDownloader || true
+            sleep 2
+            open "$ZIEL" || true
+            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"App startete nach dem Update nicht – alter Stand wiederhergestellt. Details: /tmp/ilias-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
+          fi
+        } > "$LOG" 2>&1
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -77,12 +136,56 @@ final class AppUpdate {
         }
     }
 
+    /// Liest die Update-Status-Marker-Datei nach einem Selbstupdate und zeigt
+    /// das Ergebnis als Benachrichtigung an. Die Datei wird danach gelöscht,
+    /// damit die Meldung nur einmal erscheint.
+    func zeigeStatusBeimStart() {
+        guard let status = UpdateStatus.lesen() else { return }
+        UpdateStatus.loeschen()
+        let erfolgreich = status.status == "ok"
+        Benachrichtigung.logg("Update-Status beim Start: \(status.status) – \(status.meldung)")
+        Benachrichtigung.senden(
+            titel: erfolgreich ? "Update installiert" : "Update fehlgeschlagen",
+            body: status.meldung
+        )
+    }
+
     /// Die Formel „/usr/bin/git -C <repo> …“ steht hier zentral, damit wir in
     /// `pruefe` und `ladeHerunterUndStarteNeu` dieselben Befehle nutzen.
     fileprivate enum Selbst {
         static func projektOrdner() -> String {
             EngineClient.defaultProjectDir.path
         }
+    }
+}
+
+/// Ergebnis eines Selbstupdates, das die App beim nächsten Start liest.
+///
+/// Wird vom Update-Skript in `~/Library/Application Support/IliasDownloader/
+/// update_status.json` geschrieben (Erfolg oder Fehlschlag + Meldedung) und
+/// hier beim Start ausgelesen und als Benachrichtigung angezeigt – damit ein
+/// fehlgeschlagenes Update nicht nur im /tmp-Log versackt.
+struct UpdateStatus: Codable {
+    var status: String
+    var zeit: String
+    var meldung: String
+
+    static var pfad: URL {
+        let appSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+        ).first!
+        return appSupport
+            .appendingPathComponent("IliasDownloader", isDirectory: true)
+            .appendingPathComponent("update_status.json")
+    }
+
+    static func lesen() -> UpdateStatus? {
+        guard let data = try? Data(contentsOf: pfad) else { return nil }
+        return try? JSONDecoder().decode(UpdateStatus.self, from: data)
+    }
+
+    static func loeschen() {
+        try? FileManager.default.removeItem(at: pfad)
     }
 }
 

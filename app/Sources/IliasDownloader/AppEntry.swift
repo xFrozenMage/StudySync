@@ -56,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         // Git-Prüfung beim Start: zeigt ggf. ein Update im Menüleisten-Menü an.
         AppUpdate.shared.pruefe()
+        // Ergebnis eines abgeschlossenen/fehlgeschlagenen Selbstupdates melden.
+        AppUpdate.shared.zeigeStatusBeimStart()
         if !AppEinstellungen.erststartErledigt {
             zeigeWillkommensfenster()
         }
@@ -353,9 +355,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Klick auf „Update verfügbar …“: Bestätigen, dann Pull + Build + Neustart.
     @objc private func fuehreUpdateAus() {
+        // Sync-Guard: Ein laufender Sync würde durch pkill mitten im Download
+        // abgebrochen – den Nutzer ausdrücklich warnen, bevor es passiert.
+        if model.syncRunning {
+            let sync = NSAlert()
+            sync.messageText = "Update während laufendem Sync?"
+            sync.informativeText = "Es läuft gerade ein Sync (Fächer werden heruntergeladen). Ein Update jetzt würde ihn abbrechen. Bitte warte, bis er fertig ist – oder führe das Update trotzdem aus."
+            sync.addButton(withTitle: "Abbrechen")
+            sync.addButton(withTitle: "Trotzdem aktualisieren")
+            if sync.runModal() != .alertSecondButtonReturn { return }
+        }
         let alert = NSAlert()
         alert.messageText = "App-Update installieren?"
-        alert.informativeText = "Die App zieht die neuesten Commits aus dem Git-Repository, baut sich neu und startet sich danach selbst neu. Offene Änderungen in den Einstellungen gehen dabei verloren."
+        alert.informativeText = "Die App zieht die neuesten Commits aus dem Git-Repository, baut sich neu und startet sich danach selbst neu. Schlägt der Build fehl, wird automatisch auf den vorherigen Stand zurückgesetzt. Offene Änderungen in den Einstellungen gehen dabei verloren."
         alert.addButton(withTitle: "Jetzt aktualisieren")
         alert.addButton(withTitle: "Abbrechen")
         if alert.runModal() == .alertFirstButtonReturn {
