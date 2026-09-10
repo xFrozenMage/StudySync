@@ -17,6 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
     private var statistikFenster: NSWindow?
+    private var syncTimer: Timer?
+    private var syncFrames: [NSImage] = []
+    private var syncFrameIndex = 0
 
     override init() {
         model = AppModel()
@@ -37,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .syncStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.aktualisiereStatus()
+                self?.aktualisiereSyncAnimation()
             }
         }
         NotificationCenter.default.addObserver(forName: .configImportiert, object: nil, queue: .main) { [weak self] _ in
@@ -262,6 +266,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func aktualisiereIcon() {
         guard let button = statusItem?.button else { return }
+        // Bei laufendem Sync übernimmt die Rotation-Animation das Icon;
+        // Fehler-/Update-Status wird nach Sync-Ende wieder angezeigt.
+        if model.syncRunning {
+            return
+        }
         if AppSyncFehler.vorhanden,
            let rot = NSImage(systemSymbolName: "xmark.circle.fill",
                              accessibilityDescription: "Sync-Fehler")?
@@ -284,6 +293,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             bild?.isTemplate = true
             button.image = bild
             button.toolTip = "StudySync"
+        }
+    }
+
+    /// Animiert das Menüleisten-Icon, solange ein Sync läuft: Die Frames eines
+    /// rotierenden Refresh-Symbols werden im Takt gewechselt. Beendet sich der
+    /// Sync, wird der Grundzustand (Fehler/Update/normal) wiederhergestellt.
+    private func aktualisiereSyncAnimation() {
+        if model.syncRunning {
+            guard syncTimer == nil else { return }
+            syncFrames = Self.syncBilder()
+            syncFrameIndex = 0
+            let timer = Timer(timeInterval: 1.0 / 12.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.naechsterSyncFrame()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            syncTimer = timer
+            statusItem?.button?.toolTip = "StudySync – Sync läuft"
+        } else {
+            guard syncTimer != nil else { return }
+            syncTimer?.invalidate()
+            syncTimer = nil
+            syncFrames = []
+            statusItem?.button?.toolTip = "StudySync"
+            aktualisiereIcon()
+        }
+    }
+
+    private func naechsterSyncFrame() {
+        guard let button = statusItem?.button, !syncFrames.isEmpty else { return }
+        button.image = syncFrames[syncFrameIndex % syncFrames.count]
+        syncFrameIndex += 1
+    }
+
+    /// Vorgefertigte Rotations-Frames des Refresh-Symbols (einmal pro Sync).
+    private static func syncBilder() -> [NSImage] {
+        let winkel: [CGFloat] = [-18, -12, -6, 0, 6, 12, 18, 12, 6, 0, -6, -12]
+        let symbol = NSImage(systemSymbolName: "arrow.triangle.2.circlepath",
+                             accessibilityDescription: "Sync läuft") ?? NSImage()
+        return winkel.map { w in
+            let bild = NSImage(size: NSSize(width: 18, height: 18))
+            bild.lockFocus()
+            defer { bild.unlockFocus() }
+            let kontext = NSGraphicsContext.current?.cgContext
+            kontext?.saveGState()
+            kontext?.translateBy(x: 9, y: 9)
+            kontext?.rotate(by: w * .pi / 180)
+            kontext?.translateBy(x: -9, y: -9)
+            symbol.draw(in: NSRect(x: 2, y: 2, width: 14, height: 14))
+            kontext?.restoreGState()
+            bild.isTemplate = true
+            return bild
         }
     }
 

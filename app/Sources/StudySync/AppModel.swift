@@ -348,7 +348,7 @@ final class AppModel: ObservableObject {
             return
         }
         syncRunning = true
-        let fachIds = faecher.map { $0.id }
+        NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         let onZeile: (String) -> Void = { [weak self] zeile in
             onLine(zeile)
@@ -363,6 +363,7 @@ final class AppModel: ObservableObject {
                 errorMessage = fehler
             }
             syncRunning = false
+            NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
             completion()
             benachrichtigeSync(id: nil, fehler: fehler)
             if fehler == nil {
@@ -386,6 +387,7 @@ final class AppModel: ObservableObject {
             return
         }
         syncRunning = true
+        NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         let onZeile: (String) -> Void = { [weak self] zeile in
             onLine(zeile)
@@ -400,6 +402,7 @@ final class AppModel: ObservableObject {
                 errorMessage = fehler
             }
             syncRunning = false
+            NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
             completion(fehler)
             benachrichtigeSync(id: id, fehler: fehler)
             if fehler == nil {
