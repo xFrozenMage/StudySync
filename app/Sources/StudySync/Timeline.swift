@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import PDFKit
 
 /// Eine Datei im Semester-Verlauf: einsortiert in eine der drei Kategorien.
 struct TimelineDatei: Identifiable {
@@ -246,11 +247,11 @@ struct TimelineBaum: View {
     let wochen: [TimelineWoche]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) { // Spacing 0 ist wichtig für durchgehende Linien!
+        VStack(alignment: .leading, spacing: 0) { // Spacing 0 für durchgehende Linien
 
             // Spalten-Kopfzeile
             HStack(spacing: 0) {
-                Spacer().frame(width: 90) // Platz für das Datum auf der linken Seite
+                Spacer().frame(width: 90) // Platz für das Datum
                 TimelineKopf(kategorie: .uebung).frame(maxWidth: .infinity)
                 TimelineKopf(kategorie: .folie).frame(maxWidth: .infinity)
                 TimelineKopf(kategorie: .sonstiges).frame(maxWidth: .infinity)
@@ -322,11 +323,11 @@ private struct TimelineZeile: View {
             TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer)
                 .frame(maxWidth: .infinity)
         }
-        .frame(height: 44) // Feste Höhe sorgt für extrem stabile vertikale Linien
+        .frame(height: 44) // Feste Höhe sorgt für stabile vertikale Linien
         .onHover { hover in
             isHovered = hover
         }
-        // Z-Index erhöhen, wenn die Zeile gehovert wird, damit die Karten-Popups nicht abgeschnitten werden
+        // Z-Index erhöhen, damit die Karten aus dieser Zeile nicht abgeschnitten werden
         .zIndex(isHovered ? 100 : 0)
     }
 
@@ -347,19 +348,16 @@ private struct TimelineKnoten: View {
 
     var body: some View {
         ZStack {
-            // Die durchgehende vertikale Linie
             Rectangle()
                 .fill(Color.secondary.opacity(leer ? 0.15 : 0.3))
                 .frame(width: 2)
                 .frame(maxHeight: .infinity)
 
             if dateien.isEmpty {
-                // Leerer Platzhalter (kleiner unscheinbarer Ring)
                 Circle()
                     .stroke(Color.secondary.opacity(0.3), lineWidth: 1.5)
                     .frame(width: 6, height: 6)
             } else {
-                // Punkt mit Inhalt
                 Circle()
                     .fill(hatUpdate ? Color.orange : farbe)
                     .frame(width: 10, height: 10)
@@ -372,15 +370,14 @@ private struct TimelineKnoten: View {
                         }
                     }
 
-                // Aufgefächerte Karten bei Hover
                 if isHovered {
                     KartenFaecher(dateien: dateien, farbe: farbe)
-                        .offset(y: -50) // Leicht nach oben verschieben
+                        .offset(y: -80) // Höher setzen, da die Karten im Hochformat sind
                         .zIndex(100)
                 }
             }
         }
-        .contentShape(Rectangle()) // Damit die gesamte Zelle (nicht nur der Punkt) auf Hover reagiert
+        .contentShape(Rectangle())
         .onHover { hover in
             if !dateien.isEmpty {
                 withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
@@ -395,7 +392,6 @@ private struct TimelineKnoten: View {
 private struct KartenFaecher: View {
     let dateien: [TimelineDatei]
     let farbe: Color
-
     @State private var hoveredID: URL? = nil
 
     var body: some View {
@@ -404,16 +400,29 @@ private struct KartenFaecher: View {
                 let isFocused = hoveredID == datei.id
                 let count = dateien.count
 
-                // Winkel und Versatz berechnen (Fächer-Logik)
-                let angle = count > 1 ? Double(index) * (50.0 / Double(count - 1)) - 25.0 : 0
-                let xOffset = count > 1 ? CGFloat(index) * (80.0 / CGFloat(count - 1)) - 40.0 : 0
-                let yOffset = isFocused ? -20.0 : (abs(Double(index) - Double(count-1)/2.0) * 3.0)
+                // Dynamische Berechnung für einen schönen Fächer (verhindert Klumpen)
+                let stepAngle = min(15.0, 120.0 / Double(max(1, count - 1)))
+                let totalAngle = stepAngle * Double(count - 1)
+                let startAngle = -totalAngle / 2.0
+                let angle = count > 1 ? startAngle + (Double(index) * stepAngle) : 0
+
+                let stepX = min(30.0, 250.0 / Double(max(1, count - 1)))
+                let totalX = stepX * Double(count - 1)
+                let startX = -totalX / 2.0
+                let xOffset = count > 1 ? startX + (Double(index) * stepX) : 0
+
+                // Leichter Bogen (Parabel) für die Karten
+                let normalizedPos = count > 1 ? (Double(index) / Double(count - 1)) * 2 - 1 : 0
+                let yArc = (normalizedPos * normalizedPos) * 15.0
+
+                // Wenn fokussiert, Karte deutlich anheben
+                let yOffset = isFocused ? -30.0 : yArc
 
                 TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
-                    .rotationEffect(.degrees(isFocused ? 0 : angle))
+                    // Anchor Bottom ist entscheidend für den Fächer-Effekt!
+                    .rotationEffect(.degrees(isFocused ? 0 : angle), anchor: .bottom)
                     .offset(x: xOffset, y: yOffset)
-                    // Fokussierte Karte ganz nach vorne bringen
-                    .zIndex(isFocused ? 100 : Double(index))
+                    .zIndex(isFocused ? 1000 : Double(index))
                     .onHover { hover in
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
                             if hover {
@@ -425,57 +434,87 @@ private struct KartenFaecher: View {
                     }
             }
         }
-        // Hit-Testing Puffer, damit das Deck flüssig offen bleibt, wenn die Maus wandert
-        .padding(20)
+        .padding(40) // Unsichtbarer Rahmen, damit der Hover nicht sofort abbricht, wenn man die Maus bewegt
     }
 }
 
-/// Eine einzelne Datei-Karte im Fächer.
+/// Eine einzelne Datei-Karte mit asynchron generiertem PDF-Thumbnail.
 private struct TimelineDateiKarte: View {
     let datei: TimelineDatei
     let farbe: Color
     let isFocused: Bool
 
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: datei.name.lowercased().hasSuffix(".pdf") ? "doc.richtext.fill" : "doc.fill")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 32, height: 32)
-                .foregroundStyle(farbe.gradient)
+    @State private var thumbnail: NSImage? = nil
 
+    var body: some View {
+        VStack(spacing: 0) {
+            // Vorschau-Bereich
+            ZStack {
+                Color(nsColor: .controlBackgroundColor)
+                if let thumbnail = thumbnail {
+                    Image(nsImage: thumbnail)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    Image(systemName: datei.name.lowercased().hasSuffix(".pdf") ? "doc.richtext.fill" : "doc.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 32, height: 32)
+                        .foregroundStyle(farbe.gradient)
+                }
+            }
+            .frame(height: 95)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .padding(4)
+
+            // Text-Bereich
             Text(datei.name)
-                .font(.caption2)
-                .lineLimit(3)
+                .font(.system(size: 10, weight: .medium))
+                .lineLimit(2)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 80)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 6)
+                .frame(maxHeight: .infinity, alignment: .top)
         }
-        .padding(10)
-        .frame(width: 100, height: 120)
+        .frame(width: 90, height: 135) // A4-ähnliches Seitenverhältnis
         .background(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 8)
                 .fill(Color(nsColor: .windowBackgroundColor))
-                // Schatten verstärken, wenn fokussiert
-                .shadow(color: .black.opacity(isFocused ? 0.35 : 0.15),
+                .shadow(color: .black.opacity(isFocused ? 0.4 : 0.15),
                         radius: isFocused ? 12 : 5,
-                        x: 0, y: isFocused ? 6 : 2)
+                        x: 0, y: isFocused ? 8 : 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
         )
-        // Karte vergrößern, wenn fokussiert
-        .scaleEffect(isFocused ? 1.15 : 1.0)
-        // Klick: In Standard-App öffnen
+        .scaleEffect(isFocused ? 1.2 : 1.0, anchor: .bottom)
         .onTapGesture {
             NSWorkspace.shared.open(datei.url)
         }
-        // Rechtsklick: Kontextmenü mit Finder-Shortcut
         .contextMenu {
             Button("Im Finder zeigen") {
                 NSWorkspace.shared.activateFileViewerSelecting([datei.url])
             }
         }
+        .task {
+            // Asynchrone Thumbnail-Erstellung im Hintergrund
+            thumbnail = await generiereThumbnail(fuer: datei.url)
+        }
+    }
+
+    private func generiereThumbnail(fuer url: URL) async -> NSImage? {
+        guard url.pathExtension.lowercased() == "pdf" else { return nil }
+        // Task.detached entkoppelt das PDF-Rendering vom Main-Thread, damit die UI flüssig bleibt
+        return await Task.detached(priority: .userInitiated) {
+            guard let doc = PDFDocument(url: url),
+                  let page = doc.page(at: 0) else { return nil }
+            let bounds = page.bounds(for: .mediaBox)
+            // Skalieren auf ~200px Höhe für Retina-Schärfe
+            let scale = 200.0 / max(bounds.height, 1)
+            let targetSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            return page.thumbnail(of: targetSize, for: .mediaBox)
+        }.value
     }
 }
 
