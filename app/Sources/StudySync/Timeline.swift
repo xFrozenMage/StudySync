@@ -247,11 +247,11 @@ struct TimelineBaum: View {
     let wochen: [TimelineWoche]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) { // Spacing 0 für durchgehende Linien
+        VStack(alignment: .leading, spacing: 0) {
 
             // Spalten-Kopfzeile
             HStack(spacing: 0) {
-                Spacer().frame(width: 90) // Platz für das Datum
+                Spacer().frame(width: 90)
                 TimelineKopf(kategorie: .uebung).frame(maxWidth: .infinity)
                 TimelineKopf(kategorie: .folie).frame(maxWidth: .infinity)
                 TimelineKopf(kategorie: .sonstiges).frame(maxWidth: .infinity)
@@ -284,7 +284,7 @@ struct TimelineBaum: View {
                 }
             }
         }
-        .padding(.top, 140) // Genug Platz nach oben, damit der erste Fächer nicht abgeschnitten wird!
+        .padding(.top, 140) // Genug Platz, damit der erste Fächer oben nicht abgeschnitten wird
         .padding(.bottom, 8)
     }
 }
@@ -304,7 +304,9 @@ private struct TimelineKopf: View {
 /// Eine Wochen-Zeile: Datum links + drei Spalten-Knoten für die Fächer.
 private struct TimelineZeile: View {
     let woche: TimelineWoche
+
     @State private var isHovered = false
+    @State private var hoverTask: Task<Void, Never>? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -323,11 +325,23 @@ private struct TimelineZeile: View {
             TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer)
                 .frame(maxWidth: .infinity)
         }
-        .frame(height: 44) // Feste Höhe sorgt für stabile vertikale Linien
+        .frame(height: 44)
+        // Hitbox auf die gesamte Zeile ausweiten
+        .background(Color.white.opacity(0.001))
         .onHover { hover in
-            isHovered = hover
+            hoverTask?.cancel()
+            if hover {
+                isHovered = true
+            } else {
+                hoverTask = Task {
+                    // Grace Period: Kurze Latenz verhindert Jitter beim Rausbewegen
+                    try? await Task.sleep(nanoseconds: 100_000_000) // 100ms
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run { isHovered = false }
+                }
+            }
         }
-        // Z-Index erhöhen, damit die Karten aus dieser Zeile nicht von der Zeile darüber überdeckt werden
+        // Zeile nach oben holen, wenn gehovert, damit die Karten nichts überlappt
         .zIndex(isHovered ? 100 : 0)
     }
 
@@ -343,11 +357,15 @@ private struct TimelineKnoten: View {
     let leer: Bool
 
     @State private var isHovered = false
+    @State private var hoverTask: Task<Void, Never>? = nil
 
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
 
     var body: some View {
         ZStack {
+            // Unsichtbare Brücke, füllt den 44px Slot lückenlos aus
+            Color.white.opacity(0.001)
+
             Rectangle()
                 .fill(Color.secondary.opacity(leer ? 0.15 : 0.3))
                 .frame(width: 2)
@@ -361,12 +379,10 @@ private struct TimelineKnoten: View {
                 Circle()
                     .fill(hatUpdate ? Color.orange : farbe)
                     .frame(width: 10, height: 10)
-                    // Fächer als Overlay verankern! Dadurch vergrößert sich die echte Hitbox automatisch
-                    // und der Hover bricht nicht ab, wenn man die 44px der Zeile verlässt.
                     .overlay(alignment: .bottom) {
                         if isHovered {
                             KartenFaecher(dateien: dateien, farbe: farbe)
-                                .alignmentGuide(.bottom) { d in d[.bottom] + 15 } // Leicht über den Punkt heben
+                                .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
                                 .zIndex(100)
                         }
                     }
@@ -380,14 +396,30 @@ private struct TimelineKnoten: View {
                     }
             }
         }
-        .contentShape(Rectangle())
+        // WICHTIG: Kein .contentShape(Rectangle()) mehr!
+        // Sonst würde die Hitbox gnadenlos auf das 44px Raster beschnitten und die ausklappenden Karten ignoriert.
         .onHover { hover in
             if !dateien.isEmpty {
-                withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                    isHovered = hover
+                hoverTask?.cancel()
+                if hover {
+                    withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                        isHovered = true
+                    }
+                } else {
+                    hoverTask = Task {
+                        try? await Task.sleep(nanoseconds: 100_000_000) // 100ms
+                        guard !Task.isCancelled else { return }
+                        await MainActor.run {
+                            withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                                isHovered = false
+                            }
+                        }
+                    }
                 }
             }
         }
+        // Knoten-Z-Index anheben, damit der eigene Fächer nicht hinter Nachbar-Knoten rutscht
+        .zIndex(isHovered ? 100 : 0)
     }
 }
 
@@ -395,10 +427,18 @@ private struct TimelineKnoten: View {
 private struct KartenFaecher: View {
     let dateien: [TimelineDatei]
     let farbe: Color
+
     @State private var hoveredID: URL? = nil
 
     var body: some View {
         ZStack {
+            // Die "Magie": Diese große unsichtbare Box liegt HINTER den Karten.
+            // Wenn man mit der Maus von dem Listenknoten hoch zu den Karten wandert,
+            // bewegt man sich permanent über diese Hitbox -> Der Hover bricht nicht mehr ab!
+            Color.white.opacity(0.001)
+                .frame(width: 300, height: 200)
+                .offset(y: -80)
+
             ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
                 let isFocused = hoveredID == datei.id
                 let count = dateien.count
@@ -414,12 +454,10 @@ private struct KartenFaecher: View {
                 let startX = -totalX / 2.0
                 let xOffset = count > 1 ? startX + (Double(index) * stepX) : 0
 
-                // Leichter Bogen (Parabel) für die Karten. Positiv = nach unten in SwiftUI
                 let normalizedPos = count > 1 ? (Double(index) / Double(count - 1)) * 2 - 1 : 0
                 let yArc = (normalizedPos * normalizedPos) * 12.0
 
                 TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
-                    // Karte bleibt rotiert, auch beim Hover (verhindert Jitter durch Bounding-Box-Veränderung)
                     .rotationEffect(.degrees(angle), anchor: .bottom)
                     .offset(x: xOffset, y: yArc)
                     .zIndex(isFocused ? 1000 : Double(index))
@@ -434,7 +472,6 @@ private struct KartenFaecher: View {
                     }
             }
         }
-        .padding(30) // Puffer, damit schnelle Mausbewegungen abgefangen werden
     }
 }
 
@@ -488,7 +525,7 @@ private struct TimelineDateiKarte: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
         )
-        // Karte skaliert beim Hover vom unteren Ankerpunkt aus (Jitter-frei!)
+        // Wachsen der Karte nach OBEN verankert (Verhindert das Jittering aus der Vorgängerversion)
         .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
         .onTapGesture {
             NSWorkspace.shared.open(datei.url)
