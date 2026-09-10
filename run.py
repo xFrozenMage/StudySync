@@ -628,6 +628,15 @@ def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) 
     überschrieben.
     """
     if not pruefe_version:
+        # Auch ohne Version-Kontrolle nur selbst geladene Dateien ersetzen:
+        # eine am Ziel liegende eigene Datei darf nicht überschrieben werden.
+        if dest.is_file() and not versions.ist_sync_eigentum(dest):
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            print(f"  [überspringen] eigene Datei nicht überschrieben: {dest.name}", flush=True)
+            return
         os.replace(tmp, dest)
         print(message, flush=True)
         return

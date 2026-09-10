@@ -126,6 +126,17 @@ def hash_schluessel(dest: Path) -> str:
     return str(dest)
 
 
+def ist_sync_eigentum(pfad: Path) -> bool:
+    """Ob dieser Zielpfad bereits einmal vom Sync geladen wurde.
+
+    Entscheidend ist ein vorhandener Eintrag im Hash-Cache: Nur solche
+    Dateien darf der Sync ersetzen bzw. als Silent Update aktualisieren.
+    Eine am Ziel liegende Datei ohne Cache-Eintrag stammt vom Nutzer selbst
+    und wird nicht angefasst.
+    """
+    return holen().hole(hash_schluessel(pfad)) is not None
+
+
 def _ziel_ist_vorhanden(schluessel: str) -> bool:
     """Ob ein Cache-Schlüssel (Zielpfad) noch auf der Platte existiert.
 
@@ -204,7 +215,7 @@ def ersetze_mit_version(tmp: Path, dest: Path) -> str:
     """
     schluessel = hash_schluessel(dest)
     cache = holen()
-    if dest.is_file() and cache.hole(schluessel) is None:
+    if dest.is_file() and not ist_sync_eigentum(dest):
         try:
             tmp.unlink()
         except OSError:

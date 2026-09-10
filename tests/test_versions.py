@@ -113,6 +113,13 @@ class ErsetzeMitVersionTest(unittest.TestCase):
             self.assertTrue(v1.exists())
             self.assertEqual(v1.read_bytes(), b"%PDF-alt")
 
+    def test_ist_sync_eigentum(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "blatt.pdf"
+            self.assertFalse(versions.ist_sync_eigentum(dest))
+            versions.holen().setze(versions.hash_schluessel(dest), "h")
+            self.assertTrue(versions.ist_sync_eigentum(dest))
+
     def test_eigene_datei_wird_nicht_ueberschrieben(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "Uebungsblatt_03.pdf"

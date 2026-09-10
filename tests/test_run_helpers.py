@@ -42,6 +42,44 @@ class RunHelpersTest(unittest.TestCase):
             self.assertFalse(run._is_valid_pdf(leer))
             self.assertFalse(run._is_valid_pdf(Path(d, "fehlt.pdf")))
 
+    def test_finish_download_ueberschreibt_nicht_eigene_datei(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d, "test.txt")
+            dest.write_bytes(b"eigene daten")
+            tmp = Path(d, "test.txt.part")
+            tmp.write_bytes(b"%PDF-ilias")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                run._finish_download(tmp, dest, "[ok] test.txt", False)
+            # Selbst platzierte Datei (kein Sync-Eigentum) bleibt unangetastet
+            self.assertEqual(dest.read_bytes(), b"eigene daten")
+            self.assertFalse(tmp.exists())
+            self.assertIn("eigene Datei nicht überschrieben", out.getvalue())
+
+    def test_finish_download_ersetzt_sync_eigentum(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+
+        from iliascore import versions
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d, "test.txt")
+            dest.write_bytes(b"alte sync datei")
+            versions.holen().setze(versions.hash_schluessel(dest), "alther")
+            tmp = Path(d, "test.txt.part")
+            tmp.write_bytes(b"%PDF-neu")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                run._finish_download(tmp, dest, "[ok] test.txt", False)
+            # Vom Sync geladene Datei wird normal ersetzt (auch ohne pruefe_version)
+            self.assertEqual(dest.read_bytes(), b"%PDF-neu")
+            self.assertNotIn("eigene Datei", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
