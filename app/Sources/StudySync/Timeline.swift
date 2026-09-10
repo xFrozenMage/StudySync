@@ -346,6 +346,14 @@ struct TimelineBaum: View {
         }
         .padding(.top, 165)
         .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if expandedKnoten != nil {
+                withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                    expandedKnoten = nil
+                }
+            }
+        }
         .onChange(of: sucheText) { _, neu in
             if neu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
                 ladeInhaltsIndex()
