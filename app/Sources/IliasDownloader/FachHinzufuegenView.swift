@@ -42,8 +42,8 @@ struct FachHinzufuegenView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Name")
-                        TextField("z.B. Technische Informatik SoSe 2026", text: $webName)
-                        Text("Link zur Website mit PDF-Dateien (z.B. Nextcloud-Share oder Wiki-Seite)")
+                        TextField("Name des Kurses", text: $webName)
+                        Text("Link zur Website mit PDF-Dateien")
                         TextField("https://…", text: $webLink)
                             .textFieldStyle(.roundedBorder)
                         Text("Nur PDFs werden geladen – kein Login nötig. Fächer, Regeln & Sync funktionieren wie bei ILIAS.")

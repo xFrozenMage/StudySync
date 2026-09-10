@@ -34,6 +34,7 @@ struct EinstellungenView: View {
     @State private var configHinweis: ConfigHinweis?
     @State private var erinnerungsListen: [(id: String, titel: String)] = []
     @State private var erinnerungsListeId = AppEinstellungen.erinnerungenListeId ?? ""
+    @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
 
     var body: some View {
         TabView {
@@ -72,10 +73,23 @@ struct EinstellungenView: View {
                     .onChange(of: benachrichtigungsTon) { AppEinstellungen.benachrichtigungsTon = $0 }
                 Toggle("Automatischer Sync (Vortags-Plan)", isOn: $autoSyncAktiv)
                     .onChange(of: autoSyncAktiv) { AppEinstellungen.autoSyncAktiv = $0 }
+                LabeledContent("Fenster-Seitenleiste") {
+                    HStack {
+                        Slider(value: $seitenleistenBreite, in: 160...400, step: 8)
+                            .frame(maxWidth: 200)
+                            .onChange(of: seitenleistenBreite) {
+                                AppEinstellungen.seitenleistenBreite = $0
+                                NotificationCenter.default.post(name: .seitenleistenBreiteGeaendert, object: nil)
+                            }
+                        Text("\(Int(seitenleistenBreite)) pt")
+                            .monospacedDigit()
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                }
             } header: {
                 Text("Allgemein")
             } footer: {
-                Text("Vorschläge erscheinen nur für Abgaben, die du noch nicht erledigt hast.")
+                Text("Die Fenster-Seitenleiste öffnet standardmäßig in dieser Breite (160–400 pt); du kannst sie im Fenster trotzdem weiterhin frei ziehen.")
             }
         }
         .formStyle(.grouped)
@@ -176,7 +190,7 @@ struct EinstellungenView: View {
                     statusAnzeige
                 }
             } header: {
-                Text("Auto-Login")
+                Text("Auto-Login (ILIAS)")
             } footer: {
                 Text("Wenn die Session im ILIAS abläuft, meldet sich die App automatisch mit deinen gespeicherten Zugangsdaten an – ohne Browser zu öffnen. Das Passwort liegt nur im Apple Schlüsselbund und wird beim Reparieren nie im Klartext geloggt.")
             }

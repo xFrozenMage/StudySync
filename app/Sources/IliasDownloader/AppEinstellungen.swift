@@ -97,6 +97,18 @@ enum AppEinstellungen {
         }
     }
 
+    /// Breite der Fächer-Seitenleiste (Standard: 184 pt). Ist die Breite,
+    /// mit der die Seitenleiste beim Start des Hauptfensters aufgeht;
+    /// manuelles Ziehen während der Sitzung bleibt davon unberührt.
+    static var seitenleistenBreite: CGFloat {
+        get {
+            let raw = defaults.double(forKey: "seitenleistenBreite")
+            let wert = raw == 0 ? 184 : raw
+            return CGFloat(min(max(wert, 160), 400))
+        }
+        set { defaults.set(Double(newValue), forKey: "seitenleistenBreite") }
+    }
+
     /// True, wenn Benutzer + gespeichertes Passwort für den Auto-Login bereitstehen.
     static var autoLoginVerfuegbar: Bool {
         guard autoLoginAktiv, !autoLoginBenutzer.isEmpty else { return false }
@@ -188,4 +200,6 @@ extension Notification.Name {
     static let configImportiert = Notification.Name("de.iliasdownloader.configImportiert")
     /// Git-Prüfung abgeschlossen → Menüleiste aktualisieren (Update-Eintrag/Icon).
     static let updateStatusGeaendert = Notification.Name("de.iliasdownloader.updateStatusGeaendert")
+    /// Seitenleisten-Breite in den Einstellungen geändert → offene Fenster anpassen.
+    static let seitenleistenBreiteGeaendert = Notification.Name("de.iliasdownloader.seitenleistenBreiteGeaendert")
 }

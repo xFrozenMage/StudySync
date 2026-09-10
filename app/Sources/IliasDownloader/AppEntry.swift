@@ -49,6 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self?.aktualisiereStatus()
             }
         }
+        NotificationCenter.default.addObserver(forName: .seitenleistenBreiteGeaendert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.wendeSeitenleistenBreiteAn()
+            }
+        }
         // Git-Prüfung beim Start: zeigt ggf. ein Update im Menüleisten-Menü an.
         AppUpdate.shared.pruefe()
         if !AppEinstellungen.erststartErledigt {
@@ -317,8 +322,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc private func appOeffnen() {
         NSApp.setActivationPolicy(.regular)
+        wendeSeitenleistenBreiteAn()
         hauptFenster?.makeKeyAndOrderFront(nil)
         NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
+
+    /// Erzwingt die eingestellte Seitenleisten-Breite an der NSSplitView des
+    /// Hauptfensters. SwiftUI legt `ideal` nur beim Erstaufbau an – nach einer
+    /// manuell gezogenen Trennlinie bzw. Fenster-Wiederherstellung merkt es sich
+    /// den alten Wert. Deshalb die Breite hier direkt setzen.
+    private func wendeSeitenleistenBreiteAn() {
+        guard let fenster = hauptFenster, let content = fenster.contentView else { return }
+        let ziel = AppEinstellungen.seitenleistenBreite
+        var stapel = [content]
+        while let view = stapel.popLast() {
+            if let teiler = view as? NSSplitView, teiler.subviews.count >= 2 {
+                let maxWert = max(160, teiler.bounds.width - 200)
+                let breite = min(max(ziel, 160), maxWert)
+                teiler.setPosition(breite, ofDividerAt: 0)
+                // Nach dem Layout-Pass erneut anwenden, damit SwiftUI die Position
+                // nicht beim ersten Re-Layout des Split-Views wieder zurücksetzt.
+                DispatchQueue.main.async {
+                    teiler.setPosition(breite, ofDividerAt: 0)
+                }
+                return
+            }
+            stapel.append(contentsOf: view.subviews.reversed())
+        }
     }
 
     /// Klick auf „Update verfügbar …“: Bestätigen, dann Pull + Build + Neustart.

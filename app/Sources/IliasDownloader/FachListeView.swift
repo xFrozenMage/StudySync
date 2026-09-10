@@ -47,7 +47,7 @@ struct FachListeView: View {
                 }
                 .padding(8)
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
+            .navigationSplitViewColumnWidth(min: 160, ideal: AppEinstellungen.seitenleistenBreite, max: 400)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             if let fach = ausgewaehlt {
