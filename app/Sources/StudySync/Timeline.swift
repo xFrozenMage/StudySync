@@ -282,6 +282,8 @@ struct TimelineBaum: View {
     /// Cache für PDF-Volltexte (URL-Pfad -> kleingeschriebener Text), damit die
     /// Such-Dimmung auch Dateien erkennt, die den Begriff nur im Inhalt haben.
     @State private var inhaltsIndex: [String: String] = [:]
+    /// Die Datei, deren „Änderungen anzeigen“ gerade geöffnet ist (Sheet am stabilen Baum).
+    @State private var diffDatei: TimelineDatei? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -347,7 +349,7 @@ struct TimelineBaum: View {
                     .padding(.vertical, 16)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), sucheText: sucheText, inhaltsIndex: inhaltsIndex, expandedKnoten: $expandedKnoten)
+                    TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: { diffDatei = $0 }, expandedKnoten: $expandedKnoten)
                 }
                 HStack(spacing: 0) {
                     Spacer().frame(width: 90)
@@ -369,6 +371,9 @@ struct TimelineBaum: View {
             if neu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
                 ladeInhaltsIndex()
             }
+        }
+        .sheet(item: $diffDatei) { datei in
+            TimelineDiffView(datei: datei)
         }
     }
 
@@ -433,6 +438,7 @@ private struct TimelineZeile: View {
     let treffer: Bool
     let sucheText: String
     let inhaltsIndex: [String: String]
+    let onDateiDiff: (TimelineDatei) -> Void
 
     @Binding var expandedKnoten: TimelineKnotenID?
 
@@ -461,11 +467,11 @@ private struct TimelineZeile: View {
                     .frame(width: 80, alignment: .trailing)
                     .padding(.trailing, 10)
 
-                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: knotenBinding(.uebung))
+                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: knotenBinding(.uebung))
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: knotenBinding(.folie))
+                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: knotenBinding(.folie))
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: knotenBinding(.sonstiges))
+                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: knotenBinding(.sonstiges))
                     .frame(maxWidth: .infinity)
             }
             .frame(height: 48)
@@ -508,6 +514,7 @@ private struct TimelineKnoten: View {
     let abstand: Int
     let sucheText: String
     let inhaltsIndex: [String: String]
+    let onDateiDiff: (TimelineDatei) -> Void
 
     @Binding var isExpanded: Bool
     @State private var isHovered = false
@@ -568,7 +575,7 @@ private struct TimelineKnoten: View {
                     }
                     .overlay(alignment: .bottom) {
                         if isExpanded {
-                            KartenFaecher(dateien: dateien, farbe: farbe, sucheText: sucheText, inhaltsIndex: inhaltsIndex, isExpanded: $isExpanded)
+                            KartenFaecher(dateien: dateien, farbe: farbe, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: $isExpanded)
                                 .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
                                 .zIndex(100)
                         }
@@ -595,7 +602,8 @@ private struct KartenFaecher: View {
     let farbe: Color
     let sucheText: String
     let inhaltsIndex: [String: String]
-    
+    let onDateiDiff: (TimelineDatei) -> Void
+
     @Binding var isExpanded: Bool
 
     @State private var hoveredIndex: Int? = nil
@@ -638,7 +646,7 @@ private struct KartenFaecher: View {
                 let pushY: Double = hoverAktiv == false ? 0 : (focusAbstand == 0 ? -25 : 10)
                 let zIdx: Double = hoverAktiv == false ? Double(index) : (focusAbstand < 0 ? Double(index) : (focusAbstand > 0 ? Double(count - index) : 1000))
 
-                TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
+                TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused, onDateiDiff: onDateiDiff)
                     .rotationEffect(.degrees(baseAngle + pushAngle), anchor: .bottom)
                     .offset(x: baseX + pushX, y: yArc + pushY)
                     .zIndex(zIdx)
@@ -698,9 +706,9 @@ private struct TimelineDateiKarte: View {
     let datei: TimelineDatei
     let farbe: Color
     let isFocused: Bool
+    let onDateiDiff: (TimelineDatei) -> Void
 
     @State private var thumbnail: NSImage? = nil
-    @State private var zeigtDiff = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -753,7 +761,7 @@ private struct TimelineDateiKarte: View {
         .overlay(alignment: .topTrailing) {
             if datei.aktualisiert {
                 Button {
-                    zeigtDiff = true
+                    onDateiDiff(datei)
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.left.arrow.right.square")
@@ -773,9 +781,6 @@ private struct TimelineDateiKarte: View {
                 .help("Datei wurde aktualisiert – Klick: Änderungen anzeigen")
             }
         }
-        .sheet(isPresented: $zeigtDiff) {
-            TimelineDiffView(datei: datei)
-        }
         .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
         .onDrag { NSItemProvider(object: datei.url as NSURL) }
         .onTapGesture {
@@ -787,7 +792,7 @@ private struct TimelineDateiKarte: View {
             }
             if datei.aktualisiert {
                 Button("Änderungen anzeigen") {
-                    zeigtDiff = true
+                    onDateiDiff(datei)
                 }
             }
             Button("Im Finder zeigen") {
