@@ -530,13 +530,14 @@ private struct TimelineKnoten: View {
                     .overlay(alignment: .topTrailing) {
                         if dateien.count > 1 {
                             Text("\(dateien.count)")
-                                .font(.system(size: 8, weight: .bold))
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
+                                .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
                                 .background(Color.black.opacity(0.75))
                                 .clipShape(Capsule())
-                                .offset(x: 12, y: -8)
+                                .fixedSize()
+                                .offset(x: 12, y: -9)
                         }
                     }
                     .overlay {
