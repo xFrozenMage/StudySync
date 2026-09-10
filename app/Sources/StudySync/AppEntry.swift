@@ -348,16 +348,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// Zeichnet zwei dicke Bögen mit winzigem rechtwinkligem Eck am Ende
-    /// (keine Pfeilspitzen) – klar erkennbar als zwei verfolgende Striche.
+    /// Zeichnet zwei dicke Bögen, deren eines Ende in einer offenen
+    /// »V«-Pfeilspitze endet – Strich mit deutlicher Spitze, kein gefüllter Pfeil.
     private static func zeichneRefreshPfeil() {
         let farbe = NSColor.black
         let mitte = CGPoint(x: 9, y: 9)
         let radius: CGFloat = 5.6
-        let eckLänge: CGFloat = 2.2
+        let spitzenLänge: CGFloat = 3.4
+        let winkel = 30.0 * .pi / 180
         farbe.setStroke()
-        // Zwei 120°-Bögen mit Erkennbarer Lücke (Spitzen-Richtung oben rechts/
-        // unten links); jedes Bogenende biegt einmal rechtwinklig nach außen ab.
+        // Zwei 120°-Bögen mit erkennbarer Lücke; Spitzenrichtung oben rechts/unten links.
         let arcs: [(CGFloat, CGFloat)] = [(330, 90), (150, 270)]
         for (start, ende) in arcs {
             let bogen = NSBezierPath()
@@ -365,21 +365,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             bogen.lineWidth = 2.4
             bogen.lineCapStyle = .round
             bogen.stroke()
-            // Winziges Eck: erst kurz tangential weiter, dann rechtwinklig nach außen.
+            // Offene Pfeilspitze: vom Bogenende zwei kurze Striche nach hinten außen.
             let rad = ende * .pi / 180
             let tip = CGPoint(x: mitte.x + radius * cos(rad), y: mitte.y + radius * sin(rad))
-            let d = CGPoint(x: -sin(rad), y: cos(rad))          // Tangentenrichtung
-            let out = CGPoint(x: cos(rad), y: sin(rad))         // radial nach außen
-            let kante1 = CGPoint(x: tip.x + d.x * eckLänge, y: tip.y + d.y * eckLänge)
-            let kante2 = CGPoint(x: kante1.x + out.x * eckLänge, y: kante1.y + out.y * eckLänge)
-            let eck = NSBezierPath()
-            eck.move(to: tip)
-            eck.line(to: kante1)
-            eck.line(to: kante2)
-            eck.lineWidth = 2.4
-            eck.lineCapStyle = .round
-            eck.lineJoinStyle = .round
-            eck.stroke()
+            let d = CGPoint(x: -sin(rad), y: cos(rad))   // Tangentenrichtung
+            let rev = CGPoint(x: -d.x, y: -d.y)
+            let w1 = CGPoint(x: rev.x * cos(-winkel) - rev.y * sin(-winkel),
+                             y: rev.x * sin(-winkel) + rev.y * cos(-winkel))
+            let w2 = CGPoint(x: rev.x * cos(winkel) - rev.y * sin(winkel),
+                             y: rev.x * sin(winkel) + rev.y * cos(winkel))
+            let spitze = NSBezierPath()
+            spitze.move(to: tip)
+            spitze.line(to: CGPoint(x: tip.x + w1.x * spitzenLänge, y: tip.y + w1.y * spitzenLänge))
+            spitze.move(to: tip)
+            spitze.line(to: CGPoint(x: tip.x + w2.x * spitzenLänge, y: tip.y + w2.y * spitzenLänge))
+            spitze.lineWidth = 2.4
+            spitze.lineCapStyle = .round
+            spitze.stroke()
         }
     }
 
