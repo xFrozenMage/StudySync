@@ -272,6 +272,7 @@ struct TimelineBaum: View {
                         }
                     }
                 }
+                .padding(.top, 14)
 
                 GeometryReader { m in
                     let spaltenbreite = max(m.size.width - 90, 1)
@@ -280,23 +281,23 @@ struct TimelineBaum: View {
                     let letzteX = 90 + spaltenbreite * 5 / 6
                     let wurzelX = mitteX
 
-                    ZStack {
-                        Path { p in
-                            for x in [ersteX, mitteX, letzteX] {
-                                p.move(to: CGPoint(x: wurzelX, y: 4))
-                                p.addLine(to: CGPoint(x: x, y: m.size.height))
-                            }
+ZStack {
+                    Path { p in
+                        for x in [ersteX, mitteX, letzteX] {
+                            p.move(to: CGPoint(x: wurzelX, y: 3))
+                            p.addLine(to: CGPoint(x: x, y: m.size.height))
                         }
-                        .stroke(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-
-                        Circle()
-                            .fill(Color.secondary.opacity(0.7))
-                            .frame(width: 9, height: 9)
-                            .offset(x: 0, y: 4 - 4.5)
-                            .frame(width: m.size.width, height: m.size.height, alignment: .top)
                     }
+                    .stroke(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+
+                    // Wurzel-Knoten exakt auf dem Konvergenzpunkt der drei Linien
+                    Circle()
+                        .fill(Color.secondary.opacity(0.7))
+                        .frame(width: 9, height: 9)
+                        .position(x: wurzelX, y: 3)
                 }
             }
+        }
 
             if wochen.isEmpty {
                 Text("Noch keine heruntergeladenen Dateien.")
