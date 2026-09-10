@@ -617,28 +617,18 @@ def _ist_uebungs_ziel(folder_context: str, dest: Path) -> bool:
 
 
 def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) -> None:
-    """Verschiebt tmp atomar nach dest.
+    """Legt die heruntergeladene Datei atomar unter dest (oder daneben) ab.
 
-    Mit pruefe_version wird der Inhalt per SHA-256 gegen den Cache geprüft
-    (iliascore.versions): gleicher Name + anderer Inhalt => Silent Update –
-    die alte Version wird als .v<N>-Backup gesichert und eine "[version]"-
-    Zeile für die App (Notification „Blatt wurde aktualisiert“) ausgegeben.
-    Eine am Ziel bereits liegende Datei, die NIE vom Sync geladen wurde
-    (kein Cache-Eintrag, also vom Nutzer selbst platziert), wird NICHT
-    überschrieben: Der Sync legt seine Version stattdessen als
-    „<Name> (N).pdf“ daneben ab.
+    Jede vom Sync geschriebene Datei wird als Sync-Eigentum registriert
+    (Hash-Cache). Bei gleichem Namen + anderem Inhalt einer bereits vom Sync
+    geladenen Datei gilt die neue Version als Silent Update: Die alte wird
+    als .v<N>-Backup gesichert und eine "[version]"-Zeile für die App
+    (Notification „Blatt wurde aktualisiert“) ausgegeben.
+
+    Liegt unter dest eine Datei, die NIE vom Sync geladen wurde (kein
+    Cache-Eintrag, also vom Nutzer selbst platziert), bleibt sie unangetastet:
+    Der Sync legt seine Version stattdessen als „<Name> (N)“ daneben ab.
     """
-    if not pruefe_version:
-        # Nur selbst geladene Dateien ersetzen. Eine am Ziel liegende eigene
-        # Datei (kein Cache-Eintrag) wird nicht überschrieben: Der Sync legt
-        # seine Version als "Name (N)" daneben ab.
-        if dest.is_file() and not versions.ist_sync_eigentum(dest):
-            status, ziel = versions.ersetze_mit_version(tmp, dest)
-            print(f"  [ok] {ziel.name} (eigene Datei {dest.name} belegt den Namen)", flush=True)
-            return
-        os.replace(tmp, dest)
-        print(message, flush=True)
-        return
     status, ziel = versions.ersetze_mit_version(tmp, dest)
     if status == "update":
         # Kein zusätzliches "[ok]"-Print: Die App zählt Downloads an den
@@ -671,13 +661,15 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
     Ordner (Woche/Folien) dauerhaft überein.
     """
     try:
-        # Schneller Skip: existiert die Datei lokal schon, brauchen wir keinen
-        # HEAD-Request an den Server (der wäre sonst pro vorhandener Datei
-        # ein unnötiger Roundtrip).
+        # Schneller Skip: existiert die Datei lokal schon als vom Sync
+        # geladene (im Hash-Cache), brauchen wir keinen HEAD-Request an den
+        # Server (der wäre sonst pro vorhandener Datei ein unnötiger Roundtrip).
+        # Eine selbst platzierte Datei wird NICHT übersprungen – für sie wird
+        # die ILIAS-Version als "Name (N)" daneben gelegt.
         dest = dest.with_name(sanitize(name))
         if not dest.suffix:
             dest = dest.with_suffix(".pdf")
-        if _is_valid_pdf(dest) and not pruefe_version:
+        if _is_valid_pdf(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
             print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
             return True
         meta, status, ctype = head_pdf(opener, href)
@@ -715,7 +707,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         dest = dest.with_name(cname)
         if not dest.suffix:
             dest = dest.with_suffix(".pdf")
-        if _is_valid_pdf(dest) and not pruefe_version:
+        if _is_valid_pdf(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
             print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
             return True
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -953,6 +945,20 @@ def _schreibe_sync_marker(fach_id: int | None = None):
         pass
 
 
+def _ziel_wurzeln(cfg: dict) -> list:
+    """Alle Zielwurzeln, unter denen der Sync Dateien ablegen kann.
+
+    Standard-Download-Ordner plus alle per Fach übersteuerten Zielpfade.
+    Wird für die einmalige Migration in den Hash-Cache verwendet.
+    """
+    wurzeln = [Path(cfg.get("download_dir", "downloads"))]
+    for fach in cfg.get("faecher", []):
+        pfad = fach.get("pfad")
+        if pfad:
+            wurzeln.append(Path(pfad))
+    return wurzeln
+
+
 def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None,
              auto_login: bool = False, no_browser_fallback: bool = False) -> int:
     cfg = load_config()
@@ -1034,6 +1040,9 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
         # "Letzter Sync" darf bei einem abgebrochenen Lauf nicht als Erfolg gelten.
         if not gescheitert:
             _schreibe_sync_marker(fach_id)
+        # Einmalige Adoption bereits vorhandener Dateien als Sync-Eigentum
+        # (Umstellung „alles wird registriert”; no-op bei zweitem Sync).
+        versions.migriere_bestehende_downloads(_ziel_wurzeln(cfg))
         # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Fächer/Dateien).
         _ = versions.aufraeumen()
         print("\nFertig.")
@@ -1081,6 +1090,9 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             print(f"[fehler] Kurs {c.get('name')}: {e}")
     context.close()
     browser.close()
+    # Einmalige Adoption bereits vorhandener Dateien als Sync-Eigentum
+    # (Umstellung „alles wird registriert”; no-op bei zweitem Sync).
+    versions.migriere_bestehende_downloads(_ziel_wurzeln(cfg))
     # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Kurse/Dateien).
     _ = versions.aufraeumen()
     print("\nFertig.")
