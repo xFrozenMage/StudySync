@@ -246,45 +246,40 @@ struct TimelineBaum: View {
     let wochen: [TimelineWoche]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Wurzel-Knoten (reine Optik, macht nichts)
-            Circle()
-                .fill(Color.secondary.opacity(0.7))
-                .frame(width: 9, height: 9)
-                .frame(maxWidth: .infinity)
-                .help("Semester-Start")
-                .padding(.top, 2)
-
-            // Verbindungs-Leitungen von der Wurzel zu den drei Spalten
-            HStack(spacing: 0) {
-                ForEach(0..<3, id: \.self) { _ in
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.3))
-                        .frame(width: 2)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: 18)
+        VStack(alignment: .leading, spacing: 0) { // Spacing 0 ist wichtig für durchgehende Linien!
 
             // Spalten-Kopfzeile
             HStack(spacing: 0) {
-                TimelineKopf(kategorie: .uebung)
-                    .frame(maxWidth: .infinity)
-                TimelineKopf(kategorie: .folie)
-                    .frame(maxWidth: .infinity)
-                TimelineKopf(kategorie: .sonstiges)
-                    .frame(maxWidth: .infinity)
+                Spacer().frame(width: 90) // Platz für das Datum auf der linken Seite
+                TimelineKopf(kategorie: .uebung).frame(maxWidth: .infinity)
+                TimelineKopf(kategorie: .folie).frame(maxWidth: .infinity)
+                TimelineKopf(kategorie: .sonstiges).frame(maxWidth: .infinity)
             }
-            .padding(.bottom, 6)
+            .padding(.bottom, 8)
+
+            // Startpunkte der Linien
+            if !wochen.isEmpty {
+                HStack(spacing: 0) {
+                    Spacer().frame(width: 90)
+                    Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
+                    Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
+                    Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
+                }
+            }
 
             if wochen.isEmpty {
                 Text("Noch keine heruntergeladenen Dateien.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 16)
             } else {
                 ForEach(wochen) { woche in
                     TimelineZeile(woche: woche)
+                }
+                // Abschluss der Linien am Ende
+                HStack(spacing: 0) {
+                    Spacer().frame(width: 90)
+                    Rectangle().fill(Color.clear).frame(width: 2, height: 10).frame(maxWidth: .infinity)
                 }
             }
         }
@@ -305,26 +300,34 @@ private struct TimelineKopf: View {
     }
 }
 
-/// Eine Wochen-Zeile: drei Spalten-Knoten + kleines Wochen-Datum darunter.
+/// Eine Wochen-Zeile: Datum links + drei Spalten-Knoten für die Fächer.
 private struct TimelineZeile: View {
     let woche: TimelineWoche
+    @State private var isHovered = false
 
     var body: some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 0) {
-                TimelineKnoten(dateien: woche.uebungen, farbe: .green, leer: woche.istLeer)
-                    .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.folien, farbe: .blue, leer: woche.istLeer)
-                    .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer)
-                    .frame(maxWidth: .infinity)
-            }
-
+        HStack(spacing: 0) {
+            // Datum Spalte
             Text(wocheDatumText)
                 .font(.caption2)
-                .foregroundStyle(woche.istLeer ? Color.secondary.opacity(0.6) : Color.secondary)
+                .foregroundStyle(woche.istLeer ? Color.secondary.opacity(0.4) : Color.secondary)
+                .frame(width: 80, alignment: .trailing)
+                .padding(.trailing, 10)
+
+            // Timeline Spalten
+            TimelineKnoten(dateien: woche.uebungen, farbe: .green, leer: woche.istLeer)
+                .frame(maxWidth: .infinity)
+            TimelineKnoten(dateien: woche.folien, farbe: .blue, leer: woche.istLeer)
+                .frame(maxWidth: .infinity)
+            TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer)
+                .frame(maxWidth: .infinity)
         }
-        .frame(height: 46)
+        .frame(height: 44) // Feste Höhe sorgt für extrem stabile vertikale Linien
+        .onHover { hover in
+            isHovered = hover
+        }
+        // Z-Index erhöhen, wenn die Zeile gehovert wird, damit die Karten-Popups nicht abgeschnitten werden
+        .zIndex(isHovered ? 100 : 0)
     }
 
     private var wocheDatumText: String {
@@ -332,46 +335,147 @@ private struct TimelineZeile: View {
     }
 }
 
-/// Ein Knoten einer Spalte: durchgehende Linie + Punkt; zeigt per Tooltip die
-/// Dateien dieser Woche in der Kategorie. Ein Update (Silent Update) färbt
-/// den Knoten orange und versieht ihn mit einem kleinen Icon.
+/// Ein Knoten einer Spalte: durchgehende Linie + Punkt; zeigt bei Hover aufgefächerte Karten.
 private struct TimelineKnoten: View {
     let dateien: [TimelineDatei]
     let farbe: Color
     let leer: Bool
 
+    @State private var isHovered = false
+
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
 
     var body: some View {
         ZStack {
+            // Die durchgehende vertikale Linie
             Rectangle()
-                .fill(Color.secondary.opacity(leer ? 0.18 : 0.3))
+                .fill(Color.secondary.opacity(leer ? 0.15 : 0.3))
                 .frame(width: 2)
+                .frame(maxHeight: .infinity)
 
             if dateien.isEmpty {
+                // Leerer Platzhalter (kleiner unscheinbarer Ring)
                 Circle()
-                    .stroke(Color.secondary.opacity(0.55), lineWidth: 1.5)
-                    .frame(width: 7, height: 7)
+                    .stroke(Color.secondary.opacity(0.3), lineWidth: 1.5)
+                    .frame(width: 6, height: 6)
             } else {
+                // Punkt mit Inhalt
                 Circle()
                     .fill(hatUpdate ? Color.orange : farbe)
                     .frame(width: 10, height: 10)
-                if hatUpdate {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: -4, y: -4)
+                    .overlay {
+                        if hatUpdate {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundStyle(.white)
+                                .offset(x: -4, y: -4)
+                        }
+                    }
+
+                // Aufgefächerte Karten bei Hover
+                if isHovered {
+                    KartenFaecher(dateien: dateien, farbe: farbe)
+                        .offset(y: -50) // Leicht nach oben verschieben
+                        .zIndex(100)
                 }
             }
         }
-        .frame(height: 34)
-        .contentShape(Rectangle())
-        .help(tooltipText)
+        .contentShape(Rectangle()) // Damit die gesamte Zelle (nicht nur der Punkt) auf Hover reagiert
+        .onHover { hover in
+            if !dateien.isEmpty {
+                withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                    isHovered = hover
+                }
+            }
+        }
     }
+}
 
-    private var tooltipText: String {
-        guard !dateien.isEmpty else { return "In dieser Woche nichts hochgeladen" }
-        return dateien.map { $0.aktualisiert ? "† \($0.name)" : $0.name }.joined(separator: "\n")
+/// Stellt die Dateien als interaktives Kartendeck dar.
+private struct KartenFaecher: View {
+    let dateien: [TimelineDatei]
+    let farbe: Color
+
+    @State private var hoveredID: URL? = nil
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
+                let isFocused = hoveredID == datei.id
+                let count = dateien.count
+
+                // Winkel und Versatz berechnen (Fächer-Logik)
+                let angle = count > 1 ? Double(index) * (50.0 / Double(count - 1)) - 25.0 : 0
+                let xOffset = count > 1 ? CGFloat(index) * (80.0 / CGFloat(count - 1)) - 40.0 : 0
+                let yOffset = isFocused ? -20.0 : (abs(Double(index) - Double(count-1)/2.0) * 3.0)
+
+                TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
+                    .rotationEffect(.degrees(isFocused ? 0 : angle))
+                    .offset(x: xOffset, y: yOffset)
+                    // Fokussierte Karte ganz nach vorne bringen
+                    .zIndex(isFocused ? 100 : Double(index))
+                    .onHover { hover in
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+                            if hover {
+                                hoveredID = datei.id
+                            } else if hoveredID == datei.id {
+                                hoveredID = nil
+                            }
+                        }
+                    }
+            }
+        }
+        // Hit-Testing Puffer, damit das Deck flüssig offen bleibt, wenn die Maus wandert
+        .padding(20)
+    }
+}
+
+/// Eine einzelne Datei-Karte im Fächer.
+private struct TimelineDateiKarte: View {
+    let datei: TimelineDatei
+    let farbe: Color
+    let isFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: datei.name.lowercased().hasSuffix(".pdf") ? "doc.richtext.fill" : "doc.fill")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 32, height: 32)
+                .foregroundStyle(farbe.gradient)
+
+            Text(datei.name)
+                .font(.caption2)
+                .lineLimit(3)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 80)
+        }
+        .padding(10)
+        .frame(width: 100, height: 120)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(nsColor: .windowBackgroundColor))
+                // Schatten verstärken, wenn fokussiert
+                .shadow(color: .black.opacity(isFocused ? 0.35 : 0.15),
+                        radius: isFocused ? 12 : 5,
+                        x: 0, y: isFocused ? 6 : 2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+        )
+        // Karte vergrößern, wenn fokussiert
+        .scaleEffect(isFocused ? 1.15 : 1.0)
+        // Klick: In Standard-App öffnen
+        .onTapGesture {
+            NSWorkspace.shared.open(datei.url)
+        }
+        // Rechtsklick: Kontextmenü mit Finder-Shortcut
+        .contextMenu {
+            Button("Im Finder zeigen") {
+                NSWorkspace.shared.activateFileViewerSelecting([datei.url])
+            }
+        }
     }
 }
 
