@@ -216,17 +216,15 @@ enum TimelineScanner {
 
 // MARK: - Views
 
-/// Ausklappbarer Abschnitt „Semester-Historie“ (in der Fachansicht ganz unten).
+/// Anzeige der Semester-Historie (in der Fachansicht ganz unten).
 struct TimelinePanel: View {
     let wochen: [TimelineWoche]
-    @State private var aufgeklappt = false
 
     var body: some View {
-        DisclosureGroup(isExpanded: $aufgeklappt) {
-            TimelineBaum(wochen: wochen)
-        } label: {
+        VStack(alignment: .leading, spacing: 6) {
             Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
                 .font(.subheadline)
+            TimelineBaum(wochen: wochen)
         }
     }
 }
