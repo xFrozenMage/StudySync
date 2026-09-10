@@ -268,6 +268,9 @@ struct TimelineBaum: View {
     let sucheText: String
 
     @State private var expandedKnoten: TimelineKnotenID? = nil
+    /// Cache für PDF-Volltexte (URL-Pfad -> kleingeschriebener Text), damit die
+    /// Such-Dimmung auch Dateien erkennt, die den Begriff nur im Inhalt haben.
+    @State private var inhaltsIndex: [String: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -333,7 +336,7 @@ struct TimelineBaum: View {
                     .padding(.vertical, 16)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche, sucheText: sucheText, expandedKnoten: $expandedKnoten)
+                    TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), expandedKnoten: $expandedKnoten)
                 }
                 HStack(spacing: 0) {
                     Spacer().frame(width: 90)
@@ -343,6 +346,55 @@ struct TimelineBaum: View {
         }
         .padding(.top, 165)
         .padding(.bottom, 8)
+        .onChange(of: sucheText) { _, neu in
+            if neu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                ladeInhaltsIndex()
+            }
+        }
+    }
+
+    /// true, wenn die Woche einen Suchtreffer hat (Dateiname ODER PDF-Inhalt).
+    private func istSuchTreffer(_ woche: TimelineWoche) -> Bool {
+        let begriff = sucheText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard begriff.isEmpty == false else { return true }
+        let woerter = begriff.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
+        guard woerter.isEmpty == false else { return true }
+        let alle = woche.uebungen + woche.folien + woche.sonstiges
+        return alle.contains { datei in
+            let name = datei.name.lowercased()
+            return woerter.allSatisfy { wort in
+                if name.contains(wort) { return true }
+                return inhaltsIndex[datei.url.path]?.contains(wort) ?? false
+            }
+        }
+    }
+
+    /// Extrahiert fehlende PDF-Volltexte im Hintergrund und befüllt daraus den Cache.
+    private func ladeInhaltsIndex() {
+        let alleDateien: [TimelineDatei] = wochen.flatMap { woche -> [TimelineDatei] in
+            woche.uebungen + woche.folien + woche.sonstiges
+        }
+        var fehlende: [TimelineDatei] = []
+        for datei in alleDateien {
+            if datei.url.pathExtension.lowercased() == "pdf" && inhaltsIndex[datei.url.path] == nil {
+                fehlende.append(datei)
+            }
+        }
+        guard fehlende.isEmpty == false else { return }
+        Task.detached(priority: .utility) {
+            var ergebnisse: [String: String] = [:]
+            for datei in fehlende {
+                if let doc = PDFDocument(url: datei.url), let text = doc.string, !text.isEmpty {
+                    ergebnisse[datei.url.path] = text.lowercased()
+                } else {
+                    ergebnisse[datei.url.path] = ""
+                }
+            }
+            let neu = ergebnisse
+            await MainActor.run {
+                inhaltsIndex.merge(neu) { aktuell, neu in aktuell }
+            }
+        }
     }
 }
 
@@ -359,7 +411,7 @@ private struct TimelineKopf: View {
 
 private struct TimelineZeile: View {
     let woche: TimelineWoche
-    let sucheText: String
+    let treffer: Bool
 
     @Binding var expandedKnoten: TimelineKnotenID?
 
@@ -405,7 +457,7 @@ private struct TimelineZeile: View {
                     isHovered = hover
                 }
             }
-            .opacity(woche.hatTreffer(suche: sucheText) ? 1.0 : 0.2)
+            .opacity(treffer ? 1.0 : 0.2)
             .zIndex(isExpanded ? 1000 : (isHovered ? 100 : 0))
         }
     }

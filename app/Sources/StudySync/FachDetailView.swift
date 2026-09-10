@@ -39,6 +39,7 @@ struct FachDetailView: View {
     @State private var syncEintraege: [SyncEintrag] = []
     @State private var zeigeOrdnerPicker = false
     @State private var sucheText = ""
+    @State private var sucheBegonnen = false
     @State private var suchTreffer: [SuchTreffer] = []
     @State private var suchSuche: String?
     @State private var suchtLaeuft = false
@@ -64,7 +65,7 @@ struct FachDetailView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Dateien durchsuchen …", text: $sucheText)
+                    TextField("Enter zum Durchsuchen …", text: $sucheText)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 200)
                         .onSubmit { starteSuche() }
@@ -102,78 +103,92 @@ struct FachDetailView: View {
                     .textSelection(.enabled)
             }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    abschnitt("Stichworte für Folien") {
-                        RegelChips(woerter: $edit.folieWoerter)
-                    }
-                    abschnitt("Stichworte für Übungen") {
-                        RegelChips(woerter: $edit.uebungWoerter)
-                    }
-                    abschnitt("Ausschluss (kommen nach Sonstiges/)") {
-                        RegelChips(woerter: $edit.ausschlussWoerter)
-                    }
-                    abschnitt("Stichworte für das Abgabedatum") {
-                        RegelChips(woerter: $edit.abgabeWoerter)
-                        Text("Worte, nach denen das Abgabedatum steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt; die 5 Wörter davor und danach gehen an die Extraktion.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    abschnitt("Sync-Zeitplan") {
-                        PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
-                        Text(model.autoSyncInfo)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    abschnitt("Zielordner") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(zielText)
-                                .font(.body.monospaced())
-                                .textSelection(.enabled)
-                            HStack {
-                                Button("Auswählen …") {
-                                    zeigeOrdnerPicker = true
-                                }
-                                if fach.pfad != nil {
-                                    Button("Zurücksetzen") {
-                                        model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
-                                    }
-                                }
-                            }
-                            Text("Dieses Fach speichert dann direkt in dem gewählten Ordner – Folien/, Uebungen/ und Sonstiges/ entstehen dort.")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        abschnitt("Stichworte für Folien") {
+                            RegelChips(woerter: $edit.folieWoerter)
+                        }
+                        abschnitt("Stichworte für Übungen") {
+                            RegelChips(woerter: $edit.uebungWoerter)
+                        }
+                        abschnitt("Ausschluss (kommen nach Sonstiges/)") {
+                            RegelChips(woerter: $edit.ausschlussWoerter)
+                        }
+                        abschnitt("Stichworte für das Abgabedatum") {
+                            RegelChips(woerter: $edit.abgabeWoerter)
+                            Text("Worte, nach denen das Abgabedatum steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt; die 5 Wörter davor und danach gehen an die Extraktion.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                    abschnitt("Synchronisation") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Button {
-                                    sync()
-                                } label: {
-                                    if model.syncRunning {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        Text("Jetzt synchen")
+                        abschnitt("Sync-Zeitplan") {
+                            PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
+                            Text(model.autoSyncInfo)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        abschnitt("Zielordner") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(zielText)
+                                    .font(.body.monospaced())
+                                    .textSelection(.enabled)
+                                HStack {
+                                    Button("Auswählen …") {
+                                        zeigeOrdnerPicker = true
+                                    }
+                                    if fach.pfad != nil {
+                                        Button("Zurücksetzen") {
+                                            model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
+                                        }
                                     }
                                 }
-                                .disabled(model.syncRunning)
-                                .buttonStyle(.borderedProminent)
-                                Text("Lädt das Fach herunter und sortiert es nach den Regeln.")
-                                    .font(.subheadline)
+                                Text("Dieses Fach speichert dann direkt in dem gewählten Ordner – Folien/, Uebungen/ und Sonstiges/ entstehen dort.")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            if !syncEintraege.isEmpty {
-                                syncKacheln
-                                syncVerlauf
+                        }
+                        abschnitt("Synchronisation") {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Button {
+                                        sync()
+                                    } label: {
+                                        if model.syncRunning {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Text("Jetzt synchen")
+                                        }
+                                    }
+                                    .disabled(model.syncRunning)
+                                    .buttonStyle(.borderedProminent)
+                                    Text("Lädt das Fach herunter und sortiert es nach den Regeln.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if !syncEintraege.isEmpty {
+                                    syncKacheln
+                                    syncVerlauf
+                                }
                             }
                         }
+                        abschnitt("Semester-Historie") {
+                            TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
+                        }
+                        .id("semester-historie")
                     }
-                    abschnitt("Semester-Historie") {
-                        TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
+                    .padding(20)
+                }
+                .onChange(of: sucheText) { _, neu in
+                    let leer = neu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if leer {
+                        sucheBegonnen = false
+                    } else if sucheBegonnen == false {
+                        sucheBegonnen = true
+                        withAnimation(.easeInOut(duration: 0.4)) {
+                            proxy.scrollTo("semester-historie", anchor: .top)
+                        }
                     }
                 }
-                .padding(20)
             }
         }
         .padding(20)
