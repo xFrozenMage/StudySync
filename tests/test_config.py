@@ -50,7 +50,56 @@ class ConfigTest(unittest.TestCase):
         cfg = {"fach": []}
         fach, _ = config.add_fach(cfg, 1, "X")
         config.set_plan(cfg, fach, {"montag": "08:00", "dienstag": ""})
-        self.assertEqual(fach["plan"], {"montag": "08:00"})
+        # Mehrfach-Slots: Plan-Werte werden als Liste gespeichert (auch Einzel-).
+        self.assertEqual(fach["plan"], {"montag": ["08:00"]})
+
+    def test_set_plan_mehrere_zeiten(self):
+        cfg = {"fach": []}
+        fach, _ = config.add_fach(cfg, 1, "X")
+        config.set_plan(cfg, fach, {"freitag": "08:00,18:00"})
+        self.assertEqual(fach["plan"], {"freitag": ["08:00", "18:00"]})
+
+    def test_set_plan_mehrfach_liste(self):
+        cfg = {"fach": []}
+        fach, _ = config.add_fach(cfg, 1, "X")
+        config.set_plan(cfg, fach, {"montag": ["07:00", "18:00"]})
+        self.assertEqual(fach["plan"], {"montag": ["07:00", "18:00"]})
+
+    def test_set_plan_kaputte_zeiten_werden_verworfen(self):
+        cfg = {"fach": []}
+        fach, _ = config.add_fach(cfg, 1, "X")
+        config.set_plan(cfg, fach, {"montag": "08, 99:00"})
+        self.assertEqual(fach["plan"], {})
+
+    def test_plan_zeiten_liest_string_und_liste(self):
+        cfg = {"fach": []}
+        fach, _ = config.add_fach(cfg, 1, "X")  # plan = {}
+        self.assertEqual(config.plan_zeiten(fach, "montag"), [])
+        fach["plan"] = {"montag": "08:00"}
+        self.assertEqual(config.plan_zeiten(fach, "montag"), ["08:00"])
+        fach["plan"] = {"montag": ["08:00", "18:00"]}
+        self.assertEqual(config.plan_zeiten(fach, "montag"), ["08:00", "18:00"])
+
+    def test_plan_text_mehrere_zeiten(self):
+        self.assertEqual(
+            config.plan_text({"plan": {"freitag": ["08:00", "18:00"]}}),
+            "freitag 08:00, 18:00",
+        )
+
+    def test_vorlage_rundweg(self):
+        cfg = {"fach": []}
+        fach, _ = config.add_fach(cfg, 1, "X")
+        void = config.set_regeln(cfg, fach, folie="folie", uebung="blatt")
+        config.set_extraktion(cfg, fach, "Abgabe, Deadline")
+        config.set_plan(cfg, fach, {"montag": "08:00"})
+        config.set_vorlage(cfg, fach)
+        self.assertIn("vorlage", cfg)
+
+        fach2, _ = config.add_fach(cfg, 2, "Y")
+        config.vorlage_anwenden(cfg, fach2)
+        self.assertEqual(fach2["regeln"], fach["regeln"])
+        self.assertEqual(fach2["extraktion"], fach["extraktion"])
+        self.assertEqual(fach2["plan"], fach["plan"])
 
     def test_set_pfad(self):
         cfg = {"fach": []}

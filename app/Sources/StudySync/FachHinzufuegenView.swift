@@ -8,6 +8,7 @@ struct FachHinzufuegenView: View {
     @State private var webLink = ""
     @State private var webName = ""
     @State private var modus = 0
+    @State private var vorlageAnwenden = false
 
     private var kurse: [Kurs] { model.kurse.sorted { $0.name < $1.name } }
 
@@ -65,13 +66,25 @@ struct FachHinzufuegenView: View {
                     }
                 }
                 .disabled(model.kurseLaeuft)
+                if model.vorlageVorhanden {
+                    Toggle("Gespeicherte Vorlage übernehmen (Regeln, Stichworte, Plan)", isOn: $vorlageAnwenden)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                        .help("Übernimmt Regeln, Abgabe-Stichworte und Sync-Zeitplan der gespeicherten Vorlage auf das neue Fach")
+                }
                 Spacer()
                 Button("Abbrechen", role: .cancel) { dismiss() }
                 Button("Hinzufügen") {
                     if modus == 0, let id = gewaehlt, let kurs = kurse.first(where: { $0.id == id }) {
                         model.runFach(["fach", "add", "--id", "\(kurs.id)", "--name", kurs.name])
+                        if vorlageAnwenden {
+                            model.runFach(["fach", "vorlage-anwenden", "--name", kurs.name])
+                        }
                     } else {
                         model.addFachWeb(name: webName, link: webLink)
+                        if vorlageAnwenden {
+                            model.runFach(["fach", "vorlage-anwenden", "--name", webName])
+                        }
                     }
                     dismiss()
                 }

@@ -12,7 +12,7 @@ final class FachEditiertState: ObservableObject {
     @Published var uebungWoerter: [String] = []
     @Published var ausschlussWoerter: [String] = []
     @Published var abgabeWoerter: [String] = []
-    @Published var plan: [String: String] = [:]
+    @Published var plan: [String: [String]] = [:]
     /// True, solange der Nutzer ungespeicherte Änderungen in den Editierfeldern
     /// hat. Verhindert, dass `.onChange(of: fach)` (nach jedem runFach-reloadAll)
     /// die frischen Eingaben mit dem Stand von der Platte überschreibt, bevor der
@@ -47,6 +47,8 @@ struct FachDetailView: View {
     @State private var zeigeEntfernenDialog = false
     @State private var planSpeicherTimer: Timer?
     @State private var timelineWochen: [TimelineWoche] = []
+    @State private var vorlageGespeichert = false
+    @State private var vorlageTimer: Timer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -78,6 +80,21 @@ struct FachDetailView: View {
                     if let suchbegriff = suchSuche {
                         FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
                     }
+                }
+                Button("Als Vorlage speichern") {
+                    model.runFach(["fach", "set-vorlage", "--id", "\(fach.id)"])
+                    vorlageGespeichert = true
+                    vorlageTimer?.invalidate()
+                    vorlageTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { _ in
+                        Task { @MainActor in self.vorlageGespeichert = false }
+                    }
+                }
+                .help("Speichert Regeln, Abgabe-Stichworte und Sync-Zeitplan dieses Faches als Vorlage für neue Fächer")
+                if vorlageGespeichert {
+                    Label("Vorlage gespeichert", systemImage: "checkmark")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.green)
+                        .help("Vorlage gespeichert")
                 }
                 Button("Entfernen", role: .destructive) {
                     zeigeEntfernenDialog = true
@@ -221,6 +238,8 @@ struct FachDetailView: View {
         .onDisappear {
             planSpeicherTimer?.invalidate()
             planSpeicherTimer = nil
+            vorlageTimer?.invalidate()
+            vorlageTimer = nil
             speichern()
         }
     }
@@ -455,7 +474,7 @@ struct FachDetailView: View {
         // Alle 7 Tage explizit übergeben – deaktivierte (leere) Tage erhalten
         // ein leeres "" und werden so in der config.json entfernt.
         for tag in WOCHENTAGE_KEYS {
-            args += ["--\(tag)", edit.plan[tag] ?? ""]
+            args += ["--\(tag)", (edit.plan[tag] ?? []).joined(separator: ", ")]
         }
         let zaehlerBeimStart = edit.editZaehler
         model.runFach(args) {

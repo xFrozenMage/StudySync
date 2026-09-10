@@ -26,6 +26,84 @@ LOG = MARKER_DIR / "autosync.log"
 
 WOCHENTAGE = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
 
+# Exponentieller Backoff in Sekunden nach fehlgeschlagenem Sync pro Fach:
+# 1 min, 5 min, 15 min, 30 min, 1 h (Deckel). Der Plan-Slot selbst bleibt
+# offen (wird nur bei Erfolg markiert) – der Backoff ist nur eine zusätzliche
+# Bremse, damit ein anhaltender ILIAS-Ausfall nicht im Minutentakt endet.
+BACKOFF_STUFEN = [60, 300, 900, 1800, 3600]
+BACKOFF_ALTER_MAX = 24 * 3600  # nach 24 h ohne neuen Fehlschlag Zähler zurücksetzen
+
+
+def _host_von_fach(fach: dict) -> str:
+    quelle = fach.get("quelle")
+    if quelle in ("web", "html") and fach.get("link"):
+        try:
+            from urllib.parse import urlparse
+
+            host = urlparse(fach["link"]).hostname
+            if host:
+                return host
+        except Exception:  # noqa: BLE001
+            pass
+    return "ilias.uni-freiburg.de"
+
+
+def _host_erreichbar(host: str, timeout: float = 5.0) -> bool:
+    """Kurzer TCP-Check (Port 443), bevor der teure Playwright-Start probiert
+    wird – spart Zeit/Akku bei fehlendem Internet."""
+    import socket
+
+    try:
+        with socket.create_connection((host, 443), timeout=timeout):
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _backoff_schluessel(fach_id) -> tuple[str, str, str]:
+    f = str(fach_id)
+    return f"{f}_backoff_bis", f"{f}_backoff_versuche", f"{f}_backoff_letzte"
+
+
+def _lese_backoff(state: dict, fach_id: int, now: datetime) -> tuple[datetime | None, int]:
+    """Liefert (bis-Zeitpunkt, Versuche). Versuche werden verworfen, wenn der
+    letzte Fehlschlag mehr als 24 h zurückliegt (Zähler läuft nicht ewig hoch)."""
+    kb, kv, _ = _backoff_schluessel(fach_id)
+    bis_raw = state.get(kb)
+    letzte_raw = state.get(_backoff_schluessel(fach_id)[2])
+
+    versuche = 0
+    if letzte_raw:
+        try:
+            letzte = datetime.fromisoformat(letzte_raw)
+            if now - letzte <= timedelta(seconds=BACKOFF_ALTER_MAX):
+                roh = state.get(kv)
+                versuche = int(roh) if roh and str(roh).isdigit() else 0
+        except Exception:  # noqa: BLE001
+            versuche = 0
+
+    bis = None
+    if bis_raw:
+        try:
+            bis = datetime.fromisoformat(bis_raw)
+        except Exception:  # noqa: BLE001
+            bis = None
+    return bis, versuche
+
+
+def _setze_backoff(state: dict, fach_id: int, now: datetime, erfolg: bool) -> None:
+    kb, kv, kl = _backoff_schluessel(fach_id)
+    if erfolg:
+        state.pop(kb, None)
+        state.pop(kv, None)
+        state.pop(kl, None)
+        return
+    _, versuche = _lese_backoff(state, fach_id, now)
+    stufe = min(versuche, len(BACKOFF_STUFEN) - 1)
+    state[kb] = (now + timedelta(seconds=BACKOFF_STUFEN[stufe])).isoformat(timespec="seconds")
+    state[kv] = str(versuche + 1)
+    state[kl] = now.isoformat(timespec="seconds")
+
 
 def _log(msg: str) -> None:
     MARKER_DIR.mkdir(exist_ok=True)
@@ -49,10 +127,14 @@ def _read_state() -> dict:
         return {}
 
 
-def _holeAutoLoginDaten():
+def _holeAutoLoginDaten(state: dict):
     """Liest Auto-Login-Daten (falls konfiguriert): Benutzer aus UserDefaults,
     Passwort aus dem Apple Schlüsselbund via `security` (nicht über Argumente).
     Hat exakt dieselbe Semantik wie der App-Sync (syncArgumente/stdinZugangsdaten).
+
+    Fehlgeschlagene Schlüsselbund-Zugriffe werden im State gezählt; ab der
+    Schwelle 3 löst ein auffälliger osascript-Tischbenachrichtigung aus, statt
+    nur still zu loggen. Der Zähler wird bei Erfolg zurückgesetzt.
     """
     try:
         aktiv = subprocess.run(
@@ -68,7 +150,7 @@ def _holeAutoLoginDaten():
     try:
         user = subprocess.run(defaults, capture_output=True, text=True, check=True).stdout.strip()
     except Exception:
-        return None
+        user = ""
     if not user:
         return None
     cmd = ["security", "find-generic-password", "-s",
@@ -77,35 +159,63 @@ def _holeAutoLoginDaten():
         passwort = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()[0]
     except Exception:
         _log("Auto-Login konfiguriert, aber Passwort nicht aus dem Schlüsselbund lesbar.")
+        _zahle_auto_login_fehler(state)
         return None
     if not passwort:
+        _zahle_auto_login_fehler(state)
         return None
+    state.pop("auto_login_fehlschlaege", None)
     return user, passwort
 
 
-def _alle_slots(fach: dict, now: datetime) -> list[datetime]:
-    """Für jeden Plan-Tag des Faches der jüngste erreichte Slot (bis jetzt).
+def _zahle_auto_login_fehler(state: dict) -> None:
+    """Zählt Auto-Login-Fehlschläge im State (persistiert über Läufe hinweg)
+    und meldet ab der Schwelle 3 per Desktop-Notification."""
+    anzahl = int(state.get("auto_login_fehlschlaege", 0) or 0) + 1
+    state["auto_login_fehlschlaege"] = str(anzahl)
+    if anzahl >= 3:
+        state["auto_login_fehlschlaege"] = "0"
+        _log("Auto-Login mehrfach fehlgeschlagen – Desktop-Notification gesendet.")
+        try:
+            subprocess.run(
+                ["osascript", "-e",
+                 "display notification \"Das Passwort konnte mehrfach nicht aus dem "
+                 "Schlüsselbund gelesen werden. Bitte in den Einstellungen erneut "
+                 "speichern.\" with title \"Auto-Login fehlgeschlagen\""],
+                capture_output=True, text=True, timeout=10,
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
-    Tag. Ist der heutige Plan-Zeitpunkt noch nicht erreicht, ist es der Slot
-    der Vorwoche (der jüngste, der bereits verstrichen ist).
+
+def _alle_slots(fach: dict, now: datetime) -> list[datetime]:
+    """Für jeden Plan-Tag des Faches die jüngsten erreichten Slots (bis jetzt).
+
+    Ein Tag kann MEHRERE Zeiten haben (Liste oder alter String-Wert). Ist der
+    heutige Plan-Zeitpunkt noch nicht erreicht, ist es der Slot der Vorwoche
+    (der jüngste, der bereits verstrichen ist).
     """
     plan = fach.get("plan") or {}
     treffer: list[datetime] = []
-    for tag, zeit in plan.items():
-        if not zeit or tag not in WOCHENTAGE:
+    for tag, wert in plan.items():
+        if tag not in WOCHENTAGE:
             continue
-        try:
-            h, m = (int(x) for x in zeit.split(":")[:2])
-            if not (0 <= h <= 23 and 0 <= m <= 59):
+        zeiten = wert if isinstance(wert, list) else [wert]
+        for zeit in zeiten:
+            if not zeit:
                 continue
-        except (ValueError, TypeError):
-            continue
-        idx = WOCHENTAGE.index(tag)
-        rueck = (now.weekday() - idx) % 7
-        occ = (now - timedelta(days=rueck)).replace(hour=h, minute=m, second=0, microsecond=0)
-        if occ > now:  # heutiger Termin liegt noch vor uns → vorherigen Slot
-            occ -= timedelta(days=7)
-        treffer.append(occ)
+            try:
+                h, m = (int(x) for x in str(zeit).split(":")[:2])
+                if not (0 <= h <= 23 and 0 <= m <= 59):
+                    continue
+            except (ValueError, TypeError):
+                continue
+            idx = WOCHENTAGE.index(tag)
+            rueck = (now.weekday() - idx) % 7
+            occ = (now - timedelta(days=rueck)).replace(hour=h, minute=m, second=0, microsecond=0)
+            if occ > now:  # heutiger Termin liegt noch vor uns → vorherigen Slot
+                occ -= timedelta(days=7)
+            treffer.append(occ)
     return treffer
 
 
@@ -149,13 +259,25 @@ def main() -> int:
         if occ is None:
             continue
         key = str(fach["id"])
+
+        # Backoff: Nach einem Fehlschlag nicht im Minutentakt erneut versuchen.
+        bis, _ = _lese_backoff(state, fach["id"], now)
+        if bis and now < bis:
+            _log(f"Überspringe {fach['name']}: Backoff bis {bis.isoformat(timespec='minutes')}")
+            continue
+
+        # Netz-Check: Den teuren Playwright-Start nur bei erreichbarem Host probieren.
+        if not _host_erreichbar(_host_von_fach(fach)):
+            _log(f"Überspringe {fach['name']}: Host nicht erreichbar.")
+            continue
+
         _log(f"Start Sync: {fach['name']} [{key}] (Slot {occ.isoformat(timespec='minutes')})")
         ok = False
         try:
             args = [sys.executable, str(HERE / "run.py"), "sync", "--faechtner",
                     "--fach-id", str(fach["id"])]
             stdin_text = None
-            auto = _holeAutoLoginDaten()
+            auto = _holeAutoLoginDaten(state)
             if auto:
                 user, passwort = auto
                 args += ["--auto-login", "--no-browser"]
@@ -177,6 +299,11 @@ def main() -> int:
             ok = result.returncode == 0
         except Exception as e:  # noqa: BLE001
             _log(f"Fehler bei {fach['name']}: {e}")
+        # Backoff IMMER fortschreiben (Erfolg = zurücksetzen, Fehlschlag =
+        # nächste Stufe) und den State auch bei Fehlschlag speichern, damit die
+        # Bremse den nächsten Lauf wirklich erreicht.
+        _setze_backoff(state, fach["id"], now, erfolg=ok)
+        _write_state(state)
         if ok:
             # Nur bei Erfolg den Slot als erledigt markieren – sonst wird der
             # Sync beim nächsten Lauf erneut versucht (stabil bei Netz/503).

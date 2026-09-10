@@ -193,6 +193,39 @@ def set_regeln(cfg: dict, fach: dict, folie=None, uebung=None, ausschluss=None) 
     return r
 
 
+def _plan_zeiten(value) -> list[str]:
+    """Normalisiert einen Plan-Wert (String mit Komma-getrennten Zeiten ODER
+    Liste) zu einer validierten Liste von 'HH:MM'-Zeiten.
+
+    Leer ergibt eine leere Liste (= Tag deaktiviert/entfernt). Alte config.json-
+    Dateien mit Einzel-Zeit-Strings bleiben dadurch vollständig kompatibel.
+    """
+    roh = [str(v).strip() for v in value] if isinstance(value, list) else [
+        t.strip() for t in str(value or "").split(",")
+    ]
+    zeiten: list[str] = []
+    for zeit in roh:
+        try:
+            h, m = (int(x) for x in zeit.split(":")[:2])
+            if 0 <= h <= 23 and 0 <= m <= 59:
+                zeiten.append(f"{h:02d}:{m:02d}")
+        except (ValueError, TypeError):
+            continue
+    return zeiten
+
+
+def plan_zeiten(fach: dict, tag: str) -> list[str]:
+    """Alle Plan-Zeiten eines Tages, liest sowohl das Listen- als auch das
+    (alte) String-Format. Rückgabe leere Liste bei deaktiviertem Tag."""
+    plan = fach.get("plan") or {}
+    value = plan.get(tag)
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    if value:
+        return [str(value)]
+    return []
+
+
 def set_plan(cfg: dict, fach: dict, days: dict) -> dict:
     plan = fach.get("plan")
     if not plan or not isinstance(plan, dict):
@@ -205,9 +238,9 @@ def set_plan(cfg: dict, fach: dict, days: dict) -> dict:
             # Nicht angegebener Tag (CLI) → bestehenden Eintrag unangetastet lassen.
             # Nur ein explizit leerer Wert ("--montag ''") entfernt den Tag.
             continue
-        value = (value or "").strip()
-        if value:
-            plan[day] = value
+        zeiten = _plan_zeiten(value)
+        if zeiten:
+            plan[day] = zeiten
         else:
             plan.pop(day, None)
     return plan
@@ -232,6 +265,44 @@ def set_extraktion(cfg: dict, fach: dict, woerter: str | None) -> dict | None:
     return e
 
 
+def get_vorlage(cfg: dict) -> dict:
+    v = cfg.get("vorlage")
+    return v if isinstance(v, dict) else {}
+
+
+def set_vorlage(cfg: dict, fach: dict) -> dict:
+    """Übernimmt Regeln + Abgabe-Stichworte + Plan des Faches als Vorlage."""
+    v = {
+        "regeln": deepcopy(fach.get("regeln") or DEFAULT_REGELN),
+        "extraktion": deepcopy(fach.get("extraktion")),
+        "plan": deepcopy(fach.get("plan") or {}),
+    }
+    cfg["vorlage"] = v
+    return v
+
+
+def vorlage_anwenden(cfg: dict, fach: dict) -> dict | None:
+    """Wendet die gespeicherte Vorlage auf ein Fach an. Rückgabe: Vorlage
+    oder None, wenn keine gespeichert ist."""
+    v = cfg.get("vorlage")
+    if not isinstance(v, dict):
+        return None
+    if isinstance(v.get("regeln"), dict):
+        fach["regeln"] = deepcopy(v["regeln"])
+    if isinstance(v.get("extraktion"), dict):
+        fach["extraktion"] = deepcopy(v["extraktion"])
+    if isinstance(v.get("plan"), dict):
+        fach["plan"] = deepcopy(v["plan"])
+    return v
+
+
+def vorlage_text(cfg: dict) -> str:
+    v = get_vorlage(cfg)
+    plan = plan_text(v) if "plan" in v else "kein Plan"
+    regeln = regeln_text(v) if "regeln" in v else "-"
+    return f"Regeln: {regeln} | Plan: {plan}"
+
+
 def regeln_text(fach: dict) -> str:
     r = fach.get("regeln") or {}
     folie = ", ".join(r.get("folie", [])) or "-"
@@ -244,7 +315,14 @@ def plan_text(fach: dict) -> str:
     plan = fach.get("plan") or {}
     if not plan:
         return "kein Plan"
-    return ", ".join(f"{day} {time}" for day, time in plan.items())
+    teile: list[str] = []
+    for day, value in plan.items():
+        zeiten = value if isinstance(value, list) else [value]
+        if len(zeiten) == 1:
+            teile.append(f"{day} {zeiten[0]}")
+        else:
+            teile.append(f"{day} " + ", ".join(str(t) for t in zeiten))
+    return ", ".join(teile)
 
 
 def extraktion_text(fach: dict) -> str:

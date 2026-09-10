@@ -945,6 +945,30 @@ def _schreibe_sync_marker(fach_id: int | None = None):
         pass
 
 
+def _host_von_fach(fach: dict) -> str:
+    quelle = fach.get("quelle")
+    if quelle in ("web", "html") and fach.get("link"):
+        try:
+            from urllib.parse import urlparse
+
+            host = urlparse(fach["link"]).hostname
+            if host:
+                return host
+        except Exception:  # noqa: BLE001
+            pass
+    return "ilias.uni-freiburg.de"
+
+
+def _host_erreichbar(host: str, port: int = 443, timeout: float = 5.0) -> bool:
+    """Kurzer TCP-Check, bevor der teure Playwright-Start probiert wird –
+    spart Zeit/Akku bei fehlendem Internet (z.B. Aufwachen ohne WLAN)."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None,
              auto_login: bool = False, no_browser_fallback: bool = False) -> int:
     cfg = load_config()
@@ -968,51 +992,59 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
         print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
 
         if ilias_faecher:
-            login_ok = True
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as pw_ilias:
-                try:
-                    browser, context, page = ensure_logged_in(pw_ilias, auto_login=auto_login,
-                                                         no_browser_fallback=no_browser_fallback)
-                except AutoLoginFehler as e:
-                    # Login ok schlägt fehl, aber Link-Fächer (WebDAV/HTML) brauchen
-                    # keinen Login – also nur den ILIAS-Teil überspringen, nicht alles.
-                    print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
-                    login_ok = False
-                    # Trotzdem als Fehler werten (returncode != 0): Die App zeigt
-                    # darüber Menüleiste/Notification an, und der Auto-Sync lässt
-                    # den Slot offen für den nächsten Versuch – sonst bliebe die
-                    # fehlgeschlagene Auto-Anmeldung völlig unbemerkt.
-                    gescheitert = True
-                if login_ok:
+            if not _host_erreichbar("ilias.uni-freiburg.de"):
+                print("[fehler] ILIAS nicht erreichbar (ilias.uni-freiburg.de) – ILIAS-Sync übersprungen, Link-Fächer laufen weiter.")
+                gescheitert = True
+            else:
+                login_ok = True
+                from playwright.sync_api import sync_playwright
+                with sync_playwright() as pw_ilias:
                     try:
-                        all_courses_list = get_courses(page)
-                        by_id = {c["id"]: c for c in all_courses_list}
-                        for fach in ilias_faecher:
-                            course = by_id.get(int(fach["id"]))
-                            if course is None:
-                                print(f"[fehler] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden – übersprungen.")
-                                gescheitert = True
-                                continue
-                            try:
-                                download_course_sorted(page, course, fach, cfg)
-                            except SessionAbgelaufenFehler as e:
-                                # Session mitten im Download abgelaufen: abbrechen –
-                                # alle übrigen Fächer nutzen dieselbe Session.
-                                print(f"[fehler] Session abgelaufen bei '{course.get('name')}': {e}")
-                                gescheitert = True
-                                break
-                            except Exception as e:
-                                print(f"[fehler] Fach {course.get('name')}: {e}")
-                                gescheitert = True
-                    finally:
-                        context.close()
-                        browser.close()
+                        browser, context, page = ensure_logged_in(pw_ilias, auto_login=auto_login,
+                                                             no_browser_fallback=no_browser_fallback)
+                    except AutoLoginFehler as e:
+                        # Login ok schlägt fehl, aber Link-Fächer (WebDAV/HTML) brauchen
+                        # keinen Login – also nur den ILIAS-Teil überspringen, nicht alles.
+                        print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
+                        login_ok = False
+                        # Trotzdem als Fehler werten (returncode != 0): Die App zeigt
+                        # darüber Menüleiste/Notification an, und der Auto-Sync lässt
+                        # den Slot offen für den nächsten Versuch – sonst bliebe die
+                        # fehlgeschlagene Auto-Anmeldung völlig unbemerkt.
+                        gescheitert = True
+                    if login_ok:
+                        try:
+                            all_courses_list = get_courses(page)
+                            by_id = {c["id"]: c for c in all_courses_list}
+                            for fach in ilias_faecher:
+                                course = by_id.get(int(fach["id"]))
+                                if course is None:
+                                    print(f"[fehler] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden – übersprungen.")
+                                    gescheitert = True
+                                    continue
+                                try:
+                                    download_course_sorted(page, course, fach, cfg)
+                                except SessionAbgelaufenFehler as e:
+                                    # Session mitten im Download abgelaufen: abbrechen –
+                                    # alle übrigen Fächer nutzen dieselbe Session.
+                                    print(f"[fehler] Session abgelaufen bei '{course.get('name')}': {e}")
+                                    gescheitert = True
+                                    break
+                                except Exception as e:
+                                    print(f"[fehler] Fach {course.get('name')}: {e}")
+                                    gescheitert = True
+                        finally:
+                            context.close()
+                            browser.close()
 
         from iliascore import htmlpage, weblink
 
         for fach in link_faecher:
             print(f"[i] Link-Fach: {fach.get('name')} ({fach.get('link')})")
+            if not _host_erreichbar(_host_von_fach(fach)):
+                print(f"[fehler] Host {_host_von_fach(fach)} nicht erreichbar – '{fach.get('name')}' übersprungen.")
+                gescheitert = True
+                continue
             try:
                 if fach.get("quelle") == "html":
                     htmlpage.sync_fach(fach, Path(cfg["download_dir"]))
@@ -1206,6 +1238,29 @@ def cmd_fach(args):
         else:
             print(f"[ok] Zielordner für '{f['name']}' zurückgesetzt (Standard: downloads/<Fachname>).")
 
+    elif args.fach_cmd == "set-vorlage":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        cfgmod.set_vorlage(cfg, f)
+        cfgmod.save_config(cfg)
+        print(f"[ok] Vorlage gespeichert (aus '{f['name']}'):")
+        print("     ", cfgmod.vorlage_text(cfg))
+
+    elif args.fach_cmd == "vorlage-anwenden":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        v = cfgmod.vorlage_anwenden(cfg, f)
+        cfgmod.save_config(cfg)
+        if v is None:
+            print("[!] Keine Vorlage gespeichert (run.py fach set-vorlage --id <id>).")
+            return
+        print(f"[ok] Vorlage auf '{f['name']}' angewendet:")
+        print(f"       Plan: {cfgmod.plan_text(f)}")
+        print(f"       {cfgmod.regeln_text(f)}")
+        print(f"       Abgabe-Stichworte: {cfgmod.extraktion_text(f)}")
+
     elif args.fach_cmd == "set-all":
         # Ein kombinierter Schreibvorgang (Regeln + Extraktion + Plan) statt drei
         # getrennten Python-Prozessen – die Fachansicht ruft genau diesen auf.
@@ -1363,7 +1418,7 @@ def main():
     p_plan.add_argument("--id", type=int, help="Fach per ID")
     p_plan.add_argument("--name", help="Fach per Name")
     for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
-        p_plan.add_argument(f"--{day}", help="Uhrzeit HH:MM, leer = Tag entfernen")
+        p_plan.add_argument(f"--{day}", help="Uhrzeit HH:MM (mehrere mit Komma, z.B. 08:00,18:00); leer = Tag entfernen")
     p_extraktion = fsub.add_parser("set-extraktion", help="Suchworte für die Abgabedatum-Extraktion setzen")
     p_extraktion.add_argument("--id", type=int, help="Fach per ID")
     p_extraktion.add_argument("--name", help="Fach per Name")
@@ -1372,6 +1427,12 @@ def main():
     p_pfad.add_argument("--id", type=int, help="Fach per ID")
     p_pfad.add_argument("--name", help="Fach per Name")
     p_pfad.add_argument("--pfad", help="Absoluter Ordnerpfad; leer = Standard (downloads/<Fachname>)")
+    p_vorlage = fsub.add_parser("set-vorlage", help="Regeln + Abgabe-Stichworte + Plan des Faches als Vorlage speichern")
+    p_vorlage.add_argument("--id", type=int, help="Fach per ID")
+    p_vorlage.add_argument("--name", help="Fach per Name")
+    p_anwenden = fsub.add_parser("vorlage-anwenden", help="Gespeicherte Vorlage auf ein Fach anwenden")
+    p_anwenden.add_argument("--id", type=int, help="Fach per ID")
+    p_anwenden.add_argument("--name", help="Fach per Name")
     p_all = fsub.add_parser("set-all", help="Regeln + Abgabe-Stichworte + Plan in einem Schreibvorgang setzen")
     p_all.add_argument("--id", type=int, help="Fach per ID")
     p_all.add_argument("--name", help="Fach per Name")
@@ -1380,7 +1441,7 @@ def main():
     p_all.add_argument("--ausschluss", help="Stichworte zum Ausschließen (kommagetrennt)")
     p_all.add_argument("--woerter", help="Worte, nach denen das Abgabedatum steht (kommagetrennt)")
     for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
-        p_all.add_argument(f"--{day}", help="Uhrzeit HH:MM; leer = Tag entfernen, fehlend = unverändert")
+        p_all.add_argument(f"--{day}", help="Uhrzeit HH:MM (mehrere mit Komma, z.B. 08:00,18:00); leer = Tag entfernen, fehlend = unverändert")
 
     sp_sort = sub.add_parser("sortieren", help="Downloads nach Stichworten sortieren")
     sp_sort.add_argument("--fach", help="Nur dieses Fach sortieren (Name)")

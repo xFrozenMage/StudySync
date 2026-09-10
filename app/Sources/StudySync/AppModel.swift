@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UserNotifications
+import Network
 import Darwin
 
 @MainActor
@@ -14,6 +15,8 @@ final class AppModel: ObservableObject {
     @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
     /// Fächer, deren Zielordner auf der Platte (aktuell) leer ist.
     @Published var leereFaecher: Set<Int> = []
+    /// True, wenn eine Fach-Vorlage (Regeln/Plan) in config.json gespeichert ist.
+    @Published var vorlageVorhanden = false
 
     let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
@@ -37,6 +40,22 @@ final class AppModel: ObservableObject {
     /// Letzte lesbare "[fehler]"-Zeile des laufenden Syncs (für die Menüleiste).
     /// Wird bei jedem Sync zurückgesetzt und bei Erfolg gelöscht.
     private var letzteFehlerZeile: String?
+    /// Beim Sync neu geladene PDFs (für die Abschluss-Notification: "3 neue Dateien…").
+    private var syncNeueDateien: [String] = []
+
+    /// Rate-Limit für Auto-Login-Schlüsselbund-Zugriffe: Bei wiederholtem
+    /// Scheitern (kaputter Eintrag) nicht bei jedem 30s-Timer erneut `security`
+    /// aufrufen, sondern kurz pausieren und den Nutzer benachrichtigen.
+    private var autoLoginFehlschlaege = 0
+    private var autoLoginGesperrtBis: Date?
+    private let autoLoginFehlerSchwelle = 3
+    private let autoLoginSperre: TimeInterval = 15 * 60
+
+    /// Exponentieller Backoff nach fehlgeschlagenem Auto-Sync pro Fach
+    /// (1 min, 5 min, 15 min, 30 min, 1 h – Deckel). Der Plan-Slot selbst bleibt
+    /// offen; der Backoff ist nur eine zusätzliche Bremse bei anhaltendem Ausfall.
+    private let backoffStufen: [TimeInterval] = [60, 300, 900, 1800, 3600]
+    private let backoffAlterMax: TimeInterval = 24 * 3600
 
     private let tage = [
         "sonntag", "montag", "dienstag", "mittwoch",
@@ -185,8 +204,20 @@ final class AppModel: ObservableObject {
             // von selbst wieder ein.
             errorMessage = "config.json konnte nicht gelesen werden: \(error.localizedDescription)"
         }
+        aktualisiereVorlageFlag()
         erneuereOrdnerWatching()
         aktualisiereLeereFaecher()
+    }
+
+    /// Liest direkt aus config.json, ob eine Vorlage existiert (das typisierte
+    /// Konfig-Modell kennt das Feld nicht).
+    private func aktualisiereVorlageFlag() {
+        guard let data = try? Data(contentsOf: engine.configUrl),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            vorlageVorhanden = false
+            return
+        }
+        vorlageVorhanden = obj["vorlage"] is [String: Any]
     }
 
     // MARK: - Ordner-Watching (Zielordner der Fächer)
@@ -350,6 +381,7 @@ final class AppModel: ObservableObject {
         syncRunning = true
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
+        syncNeueDateien = []
         let onZeile: (String) -> Void = { [weak self] zeile in
             onLine(zeile)
             self?.behandeleEngineZeile(zeile)
@@ -389,6 +421,7 @@ final class AppModel: ObservableObject {
         syncRunning = true
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
+        syncNeueDateien = []
         let onZeile: (String) -> Void = { [weak self] zeile in
             onLine(zeile)
             self?.behandeleEngineZeile(zeile)
@@ -469,7 +502,26 @@ final class AppModel: ObservableObject {
         }
         if zeile.hasPrefix("  [neu]") || zeile.hasPrefix("  [ok]") {
             AppStatistiken.pdfGeladen()
+            if let name = dateiNameAusZeile(zeile), !syncNeueDateien.contains(name) {
+                syncNeueDateien.append(name)
+            }
         }
+    }
+
+    /// Extrahiert den Dateinamen aus einer eingerückten "[ok]"/"[neu]"-Zeile
+    /// (z.B. "  [ok] Blatt.pdf (via GET-Fallback)" oder "  [neu] Uebungen/Blatt.pdf -> …").
+    private func dateiNameAusZeile(_ zeile: String) -> String? {
+        var text = zeile
+        var geprueft = false
+        for praefix in ["  [ok] ", "  [neu] "] where text.hasPrefix(praefix) {
+            text = String(text.dropFirst(praefix.count))
+            geprueft = true
+        }
+        guard geprueft else { return nil }
+        text = text.split(separator: "(").first.map(String.init) ?? text
+        text = text.split(separator: "->").first.map(String.init) ?? text
+        let name = text.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
     }
 
     /// Vom Sync-Anfang: die letzte Fehlerzeile ist wieder leer.
@@ -515,11 +567,39 @@ final class AppModel: ObservableObject {
             }
             letzteFehlerBenachrichtigung = Date()
             if AppEinstellungen.benachrichtigeSyncFehler {
-                Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: "\(name)\n\(fehler)")
+                let lesbar = letzteFehlerZeile ?? String(fehler.split(whereSeparator: \.isNewline).first.map(String.init) ?? fehler)
+                var body = "\(name)\n\(lesbar)"
+                // Health-Check: Ohne Auto-Login und mit Session-Problem proaktiv
+                // sagen, dass einmal eingeloggt werden muss – statt dass der
+                // nächste Auto-Sync leise weiter scheitert.
+                if istSessionProblem(lesbar) && !AppEinstellungen.autoLoginAktiv {
+                    body += "\nSession abgelaufen – bitte einmal im Browser einloggen (run.py login)."
+                }
+                Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: body)
             }
         } else if AppEinstellungen.benachrichtigeSyncAbgeschlossen {
-            Benachrichtigung.senden(titel: "Sync abgeschlossen", body: name)
+            let zusammenfassung = syncZusammenfassung()
+            let body = zusammenfassung.isEmpty ? name : "\(name)\n\(zusammenfassung)"
+            Benachrichtigung.senden(titel: "Sync abgeschlossen", body: body)
         }
+    }
+
+    /// Kurze Liste der beim Sync neu geladenen Dateien ("3 neue Dateien: X, Y, Z").
+    private func syncZusammenfassung() -> String {
+        let dateien = syncNeueDateien
+        guard !dateien.isEmpty else { return "" }
+        let gezeigt = dateien.prefix(3).joined(separator: ", ")
+        let rest = dateien.count - min(dateien.count, 3)
+        let zusatz = rest > 0 ? " (+\(rest) weitere)" : ""
+        let form = dateien.count == 1 ? "Datei" : "Dateien"
+        return "\(dateien.count) neue \(form): \(gezeigt)\(zusatz)"
+    }
+
+    /// Erkennt Session-Probleme im Sync-Fehlertext (Session abgelaufen / nicht
+    /// eingeloggt) für die proaktive "bitte einloggen"-Warnung.
+    private func istSessionProblem(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.contains("session") || t.contains("abgelaufen") || t.contains("nicht eingeloggt")
     }
 
     // MARK: - Automatischer Sync
@@ -548,12 +628,36 @@ final class AppModel: ObservableObject {
 
     /// Zugangsdaten für den Auto-Login (gibt das Passwort nur über stdin weiter,
     /// nie als Argument). Retour: nil wenn Auto-Login nicht verfügbar.
+    ///
+    /// Rate-Limit: Bei einem kaputten Schlüsselbund-Eintrag (Passwort gelöscht,
+    /// Zugriff verweigert) schlägt der Zugriff bei jedes Timer-Tick fehl. Ab der
+    /// Schwelle von 3 Fehlversuchen wird die Auto-Login-Benachrichtigung gesendet
+    /// und der Schlüsselbund-Zugriff 15 Minuten pausiert.
     private func stdinZugangsdaten() -> String? {
-        guard AppEinstellungen.autoLoginVerfuegbar, !AppEinstellungen.autoLoginBenutzer.isEmpty,
-              let passwort = Schluesselbund.holePassword(fuer: AppEinstellungen.autoLoginBenutzer) else {
+        if let gesperrtBis = autoLoginGesperrtBis, Date() < gesperrtBis {
             return nil
         }
+        guard AppEinstellungen.autoLoginAktiv, !AppEinstellungen.autoLoginBenutzer.isEmpty,
+              let passwort = Schluesselbund.holePassword(fuer: AppEinstellungen.autoLoginBenutzer) else {
+            autoLoginFehlschlaege += 1
+            if autoLoginFehlschlaege >= autoLoginFehlerSchwelle {
+                benachrichtigeAutoLoginProblem()
+                autoLoginGesperrtBis = Date().addingTimeInterval(autoLoginSperre)
+                autoLoginFehlschlaege = 0
+            }
+            return nil
+        }
+        autoLoginFehlschlaege = 0
+        autoLoginGesperrtBis = nil
         return "\(AppEinstellungen.autoLoginBenutzer)\n\(passwort)\n"
+    }
+
+    private func benachrichtigeAutoLoginProblem() {
+        guard AppEinstellungen.benachrichtigeSyncFehler else { return }
+        Benachrichtigung.senden(
+            titel: "Auto-Login fehlgeschlagen",
+            body: "Das Passwort konnte mehrfach nicht aus dem Schlüsselbund gelesen werden. Bitte in den Einstellungen erneut speichern."
+        )
     }
 
     private var stateUrl: URL {
@@ -582,20 +686,22 @@ final class AppModel: ObservableObject {
         let jetzt = Date()
         let nowIdx = (cal.component(.weekday, from: jetzt) - 1 + 7) % 7
         var treffer: [Date] = []
-        for (tag, zeit) in fach.plan where !zeit.isEmpty {
-            guard let tagIdx = tage.firstIndex(of: tag) else { continue }
-            let parts = zeit.split(separator: ":")
-            guard let h = Int(parts.first ?? ""), let m = Int(parts.count > 1 ? parts[1] : "") else { continue }
-            guard (0...23).contains(h), (0...59).contains(m) else { continue }
-            let rueck = (nowIdx - tagIdx + 7) % 7
-            guard var occ = cal.date(byAdding: .day, value: -rueck, to: jetzt),
-                  let slot = cal.date(bySettingHour: h, minute: m, second: 0, of: occ) else { continue }
-            occ = slot
-            if occ > jetzt {
-                guard let vorher = cal.date(byAdding: .day, value: -7, to: occ) else { continue }
-                occ = vorher
+        for (tag, zeiten) in fach.plan {
+            for zeit in zeiten where !zeit.isEmpty {
+                guard let tagIdx = tage.firstIndex(of: tag) else { continue }
+                let parts = zeit.split(separator: ":")
+                guard let h = Int(parts.first ?? ""), let m = Int(parts.count > 1 ? parts[1] : "") else { continue }
+                guard (0...23).contains(h), (0...59).contains(m) else { continue }
+                let rueck = (nowIdx - tagIdx + 7) % 7
+                guard var occ = cal.date(byAdding: .day, value: -rueck, to: jetzt),
+                      let slot = cal.date(bySettingHour: h, minute: m, second: 0, of: occ) else { continue }
+                occ = slot
+                if occ > jetzt {
+                    guard let vorher = cal.date(byAdding: .day, value: -7, to: occ) else { continue }
+                    occ = vorher
+                }
+                treffer.append(occ)
             }
-            treffer.append(occ)
         }
         return treffer
     }
@@ -609,9 +715,91 @@ final class AppModel: ObservableObject {
         return f.string(from: datum)
     }
 
+    // MARK: - Backoff nach fehlgeschlagenem Auto-Sync
+
+    private func backoffKeys(_ id: Int) -> (bis: String, versuche: String, letzte: String) {
+        let f = String(id)
+        return ("\(f)_backoff_bis", "\(f)_backoff_versuche", "\(f)_backoff_letzte")
+    }
+
+    /// Liefert (Sperre-bis, Versuche). Versuche werden verworfen, wenn der letzte
+    /// Fehlschlag älter als 24 h ist – der Zähler läuft sonst nie wieder runter.
+    private func leseBackoff(_ id: Int, jetzt: Date) -> (bis: Date?, versuche: Int) {
+        let kb = backoffKeys(id)
+        var versuche = 0
+        if let letzteRaw = autoState[kb.letzte], let letzte = Self.isoDatum(letzteRaw),
+           jetzt.timeIntervalSince(letzte) <= backoffAlterMax,
+           let roh = autoState[kb.versuche], let v = Int(roh) {
+            versuche = v
+        }
+        return (autoState[kb.bis].flatMap(Self.isoDatum), versuche)
+    }
+
+    private func setzeBackoff(_ id: Int, erfolg: Bool, jetzt: Date) {
+        let kb = backoffKeys(id)
+        if erfolg {
+            autoState.removeValue(forKey: kb.bis)
+            autoState.removeValue(forKey: kb.versuche)
+            autoState.removeValue(forKey: kb.letzte)
+            return
+        }
+        let staffel = leseBackoff(id, jetzt: jetzt).versuche
+        let stufe = min(staffel, backoffStufen.count - 1)
+        autoState[kb.bis] = Self.isoString(jetzt.addingTimeInterval(backoffStufen[stufe]))
+        autoState[kb.versuche] = "\(staffel + 1)"
+        autoState[kb.letzte] = Self.isoString(jetzt)
+    }
+
+    // MARK: - Netz-Erreichbarkeit (vor dem teuren Sync)
+
+    private func netzErreichbarFuer(_ fach: Fach) async -> Bool {
+        let host: String
+        if (fach.quelle == "web" || fach.quelle == "html"), let link = fach.link,
+           let u = URL(string: link), let h = u.host {
+            host = h
+        } else {
+            host = "ilias.uni-freiburg.de"
+        }
+        return await Self.hostErreichbar(host)
+    }
+
+    /// Kurzer TCP-Check auf Port 443 (mit Timeout), damit bei fehlendem Internet
+    /// kein Python/Playwright-Prozess gestartet wird.
+    nonisolated private static func hostErreichbar(_ host: String, timeout: TimeInterval = 5) async -> Bool {
+        guard let port = NWEndpoint.Port(rawValue: 443) else { return false }
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        return await withCheckedContinuation { continuation in
+            var fertig = false
+            conn.stateUpdateHandler = { state in
+                guard !fertig else { return }
+                switch state {
+                case .ready:
+                    fertig = true
+                    continuation.resume(returning: true)
+                    conn.cancel()
+                case .failed:
+                    fertig = true
+                    continuation.resume(returning: false)
+                    conn.cancel()
+                default:
+                    break
+                }
+            }
+            conn.start(queue: DispatchQueue.global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if !fertig {
+                    fertig = true
+                    continuation.resume(returning: false)
+                    conn.cancel()
+                }
+            }
+        }
+    }
+
     private func pruefeAutomatik() {
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         leseAutoState()
+        let jetzt = Date()
         struct Kandidat { let fach: Fach; let occ: Date }
         let kandidaten: [Kandidat] = faecher.compactMap { fach in
             for occ in erreichteSlots(fach) {
@@ -620,6 +808,11 @@ final class AppModel: ObservableObject {
                 // Plan-Slot, nicht auf "heute" – war der Laptop am Termintag zu,
                 // wird der Sync beim nächsten Timer-Durchlauf nachgeholt.
                 if autoState[id] != erledigtKey(occ) {
+                    // Backoff: Nach einem Fehlschlag nicht im Minutentakt erneut
+                    // versuchen (der Plan-Slot bleibt trotzdem offen).
+                    if let bis = leseBackoff(fach.id, jetzt: jetzt).bis, jetzt < bis {
+                        return nil
+                    }
                     return Kandidat(fach: fach, occ: occ)
                 }
             }
@@ -630,23 +823,33 @@ final class AppModel: ObservableObject {
         // konkurrieren über dieselbe syncRunning-Flag). Die State-Markierung
         // passiert NUR bei Erfolg – stirbt die App während des Syncs, bleibt
         // der Slot offen und wird beim nächsten Tick erneut versucht.
-        autoLaeuft = true
-        syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
-            guard let self else { return }
-            self.autoLaeuft = false
-            if fehler != nil {
-                // Sync fehlgeschlagen (Netz, Session, Crash): State unangetastet,
-                // der Slot bleibt offen und wird im nächsten Timer-Durchlauf
-                // erneut versucht (kein Endlos-Spam – Fehler bremsen den Tick).
+        Task {
+            // Netz-Check: Den teuren Python-Sync nur bei erreichbarem Host starten.
+            guard await netzErreichbarFuer(kandidat.fach) else {
+                Benachrichtigung.logg("Auto-Sync übersprungen (Host nicht erreichbar): \(kandidat.fach.name)")
                 return
             }
-            // Nur bei Erfolg den Slot als erledigt markieren, dann das nächste
-            // fällige Fach direkt hinterher abarbeiten.
-            self.leseAutoState()
-            self.autoState[String(kandidat.fach.id)] = self.erledigtKey(kandidat.occ)
-            self.schreibeAutoState()
-            self.pruefeAutomatik()
-        })
+            autoLaeuft = true
+            syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
+                guard let self else { return }
+                self.autoLaeuft = false
+                if fehler != nil {
+                    // Sync fehlgeschlagen (Netz, Session, Crash): Der Slot bleibt
+                    // offen und wird nach Ablauf des Backoff-Fensters erneut
+                    // versucht (verhindert Minutentakt bei anhaltendem Ausfall).
+                    self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date())
+                    self.schreibeAutoState()
+                    return
+                }
+                // Nur bei Erfolg den Slot als erledigt markieren und den Backoff
+                // zurücksetzen, dann das nächste fällige Fach direkt abarbeiten.
+                self.leseAutoState()
+                self.setzeBackoff(kandidat.fach.id, erfolg: true, jetzt: Date())
+                self.autoState[String(kandidat.fach.id)] = self.erledigtKey(kandidat.occ)
+                self.schreibeAutoState()
+                self.pruefeAutomatik()
+            })
+        }
     }
 
     func aktualisiereAutoInfo() {
@@ -656,18 +859,20 @@ final class AppModel: ObservableObject {
         let jetztMinute = cal.component(.hour, from: jetzt) * 60 + cal.component(.minute, from: jetzt)
         var beste: (daysAhead: Int, minuteOfDay: Int)? = nil
         for fach in faecher {
-            for (tag, zeit) in fach.plan where !zeit.isEmpty {
-                let idx = tage.firstIndex(of: tag) ?? 0
-                let parts = zeit.split(separator: ":")
-                let minute = (Int(parts.first ?? "0") ?? 0) * 60 + (Int(parts.count > 1 ? parts[1] : "0") ?? 0)
-                var daysAhead = (idx + 8 - weekday) % 7
-                // Heute-Termin bereits verstrichen → als "nächste Woche" anzeigen,
-                // sonst zeigt die Menüleiste einen Sync in der Vergangenheit.
-                if daysAhead == 0 && minute <= jetztMinute {
-                    daysAhead = 7
-                }
-                if beste == nil || daysAhead < beste!.daysAhead || (daysAhead == beste!.daysAhead && minute < beste!.minuteOfDay) {
-                    beste = (daysAhead, minute)
+            for (tag, zeiten) in fach.plan {
+                for zeit in zeiten where !zeit.isEmpty {
+                    let idx = tage.firstIndex(of: tag) ?? 0
+                    let parts = zeit.split(separator: ":")
+                    let minute = (Int(parts.first ?? "0") ?? 0) * 60 + (Int(parts.count > 1 ? parts[1] : "0") ?? 0)
+                    var daysAhead = (idx + 8 - weekday) % 7
+                    // Heute-Termin bereits verstrichen → als "nächste Woche" anzeigen,
+                    // sonst zeigt die Menüleiste einen Sync in der Vergangenheit.
+                    if daysAhead == 0 && minute <= jetztMinute {
+                        daysAhead = 7
+                    }
+                    if beste == nil || daysAhead < beste!.daysAhead || (daysAhead == beste!.daysAhead && minute < beste!.minuteOfDay) {
+                        beste = (daysAhead, minute)
+                    }
                 }
             }
         }
@@ -693,6 +898,18 @@ final class AppModel: ObservableObject {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         return f.string(from: Date())
+    }
+
+    private static func isoDatum(_ raw: String) -> Date? {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f.date(from: raw)
+    }
+
+    private static func isoString(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f.string(from: d)
     }
 }
 

@@ -6,7 +6,9 @@ struct Fach: Identifiable, Codable, Equatable {
     var quelle: String?
     var link: String?
     var pfad: String?
-    var plan: [String: String]
+    /// Plan-Zeiten pro Wochentag (mehrere Slots pro Tag möglich). Liest beim
+    /// Decodieren zusätzlich das alte String-Format (Einzel-Zeit) kompatibel ein.
+    var plan: [String: [String]]
     var regeln: Regeln
     var ziel: [String: String]
     var extraktion: Extraktion?
@@ -21,6 +23,56 @@ struct Fach: Identifiable, Codable, Equatable {
     /// vor der globalen Regex gesucht, wann das Fach selbst die Abgabe nennt.
     struct Extraktion: Codable, Equatable {
         var suchbegriffe: [String]
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, quelle, link, pfad, plan, regeln, ziel, extraktion
+    }
+
+    init(id: Int, name: String, quelle: String? = nil, link: String? = nil,
+         pfad: String? = nil, plan: [String: [String]], regeln: Regeln,
+         ziel: [String: String], extraktion: Extraktion?) {
+        self.id = id
+        self.name = name
+        self.quelle = quelle
+        self.link = link
+        self.pfad = pfad
+        self.plan = plan
+        self.regeln = regeln
+        self.ziel = ziel
+        self.extraktion = extraktion
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        quelle = try c.decodeIfPresent(String.self, forKey: .quelle)
+        link = try c.decodeIfPresent(String.self, forKey: .link)
+        pfad = try c.decodeIfPresent(String.self, forKey: .pfad)
+        regeln = try c.decode(Regeln.self, forKey: .regeln)
+        ziel = try c.decode([String: String].self, forKey: .ziel)
+        extraktion = try c.decodeIfPresent(Extraktion.self, forKey: .extraktion)
+        if let dict = try? c.decode([String: [String]].self, forKey: .plan) {
+            plan = dict
+        } else if let dict = try? c.decode([String: String].self, forKey: .plan) {
+            plan = dict.mapValues { [$0] }
+        } else {
+            plan = [:]
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(quelle, forKey: .quelle)
+        try c.encodeIfPresent(link, forKey: .link)
+        try c.encodeIfPresent(pfad, forKey: .pfad)
+        try c.encode(plan, forKey: .plan)
+        try c.encode(regeln, forKey: .regeln)
+        try c.encode(ziel, forKey: .ziel)
+        try c.encodeIfPresent(extraktion, forKey: .extraktion)
     }
 }
 

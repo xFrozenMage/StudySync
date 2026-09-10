@@ -1,7 +1,15 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from autosync import _erledigt_key, offener_slot, setze_erledigt
+from autosync import (
+    BACKOFF_STUFEN,
+    _alle_slots,
+    _erledigt_key,
+    _lese_backoff,
+    _setze_backoff,
+    offener_slot,
+    setze_erledigt,
+)
 
 
 def plan(**tage):
@@ -56,6 +64,64 @@ class OffenerSlotTest(unittest.TestCase):
         setze_erledigt(state, 1, occ)
         self.assertEqual(state["1"], _erledigt_key(datetime(2026, 9, 6, 9, 0)))
         self.assertIsNone(offener_slot(plan(sonntag="09:00"), state, now))
+
+    def test_mehrere_zeiten_pro_tag(self):
+        # Donnerstag 09:00: beide Freitags-Slots der Vorwoche (04.09.) offen.
+        now = datetime(2026, 9, 10, 9, 0)  # Donnerstag
+        occs = _alle_slots(plan(freitag=["08:00", "18:00"]), now)
+        self.assertEqual(
+            occs,
+            [datetime(2026, 9, 4, 8, 0), datetime(2026, 9, 4, 18, 0)],
+        )
+        # Erster offener Slot ohne Erledigungs-Marker
+        self.assertEqual(offener_slot(plan(freitag=["08:00", "18:00"]), {}, now),
+                         occs[0])
+
+    def test_listen_zeiten_pro_tag(self):
+        # Listenformat wie von config.set_plan erzeugt
+        now = datetime(2026, 9, 10, 9, 0)
+        occs = _alle_slots(plan(freitag=["08:00", "18:00"]), now)
+        self.assertEqual([o.strftime("%H:%M") for o in occs], ["08:00", "18:00"])
+
+
+class BackoffTest(unittest.TestCase):
+    def test_erste_stufe(self):
+        now = datetime(2026, 9, 10, 12, 0)
+        state = {}
+        _setze_backoff(state, 1, now, erfolg=False)
+        bis, versuche = _lese_backoff(state, 1, now)
+        self.assertEqual(versuche, 1)
+        self.assertEqual(bis, now + timedelta(seconds=BACKOFF_STUFEN[0]))
+        # Innerhalb des Fensters noch gesperrt
+        self.assertTrue(now < bis)
+
+    def test_staffel_steigt_bis_deckel(self):
+        state = {}
+        now = datetime(2026, 9, 10, 12, 0)
+        for i in range(len(BACKOFF_STUFEN) + 2):
+            _setze_backoff(state, 1, now, erfolg=False)
+        bis, versuche = _lese_backoff(state, 1, now)
+        self.assertEqual(versuche, len(BACKOFF_STUFEN) + 2)
+        self.assertEqual(bis, now + timedelta(seconds=BACKOFF_STUFEN[-1]))
+
+    def test_erfolg_setzt_backoff_zurueck(self):
+        state = {}
+        now = datetime(2026, 9, 10, 12, 0)
+        _setze_backoff(state, 1, now, erfolg=False)
+        _setze_backoff(state, 1, now, erfolg=True)
+        bis, versuche = _lese_backoff(state, 1, now)
+        self.assertIsNone(bis)
+        self.assertEqual(versuche, 0)
+
+    def test_staling_nach_24h(self):
+        alt = datetime(2026, 9, 9, 12, 0)
+        jetzt = datetime(2026, 9, 10, 20, 0)  # > 24 h später
+        state = {}
+        _setze_backoff(state, 1, alt, erfolg=False)
+        # >24h später: Zähler verwirfen, "bis" ist abgelaufen
+        bis, versuche = _lese_backoff(state, 1, jetzt)
+        self.assertEqual(versuche, 0)
+        self.assertIsNotNone(bis)
 
 
 if __name__ == "__main__":
