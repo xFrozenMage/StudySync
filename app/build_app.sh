@@ -46,8 +46,8 @@ cat > "$CONTENT/Info.plist" <<EOF
     <key>CFBundleName</key><string>IliasDownloader</string>
     <key>CFBundleDisplayName</key><string>IliasDownloader</string>
     <key>CFBundleIdentifier</key><string>de.iliasdownloader</string>
-    <key>CFBundleVersion</key><string>0.1</string>
-    <key>CFBundleShortVersionString</key><string>0.1</string>
+    <key>CFBundleVersion</key><string>0.2</string>
+    <key>CFBundleShortVersionString</key><string>0.2</string>
     <key>CFBundleExecutable</key><string>IliasDownloader</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
