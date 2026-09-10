@@ -352,23 +352,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private static func zeichneRefreshPfeil() {
         let farbe = NSColor.black
         let mitte = CGPoint(x: 9, y: 9)
-        let radius: CGFloat = 5.2
-        let fluegellänge: CGFloat = 3.4
-        let kantenhalbe: CGFloat = 1.5
+        let radius: CGFloat = 5.6
+        let fluegellänge: CGFloat = 4.2
+        let kantenhalbe: CGFloat = 1.8
         farbe.setStroke()
         farbe.setFill()
-        // Halbkreis-Arcs (rechts + links), jeder endet mit einer Pfeilspitze.
-        let arcs: [(CGFloat, CGFloat)] = [(270, 90), (90, 270)]
+        // Zwei 120°-Pfeile mit erkennbarer Lücke (Spitzen oben rechts/unten links);
+        // der offene Ring macht sie eindeutig zu Pfeilen statt zu einem Kreis.
+        let arcs: [(CGFloat, CGFloat)] = [(330, 90), (150, 270)]
         for (start, ende) in arcs {
             let bogen = NSBezierPath()
-            bogen.appendArc(withCenter: mitte, radius: radius, startAngle: start, endAngle: ende, clockwise: true)
+            bogen.appendArc(withCenter: mitte, radius: radius, startAngle: start, endAngle: ende, clockwise: false)
             bogen.lineWidth = 2.4
             bogen.lineCapStyle = .round
             bogen.stroke()
-            // Spitze: im Uhrzeigersinn zeigt die Tangente Richtung (sin, -cos).
+            // Spitze: gegen den Uhrzeigersinn zeigt die Tangente (-sin, cos).
             let rad = ende * .pi / 180
             let tip = CGPoint(x: mitte.x + radius * cos(rad), y: mitte.y + radius * sin(rad))
-            let d = CGPoint(x: sin(rad), y: -cos(rad))
+            let d = CGPoint(x: -sin(rad), y: cos(rad))
             let p = CGPoint(x: -d.y, y: d.x)  // Senkrechte
             let b = CGPoint(x: tip.x - d.x * fluegellänge, y: tip.y - d.y * fluegellänge)
             let kopf = NSBezierPath()
