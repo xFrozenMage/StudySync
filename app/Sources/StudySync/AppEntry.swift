@@ -348,15 +348,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// Zeichnet zwei dicke Bögen, deren eines Ende in einer offenen
-    /// »V«-Pfeilspitze endet – Strich mit deutlicher Spitze, kein gefüllter Pfeil.
+    /// Zeichnet zwei dicke Bögen mit kompakter gefüllter Pfeilspitze am Ende.
+    /// Gefüllte Spitzen sind auch bei 18 px eindeutig sichtbar (die offenen
+    /// »V«-Schenkel verschmolzen sonst mit dem Bogen).
     private static func zeichneRefreshPfeil() {
         let farbe = NSColor.black
         let mitte = CGPoint(x: 9, y: 9)
         let radius: CGFloat = 5.6
-        let spitzenLänge: CGFloat = 3.4
-        let winkel = 30.0 * .pi / 180
+        let fluegellänge: CGFloat = 4.0
+        let kantenhalbe: CGFloat = 1.9
         farbe.setStroke()
+        farbe.setFill()
         // Zwei 120°-Bögen mit erkennbarer Lücke; Spitzenrichtung oben rechts/unten links.
         let arcs: [(CGFloat, CGFloat)] = [(330, 90), (150, 270)]
         for (start, ende) in arcs {
@@ -365,23 +367,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             bogen.lineWidth = 2.4
             bogen.lineCapStyle = .round
             bogen.stroke()
-            // Offene Pfeilspitze: vom Bogenende zwei kurze Striche nach hinten außen.
+            // Gefüllte Pfeilspitze am Bogenende.
             let rad = ende * .pi / 180
             let tip = CGPoint(x: mitte.x + radius * cos(rad), y: mitte.y + radius * sin(rad))
             let d = CGPoint(x: -sin(rad), y: cos(rad))   // Tangentenrichtung
-            let rev = CGPoint(x: -d.x, y: -d.y)
-            let w1 = CGPoint(x: rev.x * cos(-winkel) - rev.y * sin(-winkel),
-                             y: rev.x * sin(-winkel) + rev.y * cos(-winkel))
-            let w2 = CGPoint(x: rev.x * cos(winkel) - rev.y * sin(winkel),
-                             y: rev.x * sin(winkel) + rev.y * cos(winkel))
-            let spitze = NSBezierPath()
-            spitze.move(to: tip)
-            spitze.line(to: CGPoint(x: tip.x + w1.x * spitzenLänge, y: tip.y + w1.y * spitzenLänge))
-            spitze.move(to: tip)
-            spitze.line(to: CGPoint(x: tip.x + w2.x * spitzenLänge, y: tip.y + w2.y * spitzenLänge))
-            spitze.lineWidth = 2.4
-            spitze.lineCapStyle = .round
-            spitze.stroke()
+            let p = CGPoint(x: -d.y, y: d.x)             // Senkrechte
+            let b = CGPoint(x: tip.x - d.x * fluegellänge, y: tip.y - d.y * fluegellänge)
+            let kopf = NSBezierPath()
+            kopf.move(to: tip)
+            kopf.line(to: CGPoint(x: b.x + p.x * kantenhalbe, y: b.y + p.y * kantenhalbe))
+            kopf.line(to: CGPoint(x: b.x - p.x * kantenhalbe, y: b.y - p.y * kantenhalbe))
+            kopf.close()
+            kopf.fill()
         }
     }
 
