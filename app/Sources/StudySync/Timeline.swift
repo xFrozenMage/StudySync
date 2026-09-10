@@ -333,7 +333,7 @@ private struct TimelineZeile: View {
                 isHovered = true
             } else {
                 hoverTask = Task {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    try? await Task.sleep(nanoseconds: 250_000_000)
                     guard !Task.isCancelled else { return }
                     await MainActor.run { isHovered = false }
                 }
@@ -401,7 +401,7 @@ private struct TimelineKnoten: View {
                     }
                 } else {
                     hoverTask = Task {
-                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        try? await Task.sleep(nanoseconds: 250_000_000)
                         guard !Task.isCancelled else { return }
                         await MainActor.run {
                             withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
@@ -422,6 +422,7 @@ private struct KartenFaecher: View {
     let farbe: Color
 
     @State private var hoveredIndex: Int? = nil
+    @State private var hoverTask: Task<Void, Never>? = nil
 
     var body: some View {
         let count = dateien.count
@@ -471,6 +472,8 @@ private struct KartenFaecher: View {
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
             case .active(let location):
+                // Wieder drinnen → laufenden Schließ-Task abbrechen (kein Jitter)
+                hoverTask?.cancel()
                 // location.x geht von 0 bis hitWidth. Wir teilen diese Strecke in "Slices" auf.
                 let percentage = location.x / hitWidth
                 var targetIndex = Int(percentage * CGFloat(count))
@@ -482,8 +485,13 @@ private struct KartenFaecher: View {
                     }
                 }
             case .ended:
-                withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
-                    hoveredIndex = nil
+                // Grace Period: kurzes Rausfahren lässt den Fächer nicht sofort einklappen
+                hoverTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 200_000_000) // 200ms
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
+                        hoveredIndex = nil
+                    }
                 }
             }
         }
