@@ -225,7 +225,7 @@ struct TimelinePanel: View {
             HStack(spacing: 6) {
                 Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
                     .font(.subheadline)
-                Text("· Rechtsklick auf Karte: Menü")
+                Text("· Links: öffnen · Rechts: Menü")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
