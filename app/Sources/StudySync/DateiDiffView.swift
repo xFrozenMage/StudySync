@@ -13,11 +13,24 @@ struct DiffSegment: Identifiable {
     let kategorie: DiffKategorie
 }
 
-enum DiffEintrag: Identifiable {
-    case zeile(String)
-    case block([DiffSegment])
+struct DiffEintrag: Identifiable {
+    let id: UUID
+    let art: Art
 
-    var id: String { "\(self)-\(UUID().uuidString)" }
+    enum Art {
+        case zeile(String)
+        case block([DiffSegment])
+    }
+
+    init(zeile: String) {
+        id = UUID()
+        art = .zeile(zeile)
+    }
+
+    init(block: [DiffSegment]) {
+        id = UUID()
+        art = .block(block)
+    }
 }
 
 enum DiffEngine {
@@ -54,7 +67,7 @@ enum DiffEngine {
                     blockAlt = []
                     blockNeu = []
                 }
-                ergebnis.append(.zeile(op.alt ?? ""))
+                ergebnis.append(DiffEintrag(zeile: op.alt ?? ""))
             case .del:
                 if let t = op.alt { blockAlt.append(t) }
             case .ins:
@@ -71,7 +84,7 @@ enum DiffEngine {
         var entfernt = 0
         var hinzugefuegt = 0
         for eintrag in eintraege {
-            guard case .block(let segmente) = eintrag else { continue }
+            guard case .block(let segmente) = eintrag.art else { continue }
             for segment in segmente {
                 switch segment.kategorie {
                 case .entfernt: entfernt += 1
@@ -100,7 +113,7 @@ enum DiffEngine {
             for zeile in blockNeu {
                 segmente.append(DiffSegment(text: zeile, kategorie: .hinzugefuegt))
             }
-            return .block(segmente)
+            return DiffEintrag(block: segmente)
         }
 
         let al = altWorte.map { $0.lowercased() }
@@ -117,7 +130,7 @@ enum DiffEngine {
                 if let t = op.neu { segmente.append(DiffSegment(text: t, kategorie: .hinzugefuegt)) }
             }
         }
-        return .block(segmente)
+        return DiffEintrag(block: segmente)
     }
 
     private static func normalisiert(_ s: String) -> String {
@@ -264,7 +277,7 @@ struct TimelineDiffView: View {
 
     @ViewBuilder
     private func eintragAnsicht(_ eintrag: DiffEintrag) -> some View {
-        switch eintrag {
+        switch eintrag.art {
         case .zeile(let text):
             HStack(alignment: .top, spacing: 8) {
                 Rectangle()
