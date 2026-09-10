@@ -241,14 +241,17 @@ enum TimelineScanner {
 struct TimelinePanel: View {
     let wochen: [TimelineWoche]
     var sucheText: String = ""
-    @State private var aufgeklappt = false
 
     var body: some View {
-        DisclosureGroup(isExpanded: $aufgeklappt) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline)
+                Text("· Links: öffnen · Rechts: Menü")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
             TimelineBaum(wochen: wochen, sucheText: sucheText)
-        } label: {
-            Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
-                .font(.subheadline)
         }
     }
 }
