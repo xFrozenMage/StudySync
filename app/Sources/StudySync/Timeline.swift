@@ -284,7 +284,7 @@ struct TimelineBaum: View {
                 }
             }
         }
-        .padding(.top, 140) // Genug Platz, damit der erste Fächer oben nicht abgeschnitten wird
+        .padding(.top, 140)
         .padding(.bottom, 8)
     }
 }
@@ -416,7 +416,7 @@ private struct TimelineKnoten: View {
     }
 }
 
-/// Stellt die Dateien als interaktives Kartendeck dar (mit "Push Aside"-Effekt).
+/// Stellt die Dateien als interaktives Kartendeck dar (mit Apple-Dock "Relative Hover" Mechanik).
 private struct KartenFaecher: View {
     let dateien: [TimelineDatei]
     let farbe: Color
@@ -424,49 +424,67 @@ private struct KartenFaecher: View {
     @State private var hoveredIndex: Int? = nil
 
     var body: some View {
+        let count = dateien.count
+
+        // Konstanten für die Fächer-Ausbreitung berechnen
+        let stepX = min(30.0, 220.0 / Double(max(1, count - 1)))
+        let totalX = stepX * Double(count - 1)
+        // Die Hitbox-Breite ist die visuelle Fächer-Breite + Puffer
+        let hitWidth = CGFloat(totalX) + 120.0
+
         ZStack {
-            // Hitbox-Brücke
+            // Hitbox-Sensor für den RELATIVEN Hover (trackt die X-Koordinate der Maus)
             Color.white.opacity(0.001)
-                .frame(width: 350, height: 200)
-                .offset(y: -80)
+                .frame(width: hitWidth, height: 240)
+                .offset(y: -70)
 
-            ForEach(Array(dateien.enumerated()), id: \.offset) { index, datei in
+            ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
                 let isFocused = hoveredIndex == index
-                let count = dateien.count
 
-                // 1. Basis-Fächer berechnen
+                // 1. Basis-Winkel und Basis-X-Offset
                 let stepAngle = min(12.0, 100.0 / Double(max(1, count - 1)))
                 let startAngle = -(stepAngle * Double(count - 1)) / 2.0
                 let baseAngle = count > 1 ? startAngle + (Double(index) * stepAngle) : 0
 
-                let stepX = min(30.0, 220.0 / Double(max(1, count - 1)))
-                let startX = -(stepX * Double(count - 1)) / 2.0
+                let startX = -(totalX) / 2.0
                 let baseX = count > 1 ? startX + (Double(index) * stepX) : 0
 
                 let normalizedPos = count > 1 ? (Double(index) / Double(count - 1)) * 2 - 1 : 0
                 let yArc = (normalizedPos * normalizedPos) * 12.0
 
-                // 2. "Push Aside" / "Dock" Effekt
+                // 2. "Push Aside" Logik & Z-Index Layering
+                // (als reine let-Ausdrücke formuliert, damit die ForEach-Typ-Inferenz stabil bleibt)
                 let focusAbstand = hoveredIndex.map { index - $0 } ?? 0
-                let pushX: Double = focusAbstand < 0 ? -35 : (focusAbstand > 0 ? 35 : 0)
-                let pushAngle: Double = focusAbstand < 0 ? -10 : (focusAbstand > 0 ? 10 : -baseAngle)
-                let pushY: Double = focusAbstand == 0 && hoveredIndex != nil ? -15 : 8
+                let hoverAktiv = hoveredIndex != nil
+                let pushX: Double = !hoverAktiv ? 0 : (focusAbstand < 0 ? -45 - Double(abs(focusAbstand)) * 4 : (focusAbstand > 0 ? 45 + Double(abs(focusAbstand)) * 4 : 0))
+                let pushAngle: Double = !hoverAktiv ? 0 : (focusAbstand < 0 ? -15 : (focusAbstand > 0 ? 15 : -baseAngle))
+                let pushY: Double = !hoverAktiv ? 0 : (focusAbstand == 0 ? -25 : 10)
+                let zIdx: Double = !hoverAktiv ? Double(index) : (focusAbstand < 0 ? Double(index) : (focusAbstand > 0 ? Double(count - index) : 1000))
 
                 TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
-                    // Basis-Wert + Dynamischer Push-Wert
                     .rotationEffect(.degrees(baseAngle + pushAngle), anchor: .bottom)
                     .offset(x: baseX + pushX, y: yArc + pushY)
-                    .zIndex(isFocused ? 1000 : Double(index))
-                    .onHover { hover in
-                        // Butterweiche Spring-Animation macht den "Kartendeck"-Effekt aus
-                        withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
-                            if hover {
-                                hoveredIndex = index
-                            } else if hoveredIndex == index {
-                                hoveredIndex = nil
-                            }
-                        }
+                    .zIndex(zIdx)
+            }
+        }
+        // Das Herzstück des Upgrades: Continuous Hover übersetzt die X-Koordinate in die Karte!
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            switch phase {
+            case .active(let location):
+                // location.x geht von 0 bis hitWidth. Wir teilen diese Strecke in "Slices" auf.
+                let percentage = location.x / hitWidth
+                var targetIndex = Int(percentage * CGFloat(count))
+                targetIndex = max(0, min(count - 1, targetIndex)) // Clamping (Sicherheit)
+
+                if hoveredIndex != targetIndex {
+                    withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
+                        hoveredIndex = targetIndex
                     }
+                }
+            case .ended:
+                withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
+                    hoveredIndex = nil
+                }
             }
         }
     }
@@ -522,8 +540,6 @@ private struct TimelineDateiKarte: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
         )
-        // Strikte Hitbox um die Karte, damit SwiftUI sich nicht am transparenten Umfeld stört
-        .contentShape(RoundedRectangle(cornerRadius: 8))
         .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
         .onTapGesture {
             NSWorkspace.shared.open(datei.url)
