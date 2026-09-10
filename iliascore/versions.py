@@ -53,6 +53,21 @@ class DateiHashCache:
             self._daten[schluessel] = wert
             self._schreibe()
 
+    def aufraeumen(self) -> int:
+        """Entfernt Einträge, deren Zielpfad auf der Platte nicht mehr existiert.
+
+        Fächer/Ordner verschwinden zwischen den Semestern (gelöscht/umbenannt);
+        ohne Cleanup würde .datei_hashes.json mit jedem gelöschten Übungsblatt
+        weiterwachsen. Rückgabe: Anzahl entfernter Einträge (0 = nichts zu tun).
+        """
+        with self._lock:
+            tote = [k for k in self._daten if not _ziel_ist_vorhanden(k)]
+            for k in tote:
+                del self._daten[k]
+            if tote:
+                self._schreibe()
+            return len(tote)
+
     def _schreibe(self) -> None:
         tmp = self._pfad.with_name(self._pfad.name + ".tmp")
         try:
@@ -106,6 +121,27 @@ def datei_sha256(pfad: Path) -> str:
 def hash_schluessel(dest: Path) -> str:
     """Stabiler Cache-Schlüssel für einen Zielpfad (absolute Pfad-String)."""
     return str(dest)
+
+
+def _ziel_ist_vorhanden(schluessel: str) -> bool:
+    """Ob ein Cache-Schlüssel (Zielpfad) noch auf der Platte existiert.
+
+    Relative Schlüssel (aus alten Läufen) werden am aktuellen Arbeitsverzeichnis
+    aufgelöst; vorhandene Dateien entscheiden, nicht Ordner.
+    """
+    pfad = Path(schluessel)
+    if not pfad.is_absolute() and not pfad.exists():
+        pfad = Path.cwd() / pfad
+    return pfad.exists()
+
+
+def aufraeumen() -> int:
+    """Prozessweiten Hash-Cache von verwaisten Zielpfaden befreien.
+
+    Wird einmal pro Sync aufgerufen (run.py); löscht alle Einträge, deren
+    Datei nicht mehr existiert, und schreibt den Cache nur bei Änderung.
+    """
+    return holen().aufraeumen()
 
 
 def registriere_aktualisierung(cache: DateiHashCache, schluessel: str, neuer_hash: str) -> bool:

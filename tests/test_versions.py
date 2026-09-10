@@ -35,6 +35,34 @@ class DateiHashCacheTest(unittest.TestCase):
             self.assertIsNone(cache.hole("x"))
             cache.setze("x", "1")
 
+    def test_aufraeumen_entfernt_verwaiste_pfade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            existerend = Path(tmp) / "vorhanden.pdf"
+            existerend.write_bytes(b"%PDF")
+            geloescht = Path(tmp) / "geloescht.pdf"  # existiert nicht
+            pfad = Path(tmp) / "hashes.json"
+            cache = versions.DateiHashCache(pfad)
+            cache.setze(str(existerend), "hash-a")
+            cache.setze(str(geloescht), "hash-b")
+            cache.setze("relativ.pdf", "hash-c")  # existiert auch nicht
+            entfernungen = cache.aufraeumen()
+            self.assertEqual(entfernungen, 2)
+            self.assertEqual(cache.hole(str(existerend)), "hash-a")
+            self.assertIsNone(cache.hole(str(geloescht)))
+            self.assertIsNone(cache.hole("relativ.pdf"))
+
+    def test_aufraeumen_schreibt_keine_datei_ohne_arbeit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            existerend = Path(tmp) / "vorhanden.pdf"
+            existerend.write_bytes(b"%PDF")
+            pfad = Path(tmp) / "hashes.json"
+            cache = versions.DateiHashCache(pfad)
+            cache.setze(str(existerend), "hash-a")
+            vorher = pfad.stat().st_mtime
+            entfernungen = cache.aufraeumen()
+            self.assertEqual(entfernungen, 0)
+            self.assertEqual(pfad.stat().st_mtime, vorher)
+
 
 class RegistriereAktualisierungTest(unittest.TestCase):
     def test_erster_kontakt_meldet_kein_update(self):

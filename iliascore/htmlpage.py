@@ -32,8 +32,8 @@ def is_supported(link: str) -> bool:
 def _page_html(link: str, timeout: float = 60.0) -> str:
     req = urllib.request.Request(link, method="GET")
     req.add_header("User-Agent", "IliasDownloader/0.1")
-    with tls.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", "replace")
+    _, data, _ = tls.fetch(req, timeout=timeout)
+    return data.decode("utf-8", "replace")
 
 
 def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
@@ -83,7 +83,8 @@ def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
     return parse_pdf_links(html, link)
 
 
-def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> bool:
+def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
+              versuche: int = 3) -> bool:
     """Lädt eine PDF und legt sie unter dest ab.
 
     Rückgabe: True, wenn sich der Inhalt einer bereits vorhandenen Datei
@@ -93,8 +94,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0) -> boo
     req.add_header("User-Agent", "IliasDownloader/0.1")
     if referer:
         req.add_header("Referer", referer)
-    with tls.urlopen(req, timeout=timeout) as resp:
-        data = resp.read()
+    _, data, _ = tls.fetch(req, timeout=timeout, versuche=versuche)
     if not data.startswith(b"%PDF"):
         raise ValueError(f"kein PDF-Inhalt")
     dest.parent.mkdir(parents=True, exist_ok=True)

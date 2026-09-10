@@ -1,6 +1,9 @@
 import unittest
+import urllib.error
+import urllib.request
 
 from iliascore import htmlpage
+from iliascore import tls
 from iliascore import weblink
 
 
@@ -48,6 +51,74 @@ class HtmlpageTest(unittest.TestCase):
     def test_direct_pdf_entry_rejected(self):
         self.assertIsNone(htmlpage._direct_pdf_entry("https://x.y/kursseite"))
         self.assertIsNone(htmlpage._direct_pdf_entry("relative/pfad.pdf"))
+
+
+class TlsFetchRetryTest(unittest.TestCase):
+    """tls.fetch wiederholt transiente Fehler (503/Timeout) mit Backoff."""
+
+    class FakeAntwort:
+        def __init__(self, status: int, data: bytes, headers=None):
+            self.status = status
+            self._data = data
+            self.headers = headers or {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return self._data
+
+    def _patche_urlopen(self, codes):
+        """tls.urlopen durch stub ersetzen: erste Status hier, dann Erfolg."""
+        self._aufrufe = []
+
+        def urlopen_stub(req, timeout):
+            self._aufrufe.append(timeout)
+            code = codes.pop(0) if codes else 200
+            if code != 200:
+                raise urllib.error.HTTPError(
+                    req.full_url if hasattr(req, "full_url") else "url",
+                    code, "Fehler", {"Content-Type": "text/plain"}, None,
+                )
+            return self.FakeAntwort(code, b"%PDF-ok", {"Content-Type": "text/plain"})
+
+        tls.urlopen = urlopen_stub
+
+    def tearDown(self):
+        tls.urlopen = urllib.request.urlopen
+
+    def test_503_wird_wiederholt_dann_erfolg(self):
+        self._patche_urlopen([503, 503, 200])
+        req = urllib.request.Request("https://x.example/blatt.pdf")
+        status, data, _ = tls.fetch(req, timeout=30.0)
+        self.assertEqual(status, 200)
+        self.assertEqual(data, b"%PDF-ok")
+        self.assertEqual(len(self._aufrufe), 3)
+
+    def test_404_wird_sofort_durchgereicht(self):
+        self._patche_urlopen([404])
+        req = urllib.request.Request("https://x.example/fehlt.pdf")
+        with self.assertRaises(urllib.error.HTTPError):
+            tls.fetch(req, timeout=30.0)
+        self.assertEqual(len(self._aufrufe), 1)
+
+    def test_timeout_wird_wiederholt(self):
+        were = {"zeit": [0.0]}
+
+        def urlopen_timeout(req, timeout):
+            were["zeit"][0] += 1
+            if were["zeit"][0] < 3:
+                raise TimeoutError("Sockettimeout")
+            return self.FakeAntwort(200, b"ok")
+
+        tls.urlopen = urlopen_timeout
+        req = urllib.request.Request("https://x.example/lang.pdf")
+        status, data, _ = tls.fetch(req, timeout=5.0)
+        self.assertEqual(status, 200)
+        self.assertEqual(were["zeit"][0], 3)
 
 
 if __name__ == "__main__":

@@ -44,15 +44,15 @@ def _token_from(link: str) -> str:
 
 def _http(host: str, path: str, method: str = "GET",
           headers: dict | None = None, body: bytes | None = None,
-          timeout: float = 60.0):
+          timeout: float = 60.0, versuche: int = 3):
     url = host + path
     req = urllib.request.Request(url, method=method, data=body)
     req.add_header("User-Agent", "IliasDownloader/0.1")
     for k, v in (headers or {}).items():
         req.add_header(k, v)
-    with tls.urlopen(req, timeout=timeout) as resp:
-        data = resp.read()
-        return resp.status, data, dict(resp.headers)
+    # Retry bei transienten Fehlern (503/Timeout) – Nextcloud antwortet auf
+    # PROPFIND Depth:infinity gelegentlich kurz mit 503 („instabil bei 503“).
+    return tls.fetch(req, timeout=timeout, versuche=versuche)
 
 
 class WebSession:
