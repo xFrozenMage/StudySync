@@ -57,14 +57,6 @@ class DateiHashCache:
             self._daten[schluessel] = wert
             self._schreibe()
 
-    def registriere_viele(self, eintraege: dict[str, str]) -> None:
-        """Registriert viele Pfad->Hash-Einträge mit genau einem Schreibvorgang."""
-        with self._lock:
-            for k, v in eintraege.items():
-                self._daten[k] = v
-            if eintraege:
-                self._schreibe()
-
     def aufraeumen(self) -> int:
         """Entfernt Einträge, deren Zielpfad auf der Platte nicht mehr existiert.
 
@@ -165,44 +157,6 @@ def aufraeumen() -> int:
     Datei nicht mehr existiert, und schreibt den Cache nur bei Änderung.
     """
     return holen().aufraeumen()
-
-
-def migriere_bestehende_downloads(wurzeln, cache=None, marker=None) -> int:
-    """Adoptiert einmalig bereits vorhandene Dateien als Sync-Eigentum.
-
-    Bis zu dieser Version wurden nur Übungsblätter im Hash-Cache registriert;
-    andere bereits geladene Dateien (Folien etc.) liegen dort unregistriert.
-    Seit der Umstellung „alles registrieren“ dürfen sie deshalb NICHT als
-    Nutzer-Dateien eingestuft (und als „(<N>)“ dupliziert) werden. Beim ersten
-    Lauf werden alle vorhandenen Dateien der genannten Wurzeln daher einmalig
-    in den Cache übernommen.
-
-    Läuft nur einmal (Marker neben der Cache-Datei; zweiter Aufruf = No-op).
-    Rückgabe: Anzahl adoptierter Dateien.
-    """
-    cache = cache if cache is not None else holen()
-    marker = marker if marker is not None else standard_pfad().with_name(standard_pfad().name + ".migriert")
-    if marker.exists():
-        return 0
-    eintraege: dict[str, str] = {}
-    for wurzel in wurzeln:
-        for pfad in wurzel.rglob("*"):
-            if not pfad.is_file():
-                continue
-            schluessel = hash_schluessel(pfad)
-            if cache.hole(schluessel) is not None:
-                continue
-            try:
-                eintraege[schluessel] = datei_sha256(pfad)
-            except OSError:
-                continue
-    cache.registriere_viele(eintraege)
-    try:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("v1\n")
-    except OSError:
-        pass
-    return len(eintraege)
 
 
 def registriere_aktualisierung(cache: DateiHashCache, schluessel: str, neuer_hash: str) -> bool:

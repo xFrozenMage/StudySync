@@ -945,20 +945,6 @@ def _schreibe_sync_marker(fach_id: int | None = None):
         pass
 
 
-def _ziel_wurzeln(cfg: dict) -> list:
-    """Alle Zielwurzeln, unter denen der Sync Dateien ablegen kann.
-
-    Standard-Download-Ordner plus alle per Fach übersteuerten Zielpfade.
-    Wird für die einmalige Migration in den Hash-Cache verwendet.
-    """
-    wurzeln = [Path(cfg.get("download_dir", "downloads"))]
-    for fach in cfg.get("faecher", []):
-        pfad = fach.get("pfad")
-        if pfad:
-            wurzeln.append(Path(pfad))
-    return wurzeln
-
-
 def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None,
              auto_login: bool = False, no_browser_fallback: bool = False) -> int:
     cfg = load_config()
@@ -1040,9 +1026,6 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
         # "Letzter Sync" darf bei einem abgebrochenen Lauf nicht als Erfolg gelten.
         if not gescheitert:
             _schreibe_sync_marker(fach_id)
-        # Einmalige Adoption bereits vorhandener Dateien als Sync-Eigentum
-        # (Umstellung „alles wird registriert”; no-op bei zweitem Sync).
-        versions.migriere_bestehende_downloads(_ziel_wurzeln(cfg))
         # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Fächer/Dateien).
         _ = versions.aufraeumen()
         print("\nFertig.")
@@ -1090,9 +1073,6 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             print(f"[fehler] Kurs {c.get('name')}: {e}")
     context.close()
     browser.close()
-    # Einmalige Adoption bereits vorhandener Dateien als Sync-Eigentum
-    # (Umstellung „alles wird registriert”; no-op bei zweitem Sync).
-    versions.migriere_bestehende_downloads(_ziel_wurzeln(cfg))
     # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Kurse/Dateien).
     _ = versions.aufraeumen()
     print("\nFertig.")

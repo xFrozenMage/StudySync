@@ -275,9 +275,8 @@ Dateien, die er selbst zuvor geladen hat (erkennbar am Hash-Cache). Legst du
 selbst eine Datei ab, deren Name einer ILIAS-Datei entspricht (PDF oder
 sonstiges Format), bleibt deine Datei unangetastet und der Sync legt die
 geladene Version als „`<Name> (1)`“ daneben ab (Ausgabe „`[ok] … (eigene
-Datei … belegt den Namen)`“). Seit dieser Version werden alle vom Sync
-geladenen Dateien im Hash-Cache registriert; beim ersten Sync nach dem Update
-werden bereits vorhandene Dateien einmalig nachgetragen.
+Datei … belegt den Namen)`“). Jede vom Sync geladene Datei wird dabei im
+Hash-Cache registriert.
 
 ---
 

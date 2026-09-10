@@ -35,15 +35,6 @@ class DateiHashCacheTest(unittest.TestCase):
             self.assertIsNone(cache.hole("x"))
             cache.setze("x", "1")
 
-    def test_registriere_viele(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cache = versions.DateiHashCache(Path(tmp) / "h.json")
-            cache.registriere_viele({"a": "1", "b": "2"})
-            wieder = versions.DateiHashCache(Path(tmp) / "h.json")
-            self.assertEqual(wieder.hole("a"), "1")
-            self.assertEqual(wieder.hole("b"), "2")
-            cache.registriere_viele({})  # leerer Aufruf schreibt nicht
-
     def test_aufraeumen_entfernt_verwaiste_pfade(self):
         with tempfile.TemporaryDirectory() as tmp:
             existerend = Path(tmp) / "vorhanden.pdf"
@@ -91,51 +82,6 @@ class RegistriereAktualisierungTest(unittest.TestCase):
             cache = versions.DateiHashCache(Path(tmp) / "h.json")
             versions.registriere_aktualisierung(cache, "pdf", "hash-a")
             self.assertTrue(versions.registriere_aktualisierung(cache, "pdf", "hash-b"))
-
-
-class MigriereBestehendeDownloadsTest(unittest.TestCase):
-    def test_adoptiert_vorhandene_dateien_einmalig(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wurzel = Path(tmp) / "downloads"
-            unter = wurzel / "Mathe"
-            unter.mkdir(parents=True)
-            folie = unter / "Folie1.pdf"
-            folie.write_bytes(b"%PDF-folie")
-            blatt = wurzel / "Blatt.txt"
-            blatt.write_text("inhalt", encoding="utf-8")
-            marker = Path(tmp) / "marker"
-            cache = versions.DateiHashCache(Path(tmp) / "hashes.json")
-            anzahl = versions.migriere_bestehende_downloads([wurzel], cache=cache, marker=marker)
-            self.assertEqual(anzahl, 2)
-            self.assertTrue(marker.exists())
-            self.assertEqual(cache.hole(str(folie)), versions.datei_sha256(folie))
-            self.assertEqual(cache.hole(str(blatt)), versions.datei_sha256(blatt))
-
-    def test_zweiter_lauf_und_leere_wurzel_sind_no_op(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wurzel = Path(tmp) / "downloads"
-            marker = Path(tmp) / "marker"
-            cache = versions.DateiHashCache(Path(tmp) / "hashes.json")
-            self.assertEqual(versions.migriere_bestehende_downloads([wurzel], cache=cache, marker=marker), 0)
-            self.assertTrue(marker.exists())
-            # Marker verhindert weiteren Durchlauf
-            self.assertEqual(versions.migriere_bestehende_downloads([wurzel], cache=cache, marker=marker), 0)
-
-    def test_bekannte_dateien_werden_nicht_erneut_gezaehlt(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wurzel = Path(tmp) / "downloads"
-            wurzel.mkdir(parents=True)
-            a = wurzel / "a.pdf"
-            a.write_bytes(b"%PDF-a")
-            b = wurzel / "b.pdf"
-            b.write_bytes(b"%PDF-b")
-            marker = Path(tmp) / "marker"
-            cache = versions.DateiHashCache(Path(tmp) / "hashes.json")
-            cache.setze(str(a), versions.datei_sha256(a))
-            anzahl = versions.migriere_bestehende_downloads([wurzel], cache=cache, marker=marker)
-            self.assertEqual(anzahl, 1)
-            self.assertEqual(cache.hole(str(a)), versions.datei_sha256(a))
-            self.assertEqual(cache.hole(str(b)), versions.datei_sha256(b))
 
 
 class ErsetzeMitVersionTest(unittest.TestCase):
