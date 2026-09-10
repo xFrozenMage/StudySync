@@ -249,22 +249,52 @@ struct TimelineBaum: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
 
-            // Spalten-Kopfzeile
-            HStack(spacing: 0) {
-                Spacer().frame(width: 90)
-                TimelineKopf(kategorie: .uebung).frame(maxWidth: .infinity)
-                TimelineKopf(kategorie: .folie).frame(maxWidth: .infinity)
-                TimelineKopf(kategorie: .sonstiges).frame(maxWidth: .infinity)
-            }
-            .padding(.bottom, 8)
+            // Wurzel-Knoten in der Mitte, über die ganze Kopfzeile mit den drei
+            // Startpunkten durch schräge Linien verbunden.
+            ZStack(alignment: .top) {
+                VStack(spacing: 0) {
+                    // Spalten-Kopfzeile
+                    HStack(spacing: 0) {
+                        Spacer().frame(width: 90)
+                        TimelineKopf(kategorie: .uebung).frame(maxWidth: .infinity)
+                        TimelineKopf(kategorie: .folie).frame(maxWidth: .infinity)
+                        TimelineKopf(kategorie: .sonstiges).frame(maxWidth: .infinity)
+                    }
+                    .padding(.bottom, 8)
 
-            // Startpunkte der Linien
-            if !wochen.isEmpty {
-                HStack(spacing: 0) {
-                    Spacer().frame(width: 90)
-                    Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
-                    Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
-                    Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
+                    // Startpunkte der Linien
+                    if !wochen.isEmpty {
+                        HStack(spacing: 0) {
+                            Spacer().frame(width: 90)
+                            Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
+                            Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
+                            Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+
+                GeometryReader { m in
+                    let spaltenbreite = max(m.size.width - 90, 1)
+                    let ersteX = 90 + spaltenbreite / 6
+                    let mitteX = 90 + spaltenbreite / 2
+                    let letzteX = 90 + spaltenbreite * 5 / 6
+                    let wurzelX = mitteX
+
+                    ZStack {
+                        Path { p in
+                            for x in [ersteX, mitteX, letzteX] {
+                                p.move(to: CGPoint(x: wurzelX, y: 4))
+                                p.addLine(to: CGPoint(x: x, y: m.size.height))
+                            }
+                        }
+                        .stroke(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+
+                        Circle()
+                            .fill(Color.secondary.opacity(0.7))
+                            .frame(width: 9, height: 9)
+                            .offset(x: 0, y: 4 - 4.5)
+                            .frame(width: m.size.width, height: m.size.height, alignment: .top)
+                    }
                 }
             }
 
@@ -284,7 +314,7 @@ struct TimelineBaum: View {
                 }
             }
         }
-        .padding(.top, 140)
+        .padding(.top, 165)
         .padding(.bottom, 8)
     }
 }
