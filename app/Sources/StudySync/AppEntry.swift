@@ -328,11 +328,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         syncFrameIndex += 1
     }
 
-    /// Vorgefertigte Rotations-Frames des Refresh-Symbols (einmal pro Sync).
+    /// Vorgefertigte Rotations-Frames eines dick-gezeichneten Refresh-Pfeils
+    /// (eigene Bezier-Pfade statt SF Symbol, damit die Pfeile kräftiger sind).
     private static func syncBilder() -> [NSImage] {
         let winkel: [CGFloat] = [-18, -12, -6, 0, 6, 12, 18, 12, 6, 0, -6, -12]
-        let symbol = NSImage(systemSymbolName: "arrow.triangle.2.circlepath",
-                             accessibilityDescription: "Sync läuft") ?? NSImage()
         return winkel.map { w in
             let bild = NSImage(size: NSSize(width: 18, height: 18))
             bild.lockFocus()
@@ -342,10 +341,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             kontext?.translateBy(x: 9, y: 9)
             kontext?.rotate(by: w * .pi / 180)
             kontext?.translateBy(x: -9, y: -9)
-            symbol.draw(in: NSRect(x: 2, y: 2, width: 14, height: 14))
+            Self.zeichneRefreshPfeil()
             kontext?.restoreGState()
             bild.isTemplate = true
             return bild
+        }
+    }
+
+    /// Zeichnet zwei dicke, einander folgende Pfeile im Kreis (Refresh-Look).
+    private static func zeichneRefreshPfeil() {
+        let farbe = NSColor.black
+        let mitte = CGPoint(x: 9, y: 9)
+        let radius: CGFloat = 5.2
+        let fluegellänge: CGFloat = 3.4
+        let kantenhalbe: CGFloat = 1.5
+        farbe.setStroke()
+        farbe.setFill()
+        // Halbkreis-Arcs (rechts + links), jeder endet mit einer Pfeilspitze.
+        let arcs: [(CGFloat, CGFloat)] = [(270, 90), (90, 270)]
+        for (start, ende) in arcs {
+            let bogen = NSBezierPath()
+            bogen.appendArc(withCenter: mitte, radius: radius, startAngle: start, endAngle: ende, clockwise: true)
+            bogen.lineWidth = 2.4
+            bogen.lineCapStyle = .round
+            bogen.stroke()
+            // Spitze: im Uhrzeigersinn zeigt die Tangente Richtung (sin, -cos).
+            let rad = ende * .pi / 180
+            let tip = CGPoint(x: mitte.x + radius * cos(rad), y: mitte.y + radius * sin(rad))
+            let d = CGPoint(x: sin(rad), y: -cos(rad))
+            let p = CGPoint(x: -d.y, y: d.x)  // Senkrechte
+            let b = CGPoint(x: tip.x - d.x * fluegellänge, y: tip.y - d.y * fluegellänge)
+            let kopf = NSBezierPath()
+            kopf.move(to: tip)
+            kopf.line(to: CGPoint(x: b.x + p.x * kantenhalbe, y: b.y + p.y * kantenhalbe))
+            kopf.line(to: CGPoint(x: b.x - p.x * kantenhalbe, y: b.y - p.y * kantenhalbe))
+            kopf.close()
+            kopf.fill()
         }
     }
 
