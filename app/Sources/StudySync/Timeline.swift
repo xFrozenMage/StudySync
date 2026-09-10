@@ -479,8 +479,13 @@ private struct KartenDeck: View {
         let stapel = CGFloat(max(0, dateien.count - 1)) * abs(Self.stapelYDistanz)
         return Self.kartenHoehe + stapel + 26
     }
+    /// Fester Layout-Rahmen: Die Breite hängt NUR von der Kartenzahl ab, NIE vom
+    /// Hover-Zustand. Der Fächer-Effekt läuft deshalb ausschließlich über
+    /// Darstellungs-Modifikatoren (.offset/.scaleEffect/.rotationEffect) – beim
+    /// Hovern wird kein Frame/Padding mehr verändert, das restliche Layout bleibt
+    /// zu 100 % unberührt (kein Neu-Arrangieren, kein Verschieben).
     private var breite: CGFloat {
-        Self.fokusXDistanz + CGFloat(max(0, dateien.count - 1)) * (istFokus ? Self.fokusXDistanz : Self.stapelXDistanz) + 4
+        Self.fokusXDistanz + CGFloat(max(0, dateien.count - 1)) * Self.fokusXDistanz + 4
     }
 
     var body: some View {
