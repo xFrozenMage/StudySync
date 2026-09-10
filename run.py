@@ -623,17 +623,22 @@ def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) 
     (iliascore.versions): gleicher Name + anderer Inhalt => Silent Update –
     die alte Version wird als .v<N>-Backup gesichert und eine "[version]"-
     Zeile für die App (Notification „Blatt wurde aktualisiert“) ausgegeben.
+    Eine am Ziel bereits liegende Datei, die NIE vom Sync geladen wurde
+    (kein Cache-Eintrag, also vom Nutzer selbst platziert), wird NICHT
+    überschrieben.
     """
     if not pruefe_version:
         os.replace(tmp, dest)
         print(message, flush=True)
         return
-    vorhanden = dest.is_file()
-    if versions.ersetze_mit_version(tmp, dest):
+    status = versions.ersetze_mit_version(tmp, dest)
+    if status == "update":
         # Kein zusätzliches "[ok]"-Print: Die App zählt Downloads an den
         # eingerückten "[neu]"/"[ok]"-Zeilen und Updates an "[version]".
         print(f"  [version] datei={dest.name} pfad={dest}", flush=True)
-    elif vorhanden:
+    elif status == "eigene":
+        print(f"  [überspringen] eigene Datei nicht überschrieben: {dest.name}", flush=True)
+    elif status == "unveraendert":
         print(f"  [überspringen] unverändert: {dest.name}", flush=True)
     else:
         print(message, flush=True)

@@ -84,11 +84,12 @@ def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
 
 
 def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
-              versuche: int = 3) -> bool:
+              versuche: int = 3) -> str:
     """Lädt eine PDF und legt sie unter dest ab.
 
-    Rückgabe: True, wenn sich der Inhalt einer bereits vorhandenen Datei
-    geändert hat (Silent Update – alte Version wurde als .v<N>-Backup gesichert).
+    Rückgabe: Status von versions.ersetze_mit_version:
+      "eigene"/"update"/"unveraendert"/"neu" – siehe dort. Eine vom Nutzer
+      selbst platzierte Datei (kein Cache-Eintrag) wird nicht überschrieben.
     """
     req = urllib.request.Request(url, method="GET")
     req.add_header("User-Agent", "StudySync/0.1")
@@ -130,22 +131,24 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     print(f"[i] {len(pdfs)} PDF-Dateien auf der Seite gefunden.")
     for folder, name, url in pdfs:
         dest = sorter.final_dest(folder, name)
-        vorhanden = dest.is_file() and dest.stat().st_size > 0
         try:
-            geaendert = _download(url, referer=link, dest=dest)
+            status = _download(url, referer=link, dest=dest)
         except Exception as e:
             print(f"  [fehler] {name}: {e}")
             continue
-        if geaendert:
+        if status == "update":
             neu += 1
             if on_file:
                 on_file(name, "version", dest)
             print(f"  [version] datei={dest.name} pfad={dest}")
-        elif vorhanden:
+        elif status in ("eigene", "unveraendert"):
             skip += 1
             if on_file:
                 on_file(name, "skip", dest)
-            print(f"  [überspringen] unverändert: {name}")
+            if status == "eigene":
+                print(f"  [überspringen] eigene Datei nicht überschrieben: {name}")
+            else:
+                print(f"  [überspringen] unverändert: {name}")
         else:
             neu += 1
             if on_file:

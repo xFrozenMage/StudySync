@@ -149,11 +149,13 @@ class WebSession:
             dates.append(rel)
         return dates
 
-    def download(self, rel_path: str, dest: Path) -> bool:
+    def download(self, rel_path: str, dest: Path) -> str:
         """Lädt eine Datei herunter und schreibt sie nach dest.
 
-        Rückgabe: True, wenn sich der Inhalt einer bereits vorhandenen Datei
-        geändert hat (Silent Update – alte Version als .v<N>-Backup gesichert).
+        Rückgabe: Status von versions.ersetze_mit_version:
+          "eigene"/"update"/"unveraendert"/"neu" – siehe dort. Eine vom
+          Nutzer selbst platzierte Datei (kein Cache-Eintrag) wird nicht
+          überschrieben.
         """
         self._throttle(0.8)
         rel_path = rel_path.split("?")[0]
@@ -261,23 +263,25 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     for rel in baum:
         folder, _, name = rel.rpartition("/")
         dest = sorter.final_dest(folder, name)
-        vorhanden = dest.is_file() and dest.stat().st_size > 0
         try:
-            geaendert = session.download(rel, dest)
+            status = session.download(rel, dest)
         except Exception as e:
             fehler += 1
             print(f"  [fehler] {name}: {e}")
             continue
-        if geaendert:
+        if status == "update":
             neu += 1
             if on_file:
                 on_file(name, "version", dest)
             print(f"  [version] datei={dest.name} pfad={dest}")
-        elif vorhanden:
+        elif status in ("eigene", "unveraendert"):
             skip += 1
             if on_file:
                 on_file(name, "skip", dest)
-            print(f"  [überspringen] unverändert: {name}")
+            if status == "eigene":
+                print(f"  [überspringen] eigene Datei nicht überschrieben: {name}")
+            else:
+                print(f"  [überspringen] unverändert: {name}")
         else:
             neu += 1
             if on_file:

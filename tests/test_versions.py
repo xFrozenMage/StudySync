@@ -90,7 +90,7 @@ class ErsetzeMitVersionTest(unittest.TestCase):
             dest = Path(tmp) / "Uebungsblatt_03.pdf"
             neu = Path(tmp) / "neu_tmp.pdf"
             neu.write_bytes(b"%PDF-neu")
-            self.assertFalse(versions.ersetze_mit_version(neu, dest))
+            self.assertEqual(versions.ersetze_mit_version(neu, dest), "neu")
             self.assertEqual(dest.read_bytes(), b"%PDF-neu")
             # kein Backup ohne Vorgänger
             self.assertFalse((Path(tmp) / "Uebungsblatt_03.v1.pdf").exists())
@@ -105,13 +105,37 @@ class ErsetzeMitVersionTest(unittest.TestCase):
 
             neu = Path(tmp) / "neu_tmp.pdf"
             neu.write_bytes(b"%PDF-neu")
-            self.assertTrue(versions.ersetze_mit_version(neu, dest))
+            self.assertEqual(versions.ersetze_mit_version(neu, dest), "update")
             # neue Version liegt am Hauptpfad
             self.assertEqual(dest.read_bytes(), b"%PDF-neu")
             # alte Version als .v1.pdf gesichert
             v1 = Path(tmp) / "Uebungsblatt_03.v1.pdf"
             self.assertTrue(v1.exists())
             self.assertEqual(v1.read_bytes(), b"%PDF-alt")
+
+    def test_eigene_datei_wird_nicht_ueberschrieben(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "Uebungsblatt_03.pdf"
+            # Vom Nutzer selbst platziert: existiert, aber kein Cache-Eintrag
+            dest.write_bytes(b"%PDF-eigene")
+            neu = Path(tmp) / "neu_tmp.pdf"
+            neu.write_bytes(b"%PDF-sync")
+            self.assertEqual(versions.ersetze_mit_version(neu, dest), "eigene")
+            # Ziel bleibt unangetastet, Temp-Datei verworfen, kein Backup, kein Cache-Eintrag
+            self.assertEqual(dest.read_bytes(), b"%PDF-eigene")
+            self.assertFalse(neu.exists())
+            self.assertFalse((Path(tmp) / "Uebungsblatt_03.v1.pdf").exists())
+
+    def test_identischer_inhalt_kein_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "blatt.pdf"
+            alt = Path(tmp) / "alt.pdf"
+            alt.write_bytes(b"%PDF-x")
+            self.assertEqual(versions.ersetze_mit_version(alt, dest), "neu")
+            gleiche = Path(tmp) / "gleiche.pdf"
+            gleiche.write_bytes(b"%PDF-x")
+            self.assertEqual(versions.ersetze_mit_version(gleiche, dest), "unveraendert")
+            self.assertFalse((Path(tmp) / "blatt.v1.pdf").exists())
 
     def test_naechste_version_nummer(self):
         with tempfile.TemporaryDirectory() as tmp:

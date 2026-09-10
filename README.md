@@ -267,7 +267,13 @@ Alle Daten liegen im Projektordner:
 | `logs/` | Sync-/Daemon-Logs | ignoriert |
 | `.autosync_ausgefuehrt.json` | Sync-Dedupe-Status | ignoriert |
 
-Standard-Zielordner: `downloads/` (änderbar über `download_dir` in `config.json`).
+Standard-Zielordner: `downloads/` (änderbar über `download_dir` in `config.json` bzw. pro Fach über `pfad`).
+
+Selbst platzierte Dateien in den Zielordnern (z. B. eigene Dateien in den
+Wochen-Ordnern) werden vom Sync nie überschrieben: Er aktualisiert nur
+Dateien, die er selbst zuvor geladen hat (erkennbar am Hash-Cache). Eine
+eigene Datei, deren Name einer ILIAS-Datei entspricht, wird übergangen
+(Ausgabe „[überspringen] eigene Datei nicht überschrieben“).
 
 ---
 

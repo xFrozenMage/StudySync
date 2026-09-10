@@ -7,8 +7,11 @@ des zuletzt geladenen Inhalts in einer kleinen JSON-Cache-Datei vorgehalten
 gleichem Dateinamen, gilt die Datei als aktualisiert:
 
 - Die alte Version wird als „<Name>.v<N>.pdf“ gesichert (Backup).
-- Der Aufrufer erhält True zurück und kann so die „Blatt wurde aktualisiert“-
-  Meldung an die App geben.
+- Der Aufrufer erhält einen Status-String („update“/„neu“/„unveraendert“) und
+  kann so die „Blatt wurde aktualisiert“-Meldung an die App geben.
+- Liegt am Ziel bereits eine Datei, die NIE vom Sync geladen wurde (kein
+  Cache-Eintrag, also vom Nutzer selbst platziert), wird sie NICHT
+  überschrieben – der Aufrufer erhält „eigene“.
 
 Zugriffe sind thread-sicher (Downloads laufen in mehreren Threads); die
 Cache-Datei wird atomar geschrieben (Temp + os.replace).
@@ -180,7 +183,7 @@ def sichere_vorgaenger(pdf: Path) -> None:
         pass
 
 
-def ersetze_mit_version(tmp: Path, dest: Path) -> bool:
+def ersetze_mit_version(tmp: Path, dest: Path) -> str:
     """Ersetzt dest atomar durch tmp mit Silent-Update-Erkennung.
 
     Ablauf:
@@ -189,12 +192,30 @@ def ersetze_mit_version(tmp: Path, dest: Path) -> bool:
     3. Im Update-Fall die alte Version als „<Name>.v<N>.pdf“ sichern.
     4. Atomar ersetzen (os.replace).
 
-    Rückgabe: True, wenn sich der Inhalt gegenüber dem zuletzt geladenen
-    Stand geändert hat (dann ist die alte Version als v<N>-Backup gesichert).
+    Rückgabe (Status-String):
+      "eigene"       – dest existiert bereits, hat aber KEINEN Eintrag im
+                       Hash-Cache: Die Datei wurde nie vom Sync geladen und
+                       stammt damit vom Nutzer selbst. Sie wird NICHT
+                       überschrieben (tmp wird verworfen).
+      "update"       – Inhalt geändert; alte Version als v<N>-Backup
+                       gesichert und dest ersetzt.
+      "unveraendert" – dest existierte bereits mit identischem Inhalt.
+      "neu"          – dest wurde neu erstellt.
     """
+    schluessel = hash_schluessel(dest)
+    cache = holen()
+    if dest.is_file() and cache.hole(schluessel) is None:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return "eigene"
     neuer_hash = datei_sha256(tmp)
-    geaendert = registriere_aktualisierung(holen(), hash_schluessel(dest), neuer_hash)
-    if geaendert and dest.is_file():
+    geaendert = registriere_aktualisierung(cache, schluessel, neuer_hash)
+    vorher = dest.is_file()
+    if geaendert and vorher:
         sichere_vorgaenger(dest)
     os.replace(tmp, dest)
-    return geaendert
+    if geaendert:
+        return "update"
+    return "unveraendert" if vorher else "neu"
