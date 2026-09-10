@@ -1,6 +1,4 @@
-import AppKit
 import Foundation
-import PDFKit
 import SwiftUI
 
 /// Eine Datei im Semester-Verlauf: einsortiert in eine der drei Kategorien.
@@ -310,18 +308,15 @@ private struct TimelineKopf: View {
 /// Eine Wochen-Zeile: drei Spalten-Knoten + kleines Wochen-Datum darunter.
 private struct TimelineZeile: View {
     let woche: TimelineWoche
-    /// Hebt die ganze Zeile bei sichtbarem Karten-Deck über Nachbar-Zeilen,
-    /// damit das Deck (das nach oben ragt) nicht von der Zeile darüber verdeckt wird.
-    @State private var deckAktiv = false
 
     var body: some View {
         VStack(spacing: 2) {
             HStack(spacing: 0) {
-                TimelineKnoten(dateien: woche.uebungen, farbe: .green, leer: woche.istLeer, deckAktiv: $deckAktiv)
+                TimelineKnoten(dateien: woche.uebungen, farbe: .green, leer: woche.istLeer)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.folien, farbe: .blue, leer: woche.istLeer, deckAktiv: $deckAktiv)
+                TimelineKnoten(dateien: woche.folien, farbe: .blue, leer: woche.istLeer)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer, deckAktiv: $deckAktiv)
+                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, leer: woche.istLeer)
                     .frame(maxWidth: .infinity)
             }
 
@@ -330,7 +325,6 @@ private struct TimelineZeile: View {
                 .foregroundStyle(woche.istLeer ? Color.secondary.opacity(0.6) : Color.secondary)
         }
         .frame(height: 46)
-        .zIndex(deckAktiv ? 1 : 0)
     }
 
     private var wocheDatumText: String {
@@ -338,309 +332,46 @@ private struct TimelineZeile: View {
     }
 }
 
-/// Ein Knoten einer Spalte: durchgehende Linie + Punkt. Bei Dateien zeigt er
-/// beim Hovern ein Karten-Deck darüber; ein Linksklick pinnt das Deck an,
-/// sodass es offen bleibt. Ein Update (Silent Update) färbt den Knoten orange
-/// und versieht ihn mit einem kleinen Icon.
+/// Ein Knoten einer Spalte: durchgehende Linie + Punkt; zeigt per Tooltip die
+/// Dateien dieser Woche in der Kategorie. Ein Update (Silent Update) färbt
+/// den Knoten orange und versieht ihn mit einem kleinen Icon.
 private struct TimelineKnoten: View {
     let dateien: [TimelineDatei]
     let farbe: Color
     let leer: Bool
-    @Binding var deckAktiv: Bool
-
-    @State private var isHovering = false
-    @State private var isPinned = false
-    /// Verzögerte Deck-Ausblendung, damit der Übergang Knoten ↔ Deck beim
-    /// Entfernen der Maus nicht ein einzelnes Frame lang aufklappt.
-    @State private var ausblendTask: DispatchWorkItem?
 
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
-    private var deckZeigen: Bool { !dateien.isEmpty && (isHovering || isPinned) }
 
     var body: some View {
-        ZStack {
-            // Knoten aus Linie + Punkt – nur AUF DIESEM Bereich wirkt der Pin-Klick.
-            knotenGrafig
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    guard !dateien.isEmpty else { return }
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                        isPinned.toggle()
-                    }
-                }
-
-            // Karten-Deck über dem Knoten (ohne Layout-Einfluss auf das Raster).
-            // Der vertikale Sitz (Unterkante am Knoten-Punkt) übernimmt das Deck selbst.
-            if deckZeigen {
-                KartenDeck(dateien: dateien, externHover: halteDeck(value:))
-                    .transition(.opacity)
-                    .zIndex(100)
-            }
-        }
-        .frame(height: 40)
-        .onHover { an in
-            if an {
-                ausblendTask?.cancel()
-                isHovering = true
-            } else {
-                planeAusblendung()
-            }
-        }
-        .onChange(of: deckZeigen) { _, _ in deckAktiv = deckZeigen }
-        .zIndex(deckZeigen ? 2 : 0)
-        .help(leer ? "In dieser Woche nichts hochgeladen" : "")
-    }
-
-    @ViewBuilder
-    private var knotenGrafig: some View {
         ZStack {
             Rectangle()
                 .fill(Color.secondary.opacity(leer ? 0.18 : 0.3))
                 .frame(width: 2)
 
             if dateien.isEmpty {
-                KreisHohl(scaled: isHovering)
+                Circle()
+                    .stroke(Color.secondary.opacity(0.55), lineWidth: 1.5)
+                    .frame(width: 7, height: 7)
             } else {
-                ZStack {
-                    Circle()
-                        .fill(hatUpdate ? Color.orange : farbe)
-                        .frame(width: 10, height: 10)
-                    if hatUpdate {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 7, weight: .bold))
-                            .foregroundStyle(.white)
-                            .offset(x: -4, y: -4)
-                    }
+                Circle()
+                    .fill(hatUpdate ? Color.orange : farbe)
+                    .frame(width: 10, height: 10)
+                if hatUpdate {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(x: -4, y: -4)
                 }
-                .scaleEffect(isHovering ? 1.3 : 1.0)
-                .animation(.spring(response: 0.2, dampingFraction: 0.7), value: isHovering)
             }
         }
+        .frame(height: 34)
+        .contentShape(Rectangle())
+        .help(tooltipText)
     }
 
-    /// Hohler Punkt für leere Wochen – wächst beim Hovern minimal mit, damit
-    /// die Hover-Fläche spürbarer wird.
-    private struct KreisHohl: View {
-        let scaled: Bool
-        var body: some View {
-            Circle()
-                .stroke(Color.secondary.opacity(0.55), lineWidth: 1.5)
-                .frame(width: 7, height: 7)
-                .scaleEffect(scaled ? 1.35 : 1.0)
-                .animation(.spring(response: 0.2, dampingFraction: 0.7), value: scaled)
-        }
-    }
-
-    /// Hält das Deck offen, solange der Mauszeiger über den Karten liegt
-    /// (die Karten liegen außerhalb der Knoten-Hover-Fläche).
-    private func halteDeck(value an: Bool) {
-        if an {
-            ausblendTask?.cancel()
-            isHovering = true
-        } else {
-            planeAusblendung()
-        }
-    }
-
-    private func planeAusblendung() {
-        ausblendTask?.cancel()
-        let w = DispatchWorkItem { isHovering = false }
-        ausblendTask = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
-    }
-}
-
-/// Rundes Karten-Deck über dem Knoten: Karten stapeln sich als Halbkreis-Bogen.
-/// Fährt man über eine einzelne Karte, wird sie angehoben, gerade und größer –
-/// die übrigen Karten machen ihr ein Stück weit Platz (weiterer Bogen).
-private struct KartenDeck: View {
-    let dateien: [TimelineDatei]
-    var externHover: ((Bool) -> Void)?
-
-    static let kartenHoehe: CGFloat = 84
-    static let stapelXDistanz: CGFloat = 7      // Bogen im Ruhezustand
-    static let stapelYDistanz: CGFloat = -6
-    static let stapelWinkel: CGFloat = 3.5
-    static let fokusXDistanz: CGFloat = 24      // Bogen bei Karten-Hover
-    static let fokusWinkel: CGFloat = 7
-    static let fokusAnhebung: CGFloat = -20
-    static let feder = Animation.spring(response: 0.28, dampingFraction: 0.65)
-
-    @State private var deckHover = false
-    @State private var hoveredIndex: Int? = nil
-
-    /// Kombinierter Zustand, damit alle Karten-Animationen synchron laufen.
-    private var anzeigeStand: String { "\(deckHover)-\(hoveredIndex.map(String.init) ?? "-")" }
-    private var istFokus: Bool { hoveredIndex != nil }
-
-    /// Das Deck passt sich der Kartenzahl an (gestapelter Bogen + angehobene Karte).
-    private var deckHoehe: CGFloat {
-        let stapel = CGFloat(max(0, dateien.count - 1)) * abs(Self.stapelYDistanz)
-        return Self.kartenHoehe + stapel + 26
-    }
-    /// Fester Layout-Rahmen: Die Breite hängt NUR von der Kartenzahl ab, NIE vom
-    /// Hover-Zustand. Der Fächer-Effekt läuft deshalb ausschließlich über
-    /// Darstellungs-Modifikatoren (.offset/.scaleEffect/.rotationEffect) – beim
-    /// Hovern wird kein Frame/Padding mehr verändert, das restliche Layout bleibt
-    /// zu 100 % unberührt (kein Neu-Arrangieren, kein Verschieben).
-    private var breite: CGFloat {
-        Self.fokusXDistanz + CGFloat(max(0, dateien.count - 1)) * Self.fokusXDistanz + 4
-    }
-
-    var body: some View {
-        // Die Karten sind am Deck-Boden verankert; `.offset(y: -deckHoehe/2)`
-        // verschiebt den Inhalt nach oben, sodass die Unterkante am Knoten-Punkt
-        // sitzt (das Deck wird im Knoten zentriert platziert).
-        ZStack(alignment: .bottomLeading) {
-            ForEach(Array(dateien.enumerated()), id: \.offset) { index, datei in
-                let fokussiert = hoveredIndex == index
-                // Gewählte Karte liegt exakt gerade; die übrigen fächern im Bogen auf.
-                let winkel = fokussiert ? 0.0 : Double(index) * (istFokus ? Self.fokusWinkel : Self.stapelWinkel)
-                DateiKarte(datei: datei)
-                    .offset(
-                        x: CGFloat(index) * (istFokus ? Self.fokusXDistanz : Self.stapelXDistanz),
-                        y: CGFloat(index) * Self.stapelYDistanz + (fokussiert ? Self.fokusAnhebung : 0)
-                    )
-                    .rotationEffect(.degrees(winkel))
-                    .scaleEffect(fokussiert ? 1.12 : 1.0)
-                    .animation(Self.feder, value: anzeigeStand)
-                    .zIndex(fokussiert ? 100 : Double(dateien.count - index))
-                    .onHover { an in
-                        if an {
-                            hoveredIndex = index
-                        } else if hoveredIndex == index {
-                            hoveredIndex = nil
-                        }
-                    }
-            }
-        }
-        .frame(width: breite, height: deckHoehe, alignment: .bottomLeading)
-        .offset(y: -deckHoehe / 2)
-        .onHover { an in
-            deckHover = an
-            externHover?(an)
-        }
-    }
-}
-
-/// Eine Mini-Karte: echte PDF-Vorschau (Seite 1) oder Datei-Icon; anklickbar
-/// (Vorschau/Standard-App) mit Kontextmenü für den Finder.
-private struct DateiKarte: View {
-    let datei: TimelineDatei
-
-    @State private var bild: NSImage?
-
-    var body: some View {
-        // Echter Button: `.buttonStyle(.plain)` schaltet die unrotierte graue
-        // System-Hover-Box von macOS ab. Farbe/Rahmen/Schatten liegen INNEN (vor
-        // der Rotation); die Raum-Modifikatoren (rotation/offset/scale/zIndex)
-        // kommen im Deck GANZ AUSSEN auf den fertigen Button.
-        Button(action: oeffne) {
-            VStack(spacing: 3) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                    if let bild {
-                        Image(nsImage: bild)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 64, height: 50)
-                    } else {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .frame(width: 64, height: 50)
-                    }
-                }
-                .frame(width: 70, height: 54)
-                .overlay(alignment: .topTrailing) {
-                    if datei.aktualisiert {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.orange)
-                            .padding(3)
-                            .help("Ersetzt (Silent Update)")
-                    }
-                }
-
-                Text(datei.name)
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .padding(4)
-            .frame(width: 78, height: KartenDeck.kartenHoehe)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(datei.aktualisiert ? Color.orange : Color.secondary.opacity(0.4), lineWidth: datei.aktualisiert ? 1.5 : 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.25), radius: 5, x: 0, y: 3)
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .contentShape(RoundedRectangle(cornerRadius: 8))
-        .contextMenu {
-            Button("Im Finder zeigen") {
-                NSWorkspace.shared.activateFileViewerSelecting([datei.url])
-            }
-            Button("Mit Standard-App öffnen") {
-                NSWorkspace.shared.open(datei.url)
-            }
-        }
-        .onAppear { ladeBild() }
-    }
-
-    /// PDF → integrierte Vorschau; alles andere → Standard-App.
-    private func oeffne() {
-        if datei.url.pathExtension.lowercased() == "pdf" {
-            VorschauFenster.shared.zeige(datei: datei.url)
-        } else {
-            NSWorkspace.shared.open(datei.url)
-        }
-    }
-
-    private func ladeBild() {
-        guard bild == nil else { return }
-        if let gecacht = DateiThumbnailCache.hole(datei.url) {
-            bild = gecacht
-            return
-        }
-        Task.detached(priority: .utility) {
-            if let erzeugt = DateiThumbnailCache.erzeuge(datei.url) {
-                DateiThumbnailCache.setze(datei.url, erzeugt)
-                await MainActor.run { self.bild = erzeugt }
-            }
-        }
-    }
-}
-
-/// Thread-sicherer Cache für Karten-Vorschauen (Pfad → Vorschaubild).
-private enum DateiThumbnailCache {
-    private static var cache: [URL: NSImage] = [:]
-    private static let lock = NSLock()
-
-    static func hole(_ url: URL) -> NSImage? {
-        lock.lock()
-        defer { lock.unlock() }
-        return cache[url]
-    }
-
-    static func setze(_ url: URL, _ bild: NSImage) {
-        lock.lock()
-        defer { lock.unlock() }
-        cache[url] = bild
-    }
-
-    /// PDF → Thumbnail der ersten Seite; sonst macOS-Datei-Icon.
-    static func erzeuge(_ url: URL) -> NSImage? {
-        if url.pathExtension.lowercased() == "pdf",
-           let dokument = PDFDocument(url: url),
-           let seite = dokument.page(at: 0) {
-            return seite.thumbnail(of: NSSize(width: 96, height: 74), for: .mediaBox)
-        }
-        return NSWorkspace.shared.icon(forFile: url.path)
+    private var tooltipText: String {
+        guard !dateien.isEmpty else { return "In dieser Woche nichts hochgeladen" }
+        return dateien.map { $0.aktualisiert ? "† \($0.name)" : $0.name }.joined(separator: "\n")
     }
 }
 
