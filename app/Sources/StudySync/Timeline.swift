@@ -532,48 +532,55 @@ private struct DateiKarte: View {
     @State private var bild: NSImage?
 
     var body: some View {
-        VStack(spacing: 3) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-                if let bild {
-                    Image(nsImage: bild)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 64, height: 50)
-                } else {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 64, height: 50)
+        // Echter Button: `.buttonStyle(.plain)` schaltet die unrotierte graue
+        // System-Hover-Box von macOS ab. Farbe/Rahmen/Schatten liegen INNEN (vor
+        // der Rotation); die Raum-Modifikatoren (rotation/offset/scale/zIndex)
+        // kommen im Deck GANZ AUSSEN auf den fertigen Button.
+        Button(action: oeffne) {
+            VStack(spacing: 3) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                    if let bild {
+                        Image(nsImage: bild)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 64, height: 50)
+                    } else {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: 64, height: 50)
+                    }
                 }
-            }
-            .frame(width: 70, height: 54)
-            .overlay(alignment: .topTrailing) {
-                if datei.aktualisiert {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.orange)
-                        .padding(3)
-                        .help("Ersetzt (Silent Update)")
+                .frame(width: 70, height: 54)
+                .overlay(alignment: .topTrailing) {
+                    if datei.aktualisiert {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.orange)
+                            .padding(3)
+                            .help("Ersetzt (Silent Update)")
+                    }
                 }
-            }
 
-            Text(datei.name)
-                .font(.caption2)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                Text(datei.name)
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(4)
+            .frame(width: 78, height: KartenDeck.kartenHoehe)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(datei.aktualisiert ? Color.orange : Color.secondary.opacity(0.4), lineWidth: datei.aktualisiert ? 1.5 : 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.25), radius: 5, x: 0, y: 3)
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
-        .padding(4)
-        .frame(width: 78, height: KartenDeck.kartenHoehe)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(datei.aktualisiert ? Color.orange : Color.secondary.opacity(0.4), lineWidth: datei.aktualisiert ? 1.5 : 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .shadow(color: .black.opacity(0.25), radius: 5, x: 0, y: 3)
+        .buttonStyle(.plain)
         .contentShape(RoundedRectangle(cornerRadius: 8))
-        .onTapGesture { oeffne() }
         .contextMenu {
             Button("Im Finder zeigen") {
                 NSWorkspace.shared.activateFileViewerSelecting([datei.url])
