@@ -326,7 +326,6 @@ private struct TimelineZeile: View {
                 .frame(maxWidth: .infinity)
         }
         .frame(height: 44)
-        // Hitbox auf die gesamte Zeile ausweiten
         .background(Color.white.opacity(0.001))
         .onHover { hover in
             hoverTask?.cancel()
@@ -334,14 +333,12 @@ private struct TimelineZeile: View {
                 isHovered = true
             } else {
                 hoverTask = Task {
-                    // Grace Period: Kurze Latenz verhindert Jitter beim Rausbewegen
-                    try? await Task.sleep(nanoseconds: 100_000_000) // 100ms
+                    try? await Task.sleep(nanoseconds: 100_000_000)
                     guard !Task.isCancelled else { return }
                     await MainActor.run { isHovered = false }
                 }
             }
         }
-        // Zeile nach oben holen, wenn gehovert, damit die Karten nichts überlappt
         .zIndex(isHovered ? 100 : 0)
     }
 
@@ -363,7 +360,6 @@ private struct TimelineKnoten: View {
 
     var body: some View {
         ZStack {
-            // Unsichtbare Brücke, füllt den 44px Slot lückenlos aus
             Color.white.opacity(0.001)
 
             Rectangle()
@@ -396,8 +392,6 @@ private struct TimelineKnoten: View {
                     }
             }
         }
-        // WICHTIG: Kein .contentShape(Rectangle()) mehr!
-        // Sonst würde die Hitbox gnadenlos auf das 44px Raster beschnitten und die ausklappenden Karten ignoriert.
         .onHover { hover in
             if !dateien.isEmpty {
                 hoverTask?.cancel()
@@ -407,7 +401,7 @@ private struct TimelineKnoten: View {
                     }
                 } else {
                     hoverTask = Task {
-                        try? await Task.sleep(nanoseconds: 100_000_000) // 100ms
+                        try? await Task.sleep(nanoseconds: 100_000_000)
                         guard !Task.isCancelled else { return }
                         await MainActor.run {
                             withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
@@ -418,55 +412,58 @@ private struct TimelineKnoten: View {
                 }
             }
         }
-        // Knoten-Z-Index anheben, damit der eigene Fächer nicht hinter Nachbar-Knoten rutscht
         .zIndex(isHovered ? 100 : 0)
     }
 }
 
-/// Stellt die Dateien als interaktives Kartendeck dar.
+/// Stellt die Dateien als interaktives Kartendeck dar (mit "Push Aside"-Effekt).
 private struct KartenFaecher: View {
     let dateien: [TimelineDatei]
     let farbe: Color
 
-    @State private var hoveredID: URL? = nil
+    @State private var hoveredIndex: Int? = nil
 
     var body: some View {
         ZStack {
-            // Die "Magie": Diese große unsichtbare Box liegt HINTER den Karten.
-            // Wenn man mit der Maus von dem Listenknoten hoch zu den Karten wandert,
-            // bewegt man sich permanent über diese Hitbox -> Der Hover bricht nicht mehr ab!
+            // Hitbox-Brücke
             Color.white.opacity(0.001)
-                .frame(width: 300, height: 200)
+                .frame(width: 350, height: 200)
                 .offset(y: -80)
 
-            ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
-                let isFocused = hoveredID == datei.id
+            ForEach(Array(dateien.enumerated()), id: \.offset) { index, datei in
+                let isFocused = hoveredIndex == index
                 let count = dateien.count
 
-                // Dynamische Berechnung für einen schönen Fächer
+                // 1. Basis-Fächer berechnen
                 let stepAngle = min(12.0, 100.0 / Double(max(1, count - 1)))
-                let totalAngle = stepAngle * Double(count - 1)
-                let startAngle = -totalAngle / 2.0
-                let angle = count > 1 ? startAngle + (Double(index) * stepAngle) : 0
+                let startAngle = -(stepAngle * Double(count - 1)) / 2.0
+                let baseAngle = count > 1 ? startAngle + (Double(index) * stepAngle) : 0
 
                 let stepX = min(30.0, 220.0 / Double(max(1, count - 1)))
-                let totalX = stepX * Double(count - 1)
-                let startX = -totalX / 2.0
-                let xOffset = count > 1 ? startX + (Double(index) * stepX) : 0
+                let startX = -(stepX * Double(count - 1)) / 2.0
+                let baseX = count > 1 ? startX + (Double(index) * stepX) : 0
 
                 let normalizedPos = count > 1 ? (Double(index) / Double(count - 1)) * 2 - 1 : 0
                 let yArc = (normalizedPos * normalizedPos) * 12.0
 
+                // 2. "Push Aside" / "Dock" Effekt
+                let focusAbstand = hoveredIndex.map { index - $0 } ?? 0
+                let pushX: Double = focusAbstand < 0 ? -35 : (focusAbstand > 0 ? 35 : 0)
+                let pushAngle: Double = focusAbstand < 0 ? -10 : (focusAbstand > 0 ? 10 : -baseAngle)
+                let pushY: Double = focusAbstand == 0 && hoveredIndex != nil ? -15 : 8
+
                 TimelineDateiKarte(datei: datei, farbe: farbe, isFocused: isFocused)
-                    .rotationEffect(.degrees(angle), anchor: .bottom)
-                    .offset(x: xOffset, y: yArc)
+                    // Basis-Wert + Dynamischer Push-Wert
+                    .rotationEffect(.degrees(baseAngle + pushAngle), anchor: .bottom)
+                    .offset(x: baseX + pushX, y: yArc + pushY)
                     .zIndex(isFocused ? 1000 : Double(index))
                     .onHover { hover in
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+                        // Butterweiche Spring-Animation macht den "Kartendeck"-Effekt aus
+                        withAnimation(.interpolatingSpring(stiffness: 350, damping: 25)) {
                             if hover {
-                                hoveredID = datei.id
-                            } else if hoveredID == datei.id {
-                                hoveredID = nil
+                                hoveredIndex = index
+                            } else if hoveredIndex == index {
+                                hoveredIndex = nil
                             }
                         }
                     }
@@ -525,7 +522,8 @@ private struct TimelineDateiKarte: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
         )
-        // Wachsen der Karte nach OBEN verankert (Verhindert das Jittering aus der Vorgängerversion)
+        // Strikte Hitbox um die Karte, damit SwiftUI sich nicht am transparenten Umfeld stört
+        .contentShape(RoundedRectangle(cornerRadius: 8))
         .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
         .onTapGesture {
             NSWorkspace.shared.open(datei.url)
