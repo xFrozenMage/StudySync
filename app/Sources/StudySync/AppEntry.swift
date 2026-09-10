@@ -328,12 +328,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         syncFrameIndex += 1
     }
 
-    /// Vorgefertigte Rotations-Frames des dünnen Original-SF-Symbols
-    /// (tray.and.arrow.down.fill) – leichte Drehung statt eigener Zeichnung.
+    /// Vorgefertigte Rotations-Frames des klassischen Refresh-SF-Symbols
+    /// (arrow.triangle.2.circlepath) – kontinuierliche 360°-Drehung, damit der
+    /// klassische „Läuft gerade“-Spinner sichtbar ist (zwei Pfeile in der Runde).
     private static func syncBilder() -> [NSImage] {
-        guard let symbol = NSImage(systemSymbolName: "tray.and.arrow.down.fill",
+        guard let symbol = NSImage(systemSymbolName: "arrow.triangle.2.circlepath",
                                    accessibilityDescription: "Sync läuft") else { return [] }
-        let winkel: [CGFloat] = [-18, -12, -6, 0, 6, 12, 18, 12, 6, 0, -6, -12]
+        let winkel: [CGFloat] = stride(from: 0, to: 360, by: 30).map { CGFloat($0) }
         return winkel.map { w in
             let bild = NSImage(size: NSSize(width: 18, height: 18))
             bild.lockFocus()
@@ -343,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             kontext?.translateBy(x: 9, y: 9)
             kontext?.rotate(by: w * .pi / 180)
             kontext?.translateBy(x: -9, y: -9)
-            symbol.draw(in: NSRect(x: 2, y: 2, width: 14, height: 14))
+            symbol.draw(in: NSRect(x: 1.5, y: 1.5, width: 15, height: 15))
             kontext?.restoreGState()
             bild.isTemplate = true
             return bild
