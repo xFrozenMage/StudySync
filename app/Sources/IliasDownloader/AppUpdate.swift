@@ -56,10 +56,14 @@ final class AppUpdate {
         let escRepo = repo.replacingOccurrences(of: "\"", with: "\\\"")
         let script = """
         cd "\(escRepo)" && { \
+        echo "== $(date +%H:%M:%S) Update gestartet ==" && \
         /usr/bin/git pull --ff-only origin main && \
+        { echo "== $(date +%H:%M:%S) Pull ok, baue neu …" && \
         bash app/build_app.sh && \
-        pkill -x IliasDownloader && sleep 2 && \
-        open "/Applications/IliasDownloader.app" ; \
+        { echo "== $(date +%H:%M:%S) Build ok, alte App beenden …" && \
+        pkill -x IliasDownloader; echo "== $(date +%H:%M:%S) pkill exit=$? ==" && \
+        sleep 2 && open "/Applications/IliasDownloader.app" ; \
+        echo "== $(date +%H:%M:%S) Neustart angestoßen ==" ; } ; } ; \
         } > /tmp/ilias-update.log 2>&1
         """
         let p = Process()
