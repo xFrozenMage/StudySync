@@ -179,6 +179,10 @@ struct FachDetailView: View {
             }
         }
         .padding(20)
+        .background {
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea(edges: .top)
+        }
         .onAppear {
             uebernehmeNeu(fach)
             ladeTimeline()

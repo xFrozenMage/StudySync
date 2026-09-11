@@ -96,7 +96,10 @@ struct DashboardView: View {
             .id(kartenVersion)
             .padding(20)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background {
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea(edges: .top)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dashboardEinstellungGeaendert)) { _ in
             kartenVersion = UUID()
         }

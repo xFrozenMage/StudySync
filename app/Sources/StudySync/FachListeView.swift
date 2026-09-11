@@ -88,6 +88,7 @@ struct FachListeView: View {
             }
         }
         .navigationTitle("StudySync")
+            .toolbarBackground(.hidden, for: .windowToolbar)
         .sheet(isPresented: $showHinzufuegen) {
             FachHinzufuegenView()
         }
