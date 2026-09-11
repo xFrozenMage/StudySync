@@ -43,7 +43,6 @@ struct EinstellungenView: View {
     @State private var dashboardAutoSyncKarte = AppEinstellungen.dashboardAutoSyncKarte
     @State private var dashboardStatistikKarte = AppEinstellungen.dashboardStatistikKarte
     @State private var dashboardAbgabenKarte = AppEinstellungen.dashboardAbgabenKarte
-    @State private var dashboardLetzteDateienKarte = AppEinstellungen.dashboardLetzteDateienKarte
 
     var body: some View {
         TabView {
@@ -112,8 +111,6 @@ struct EinstellungenView: View {
                     .onChange(of: dashboardStatistikKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardStatistikKarte = $0) }
                 Toggle("Karte „Nächste Abgabefristen“", isOn: $dashboardAbgabenKarte)
                     .onChange(of: dashboardAbgabenKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardAbgabenKarte = $0) }
-                Toggle("Liste „Zuletzt heruntergeladen“", isOn: $dashboardLetzteDateienKarte)
-                    .onChange(of: dashboardLetzteDateienKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardLetzteDateienKarte = $0) }
             } header: {
                 Text("Dashboard")
             } footer: {

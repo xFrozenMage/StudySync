@@ -83,12 +83,6 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "dashboardAbgabenKarte") }
     }
 
-    /// Liste „Zuletzt heruntergeladen“ auf dem Dashboard anzeigen.
-    static var dashboardLetzteDateienKarte: Bool {
-        get { defaults.object(forKey: "dashboardLetzteDateienKarte") == nil ? true : defaults.bool(forKey: "dashboardLetzteDateienKarte") }
-        set { defaults.set(newValue, forKey: "dashboardLetzteDateienKarte") }
-    }
-
     /// Beim Anmelden im Hintergrund starten (Login-Item über SMAppService).
     /// Basiert auf der NUTZER-ABSICHT (Standard: an), nicht auf dem Live-
     /// Systemstatus – so ist die Einstellung auf jedem Rechner nach der

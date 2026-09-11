@@ -1,16 +1,5 @@
 import SwiftUI
 
-/// Reine Daten eines kürzlich geladenen/aktualisierten Files (reduzierte
-/// TimelineScanner-Logik – bewusst ohne volle Kategorie/Backup-Struktur).
-struct DashboardDatei: Identifiable {
-    let name: String
-    let fachName: String
-    let datum: Date
-    let icon: String
-
-    var id: String { "\(fachName)/\(name)" }
-}
-
 /// Reine Daten einer extrahierten Abgabefrist für die Dashboard-Karte.
 struct DashboardTermin: Identifiable {
     let fachName: String
@@ -27,13 +16,11 @@ enum DashboardKartenArt: String, CaseIterable, Identifiable {
     case autoSync = "autoSync"
     case statistik = "statistik"
     case abgaben = "abgaben"
-    case letzteDateien = "letzteDateien"
 
     var id: String { rawValue }
 }
 
-/// Startseite der App: Willkommen, Sync-Status, nächster Auto-Sync und die
-/// fünf zuletzt heruntergeladenen bzw. aktualisierten Dateien aller Fächer.
+/// Startseite der App: Sync-Status, nächster Auto-Sync und Abgabefristen.
 struct DashboardView: View {
     @EnvironmentObject var model: AppModel
     @State private var kartenVersion = UUID()
@@ -70,7 +57,7 @@ struct DashboardView: View {
         ].compactMap { $0 }
     }
 
-    private var zeigeLetzteDateien: Bool { AppEinstellungen.dashboardLetzteDateienKarte }
+    private var zeigeStatistik: Bool { AppEinstellungen.dashboardStatistikKarte }
 
     /// Nur die noch ausstehenden (heute oder später fälligen) Fristen, baldige zuerst.
     private var kommendeTermine: [DashboardTermin] {
@@ -92,11 +79,8 @@ struct DashboardView: View {
                         }
                     }
                 }
-                if AppEinstellungen.dashboardStatistikKarte {
+                if zeigeStatistik {
                     statistikKarte
-                }
-                if zeigeLetzteDateien {
-                    letzteDateien
                 }
             }
             .id(kartenVersion)
@@ -117,7 +101,7 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Übersicht")
                 .font(.largeTitle.bold())
-            Text("Sync-Status, anstehende Fristen und deine neuesten Dateien.")
+            Text("Sync-Status und anstehende Fristen auf einen Blick.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -133,7 +117,6 @@ struct DashboardView: View {
         case .autoSync: return AnyView(autoSyncKarte)
         case .statistik: return AnyView(statistikKarte)
         case .abgaben: return AnyView(abgabenKarte)
-        case .letzteDateien: return AnyView(EmptyView())
         }
     }
 
@@ -202,33 +185,7 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: - Zuletzt heruntergeladene Dateien
-
-    private var letzteDateien: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Zuletzt heruntergeladen")
-                .font(.headline)
-            let dateien = model.letzteDateien
-            if !dateien.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
-                        DateiZeile(datei: datei)
-                        if index < dateien.count - 1 {
-                            Divider().padding(.leading, 40)
-                        }
-                    }
-                }
-                .background(KarteHintergrund())
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            } else {
-                ContentUnavailableView(
-                    "Noch keine Dateien",
-                    systemImage: "doc",
-                    description: Text("Deine heruntergeladenen Dateien erscheinen hier.")
-                )
-            }
-        }
-    }
+    // MARK: - Statistik-Zahlen
 
     private func statistikEintrag(_ label: String, wert: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -300,43 +257,6 @@ private struct TerminZeile: View {
                 .fixedSize()
         }
         .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-        .background {
-            if hovered {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            }
-        }
-    }
-}
-
-private struct DateiZeile: View {
-    let datei: DashboardDatei
-    @State private var hovered = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: datei.icon)
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(datei.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(datei.fachName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(DashboardView.dateFormatter.string(from: datei.datum))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .background {
