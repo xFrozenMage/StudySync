@@ -39,6 +39,11 @@ struct EinstellungenView: View {
     @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
     @State private var dropAndAskAktiv = AppEinstellungen.dropAndAskAktiv
     @State private var timelineAnzeigen = AppEinstellungen.timelineAnzeigen
+    @State private var dashboardSyncKarte = AppEinstellungen.dashboardSyncKarte
+    @State private var dashboardAutoSyncKarte = AppEinstellungen.dashboardAutoSyncKarte
+    @State private var dashboardStatistikKarte = AppEinstellungen.dashboardStatistikKarte
+    @State private var dashboardAbgabenKarte = AppEinstellungen.dashboardAbgabenKarte
+    @State private var dashboardLetzteDateienKarte = AppEinstellungen.dashboardLetzteDateienKarte
 
     var body: some View {
         TabView {
@@ -97,8 +102,31 @@ struct EinstellungenView: View {
             } footer: {
                 Text("Die Fenster-Seitenleiste öffnet standardmäßig in dieser Breite (160–400 pt); du kannst sie im Fenster trotzdem weiterhin frei ziehen.")
             }
+
+            Section {
+                Toggle("Karte „Letzter Sync“", isOn: $dashboardSyncKarte)
+                    .onChange(of: dashboardSyncKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardSyncKarte = $0) }
+                Toggle("Karte „Nächster Auto-Sync“", isOn: $dashboardAutoSyncKarte)
+                    .onChange(of: dashboardAutoSyncKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardAutoSyncKarte = $0) }
+                Toggle("Karte „Statistik“", isOn: $dashboardStatistikKarte)
+                    .onChange(of: dashboardStatistikKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardStatistikKarte = $0) }
+                Toggle("Karte „Nächste Abgabefristen“", isOn: $dashboardAbgabenKarte)
+                    .onChange(of: dashboardAbgabenKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardAbgabenKarte = $0) }
+                Toggle("Liste „Zuletzt heruntergeladen“", isOn: $dashboardLetzteDateienKarte)
+                    .onChange(of: dashboardLetzteDateienKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardLetzteDateienKarte = $0) }
+            } header: {
+                Text("Dashboard")
+            } footer: {
+                Text("Bestimmt, welche Karten auf der Startseite („Übersicht“) angezeigt werden. Die Abgabefristen-Karte listet die nächsten fälligen Übungsblätter über alle Fächer.")
+            }
         }
         .formStyle(.grouped)
+    }
+
+    /// Schreibt die Einstellung und benachrichtigt das offene Dashboard.
+    private func posteDashboardEinstellung(_ schreibe: @autoclosure () -> Void) {
+        schreibe()
+        NotificationCenter.default.post(name: .dashboardEinstellungGeaendert, object: nil)
     }
 
     /// Tab „Benachrichtigungen“: Art der Benachrichtigungen + Hinweisstil +

@@ -17,6 +17,8 @@ final class AppModel: ObservableObject {
     @Published var leereFaecher: Set<Int> = []
     /// Die 5 zuletzt geladenen/aktualisierten Dateien über alle Fächer (Dashboard).
     @Published var letzteDateien: [DashboardDatei] = []
+    /// Alle extrahierten Abgabefristen aller Fächer für die Dashboard-Karte.
+    @Published var dashboardTermine: [DashboardTermin] = []
     /// True, wenn eine Fach-Vorlage (Regeln/Plan) in config.json gespeichert ist.
     @Published var vorlageVorhanden = false
 
@@ -97,15 +99,32 @@ final class AppModel: ObservableObject {
         let faecher = self.faecher
         Benachrichtigung.logg("Start-Scan beginnt (Fächer: \(faecher.count))")
         Task.detached(priority: .utility) {
+            var dashboard: [DashboardTermin] = []
             for (i, fach) in faecher.enumerated() {
                 Benachrichtigung.logg("  Scan \(i): \(fach.name)")
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
                 let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"), fach: fach)
                 Benachrichtigung.logg("  Scan \(i): \(termine.count) Termine")
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
+                dashboard += Self.dashboardTermine(fachName: fach.name, termine: termine)
                 Benachrichtigung.logg("  Scan \(i): fertig")
             }
             Benachrichtigung.logg("Start-Scan Ende")
+            let fertige = dashboard
+            await MainActor.run { self.dashboardTermine = fertige }
+        }
+    }
+
+    /// Reduziert die extrahierten Termine auf die fürs Dashboard relevanten Daten.
+    nonisolated static func dashboardTermine(fachName: String, termine: [Abgabetermin]) -> [DashboardTermin] {
+        termine.compactMap { termin in
+            guard let datum = termin.datum else { return nil }
+            return DashboardTermin(
+                fachName: fachName,
+                datum: datum,
+                titel: termin.titel,
+                hinweis: termin.hinweis
+            )
         }
     }
 
@@ -472,11 +491,15 @@ final class AppModel: ObservableObject {
         let engine = engine
         let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
         Task.detached(priority: .utility) {
+            var dashboard: [DashboardTermin] = []
             for fach in faecher {
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
                 let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"), fach: fach)
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
+                dashboard += Self.dashboardTermine(fachName: fach.name, termine: termine)
             }
+            let fertige = dashboard
+            await MainActor.run { self.dashboardTermine = fertige }
         }
     }
 
@@ -487,6 +510,9 @@ final class AppModel: ObservableObject {
         Task.detached(priority: .utility) {
             let termine = await TerminExtraktor.extrahiereUebungen(in: ordner, fach: fach)
             Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
+            let neu = Self.dashboardTermine(fachName: fach.name, termine: termine)
+            let rest = await MainActor.run { self.dashboardTermine.filter { $0.fachName != fach.name } }
+            await MainActor.run { self.dashboardTermine = rest + neu }
         }
     }
 

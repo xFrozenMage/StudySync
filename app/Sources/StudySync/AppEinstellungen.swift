@@ -57,6 +57,38 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "timelineAnzeigen") }
     }
 
+    // MARK: - Dashboard-Karten
+
+    /// Karte „Letzter Sync“ auf dem Dashboard anzeigen.
+    static var dashboardSyncKarte: Bool {
+        get { defaults.object(forKey: "dashboardSyncKarte") == nil ? true : defaults.bool(forKey: "dashboardSyncKarte") }
+        set { defaults.set(newValue, forKey: "dashboardSyncKarte") }
+    }
+
+    /// Karte „Nächster Auto-Sync“ auf dem Dashboard anzeigen.
+    static var dashboardAutoSyncKarte: Bool {
+        get { defaults.object(forKey: "dashboardAutoSyncKarte") == nil ? true : defaults.bool(forKey: "dashboardAutoSyncKarte") }
+        set { defaults.set(newValue, forKey: "dashboardAutoSyncKarte") }
+    }
+
+    /// Karte „Statistik“ auf dem Dashboard anzeigen.
+    static var dashboardStatistikKarte: Bool {
+        get { defaults.object(forKey: "dashboardStatistikKarte") == nil ? true : defaults.bool(forKey: "dashboardStatistikKarte") }
+        set { defaults.set(newValue, forKey: "dashboardStatistikKarte") }
+    }
+
+    /// Karte „Nächste Abgabefristen“ auf dem Dashboard anzeigen.
+    static var dashboardAbgabenKarte: Bool {
+        get { defaults.object(forKey: "dashboardAbgabenKarte") == nil ? true : defaults.bool(forKey: "dashboardAbgabenKarte") }
+        set { defaults.set(newValue, forKey: "dashboardAbgabenKarte") }
+    }
+
+    /// Liste „Zuletzt heruntergeladen“ auf dem Dashboard anzeigen.
+    static var dashboardLetzteDateienKarte: Bool {
+        get { defaults.object(forKey: "dashboardLetzteDateienKarte") == nil ? true : defaults.bool(forKey: "dashboardLetzteDateienKarte") }
+        set { defaults.set(newValue, forKey: "dashboardLetzteDateienKarte") }
+    }
+
     /// Beim Anmelden im Hintergrund starten (Login-Item über SMAppService).
     /// Basiert auf der NUTZER-ABSICHT (Standard: an), nicht auf dem Live-
     /// Systemstatus – so ist die Einstellung auf jedem Rechner nach der
@@ -234,4 +266,6 @@ extension Notification.Name {
     static let dropAndAskEinstellungGeaendert = Notification.Name("de.studysync.dropAndAskEinstellungGeaendert")
     /// Timeline-Sichtbarkeit wurde umgeschaltet → offene Fach-Details anpassen.
     static let timelineAnzeigenGeaendert = Notification.Name("de.studysync.timelineAnzeigenGeaendert")
+    /// Dashboard-Karten wurden umgeschaltet → Dashboard neu aufbauen.
+    static let dashboardEinstellungGeaendert = Notification.Name("de.studysync.dashboardEinstellungGeaendert")
 }

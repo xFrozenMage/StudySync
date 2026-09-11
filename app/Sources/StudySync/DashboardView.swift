@@ -11,10 +11,32 @@ struct DashboardDatei: Identifiable {
     var id: String { "\(fachName)/\(name)" }
 }
 
+/// Reine Daten einer extrahierten Abgabefrist für die Dashboard-Karte.
+struct DashboardTermin: Identifiable {
+    let fachName: String
+    let datum: Date
+    let titel: String
+    let hinweis: String?
+
+    var id: String { "\(fachName)/\(titel)" }
+}
+
+/// Die wählbaren Dashboard-Bereiche (Einstellungen → Dashboard).
+enum DashboardKartenArt: String, CaseIterable, Identifiable {
+    case sync = "sync"
+    case autoSync = "autoSync"
+    case statistik = "statistik"
+    case abgaben = "abgaben"
+    case letzteDateien = "letzteDateien"
+
+    var id: String { rawValue }
+}
+
 /// Startseite der App: Willkommen, Sync-Status, nächster Auto-Sync und die
 /// fünf zuletzt heruntergeladenen bzw. aktualisierten Dateien aller Fächer.
 struct DashboardView: View {
     @EnvironmentObject var model: AppModel
+    @State private var kartenVersion = UUID()
 
     fileprivate static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -38,20 +60,46 @@ struct DashboardView: View {
         return form.localizedString(for: seit, relativeTo: Date())
     }
 
+    /// Welche Karten laut Einstellungen gezeigt werden (Reihenfolge fest).
+    private var kartenReihenfolge: [DashboardKartenArt] {
+        [
+            AppEinstellungen.dashboardSyncKarte ? .sync : nil,
+            AppEinstellungen.dashboardAutoSyncKarte ? .autoSync : nil,
+            AppEinstellungen.dashboardStatistikKarte ? .statistik : nil,
+            AppEinstellungen.dashboardAbgabenKarte ? .abgaben : nil,
+        ].compactMap { $0 }
+    }
+
+    private var zeigeLetzteDateien: Bool { AppEinstellungen.dashboardLetzteDateienKarte }
+
+    /// Nur die noch ausstehenden (heute oder später fälligen) Fristen, baldige zuerst.
+    private var kommendeTermine: [DashboardTermin] {
+        let heute = Calendar.autoupdatingCurrent.startOfDay(for: Date())
+        return model.dashboardTermine
+            .filter { $0.datum >= heute }
+            .sorted { $0.datum < $1.datum }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], alignment: .leading, spacing: 16) {
-                    syncKarte
-                    autoSyncKarte
-                    statistikKarte
+                    ForEach(kartenReihenfolge) { karte in
+                        kartenInhalt(karte)
+                    }
                 }
-                letzteDateien
+                if zeigeLetzteDateien {
+                    letzteDateien
+                }
             }
+            .id(kartenVersion)
             .padding(20)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onReceive(NotificationCenter.default.publisher(for: .dashboardEinstellungGeaendert)) { _ in
+            kartenVersion = UUID()
+        }
     }
 
     private var header: some View {
@@ -62,7 +110,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Willkommen bei StudySync")
                     .font(.title.bold())
-                Text("Alle deine Unterlagen und Abgabefristen auf einen Blick.")
+                Text("Alle deine Unterlagen und den Sync-Status auf einen Blick.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -71,6 +119,17 @@ struct DashboardView: View {
     }
 
     // MARK: - Karten
+
+    /// Baut die Karte zum gewählten Typ (Reihenfolge fest aus `kartenReihenfolge`).
+    private func kartenInhalt(_ karte: DashboardKartenArt) -> AnyView {
+        switch karte {
+        case .sync: return AnyView(syncKarte)
+        case .autoSync: return AnyView(autoSyncKarte)
+        case .statistik: return AnyView(statistikKarte)
+        case .abgaben: return AnyView(abgabenKarte)
+        case .letzteDateien: return AnyView(EmptyView())
+        }
+    }
 
     private var syncKarte: some View {
         DashboardKarte(icon: "arrow.triangle.2.circlepath", titel: "Letzter Sync", tint: .blue) {
@@ -114,6 +173,26 @@ struct DashboardView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
+        }
+    }
+
+    private var abgabenKarte: some View {
+        DashboardKarte(icon: "calendar.badge.exclamationmark", titel: "Nächste Abgabefristen", tint: .purple) {
+            let termine = kommendeTermine
+            if termine.isEmpty {
+                Text("Keine anstehenden Abgabefristen.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(termine.prefix(8).enumerated()), id: \.element.id) { index, termin in
+                        TerminZeile(termin: termin)
+                        if index < min(termine.count, 8) - 1 {
+                            Divider()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -168,6 +247,50 @@ struct DashboardView: View {
         if let _ = letzterSync { return "Erfolgreich" }
         if model.syncRunning { return "Läuft" }
         return "Noch nie gesynct"
+    }
+}
+
+private struct TerminZeile: View {
+    let termin: DashboardTermin
+
+    private static let datumFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "dd.MM.yyyy"
+        return f
+    }()
+
+    private var datumText: String {
+        let heute = Calendar.autoupdatingCurrent.startOfDay(for: Date())
+        if Calendar.autoupdatingCurrent.isDate(termin.datum, inSameDayAs: heute) {
+            return "heute"
+        }
+        return TerminZeile.datumFormatter.string(from: termin.datum)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(termin.titel)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(termin.fachName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let hinweis = termin.hinweis {
+                    Text(hinweis)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            Text(datumText)
+                .font(.callout.bold())
+                .foregroundStyle(datumText == "heute" ? Color.orange : Color.primary)
+                .fixedSize()
+        }
+        .padding(.vertical, 6)
     }
 }
 
