@@ -709,11 +709,12 @@ private struct TimelineDateiKarte: View {
     let onDateiDiff: (TimelineDatei) -> Void
 
     @State private var thumbnail: NSImage? = nil
+    @State private var isHovered = false
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color(nsColor: .controlBackgroundColor)
+                Rectangle().fill(.regularMaterial)
                 if let thumbnail = thumbnail {
                     Image(nsImage: thumbnail)
                         .resizable()
@@ -723,7 +724,8 @@ private struct TimelineDateiKarte: View {
                         .resizable()
                         .scaledToFit()
                         .frame(width: 32, height: 32)
-                        .foregroundStyle(farbe.gradient)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(farbe)
                 }
             }
             .frame(height: 95)
@@ -749,14 +751,14 @@ private struct TimelineDateiKarte: View {
         .frame(width: 90, height: 135)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(Color(nsColor: .windowBackgroundColor))
-                .shadow(color: .black.opacity(isFocused ? 0.4 : 0.15),
-                        radius: isFocused ? 12 : 5,
-                        x: 0, y: isFocused ? 8 : 2)
+                .fill(.regularMaterial)
+                .shadow(color: .black.opacity(isFocused ? 0.35 : 0.18),
+                        radius: isFocused ? 14 : 6,
+                        x: 0, y: isFocused ? 8 : 3)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                .stroke(.white.opacity(0.25), lineWidth: 1)
         )
         .overlay(alignment: .topTrailing) {
             if datei.aktualisiert {
@@ -781,7 +783,13 @@ private struct TimelineDateiKarte: View {
                 .help("Datei wurde aktualisiert – Klick: Änderungen anzeigen")
             }
         }
-        .scaleEffect(isFocused ? 1.25 : 1.0, anchor: .bottom)
+        .scaleEffect(isFocused ? 1.25 : (isHovered ? 1.08 : 1.0), anchor: .bottom)
+        .onHover { hover in
+            withAnimation(.easeOut(duration: 0.18)) {
+                isHovered = hover
+            }
+        }
+        .zIndex(isHovered || isFocused ? 1 : 0)
         .onDrag { NSItemProvider(object: datei.url as NSURL) }
         .onTapGesture {
             NSWorkspace.shared.open(datei.url)
