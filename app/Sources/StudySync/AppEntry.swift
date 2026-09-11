@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func baueHauptfenster() {
         let fenster = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -104,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         fenster.center()
         fenster.isReleasedWhenClosed = false
         fenster.delegate = self
+        fenster.titlebarAppearsTransparent = true
+        fenster.titleVisibility = .hidden
         fenster.toolbar = NSToolbar(identifier: "HauptfensterToolbar")
         fenster.toolbarStyle = .unified
         let host = NSHostingController(rootView: FachListeView().environmentObject(model))
