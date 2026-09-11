@@ -3,6 +3,9 @@ import SwiftUI
 
 extension Notification.Name {
     static let statistikFensterOeffnen = Notification.Name("de.studysync.statistikFensterOeffnen")
+    /// Wird nach jeder Zähler-Änderung bzw. dem Zurücksetzen gepostet,
+    /// damit z. B. die Dashboard-Karte live mitziehen kann.
+    static let statistikGeaendert = Notification.Name("de.studysync.statistikGeaendert")
 }
 
 /// Persistenz der Statistik-Zähler (UserDefaults, Bundle-Domain).
@@ -40,13 +43,23 @@ enum AppStatistiken {
         defaults.set(defaults.integer(forKey: key) + 1, forKey: key)
     }
 
-    static func pdfGeladen() { inkrementiere(kGeladen) }
-    static func pdfAktualisiert() { inkrementiere(kAktualisiert) }
+    static func pdfGeladen() {
+        inkrementiere(kGeladen)
+        NotificationCenter.default.post(name: .statistikGeaendert, object: nil)
+    }
+    static func pdfAktualisiert() {
+        inkrementiere(kAktualisiert)
+        NotificationCenter.default.post(name: .statistikGeaendert, object: nil)
+    }
     static func syncErfolgreich() {
         inkrementiere(kSyncOk)
         letzterSync = Date()
+        NotificationCenter.default.post(name: .statistikGeaendert, object: nil)
     }
-    static func syncFehlgeschlagen() { inkrementiere(kSyncFehler) }
+    static func syncFehlgeschlagen() {
+        inkrementiere(kSyncFehler)
+        NotificationCenter.default.post(name: .statistikGeaendert, object: nil)
+    }
 
     /// Setzt alle Zähler zurück und startet die Zählung von vorne.
     static func zuruecksetzen() {
@@ -54,6 +67,7 @@ enum AppStatistiken {
             defaults.removeObject(forKey: key)
         }
         seit = Date()
+        NotificationCenter.default.post(name: .statistikGeaendert, object: nil)
     }
 }
 

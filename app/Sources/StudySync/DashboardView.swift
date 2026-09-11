@@ -95,6 +95,9 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .dashboardEinstellungGeaendert)) { _ in
             kartenVersion = UUID()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .statistikGeaendert)) { _ in
+            kartenVersion = UUID()
+        }
     }
 
     private var header: some View {
