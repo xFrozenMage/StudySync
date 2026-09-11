@@ -178,7 +178,9 @@ struct FachDetailView: View {
                 }
             }
         }
-        .padding(20)
+        .padding(.top, 0)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 20)
         .background {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea(edges: .top)
