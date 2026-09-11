@@ -60,12 +60,12 @@ struct DashboardView: View {
         return form.localizedString(for: seit, relativeTo: Date())
     }
 
-    /// Welche Karten laut Einstellungen gezeigt werden (Reihenfolge fest).
-    private var kartenReihenfolge: [DashboardKartenArt] {
+    /// Welche Info-Karten (Sync, Auto-Sync, Abgaben) laut Einstellungen gezeigt
+    /// werden – alle gleich breit in einer Reihe (Reihenfolge fest).
+    private var infoKarten: [DashboardKartenArt] {
         [
             AppEinstellungen.dashboardSyncKarte ? .sync : nil,
             AppEinstellungen.dashboardAutoSyncKarte ? .autoSync : nil,
-            AppEinstellungen.dashboardStatistikKarte ? .statistik : nil,
             AppEinstellungen.dashboardAbgabenKarte ? .abgaben : nil,
         ].compactMap { $0 }
     }
@@ -82,19 +82,27 @@ struct DashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 header
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], alignment: .leading, spacing: 16) {
-                    ForEach(kartenReihenfolge) { karte in
-                        kartenInhalt(karte)
+                if !infoKarten.isEmpty {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(infoKarten) { karte in
+                            kartenInhalt(karte)
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
                     }
+                }
+                if AppEinstellungen.dashboardStatistikKarte {
+                    statistikKarte
                 }
                 if zeigeLetzteDateien {
                     letzteDateien
                 }
             }
             .id(kartenVersion)
-            .padding(20)
+            .padding(.top, 0)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 20)
         }
         .background {
             Color(nsColor: .windowBackgroundColor)
@@ -106,24 +114,19 @@ struct DashboardView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "tray.full.fill")
-                .font(.system(size: 30))
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Willkommen bei StudySync")
-                    .font(.title.bold())
-                Text("Alle deine Unterlagen und den Sync-Status auf einen Blick.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Übersicht")
+                .font(.largeTitle.bold())
+            Text("Sync-Status, anstehende Fristen und deine neuesten Dateien.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
         .padding(.bottom, 4)
     }
 
     // MARK: - Karten
 
-    /// Baut die Karte zum gewählten Typ (Reihenfolge fest aus `kartenReihenfolge`).
+    /// Baut die Karte zum gewählten Typ (nur Info-Karten aus `infoKarten`).
     private func kartenInhalt(_ karte: DashboardKartenArt) -> AnyView {
         switch karte {
         case .sync: return AnyView(syncKarte)
@@ -165,8 +168,8 @@ struct DashboardView: View {
     }
 
     private var statistikKarte: some View {
-        DashboardKarte(icon: "chart.bar.fill", titel: "Statistik", tint: .green) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], alignment: .leading, spacing: 8) {
+        DashboardKarte(icon: "chart.bar", titel: "Statistik", tint: .green) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], alignment: .leading, spacing: 14) {
                 statistikEintrag("Geladen", wert: AppStatistiken.pdfsGeladen)
                 statistikEintrag("Aktualisiert", wert: AppStatistiken.pdfsAktualisiert)
                 statistikEintrag("Syncs OK", wert: AppStatistiken.syncsErfolgreich)
@@ -175,7 +178,7 @@ struct DashboardView: View {
             Text("Zählung begann \(zeitText).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.top, 4)
+                .padding(.top, 6)
         }
     }
 
@@ -191,7 +194,7 @@ struct DashboardView: View {
                     ForEach(Array(termine.prefix(8).enumerated()), id: \.element.id) { index, termin in
                         TerminZeile(termin: termin)
                         if index < min(termine.count, 8) - 1 {
-                            Divider()
+                            Divider().padding(.leading, 40)
                         }
                     }
                 }
@@ -211,11 +214,12 @@ struct DashboardView: View {
                     ForEach(Array(dateien.enumerated()), id: \.element.id) { index, datei in
                         DateiZeile(datei: datei)
                         if index < dateien.count - 1 {
-                            Divider()
+                            Divider().padding(.leading, 40)
                         }
                     }
                 }
                 .background(KarteHintergrund())
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
                 ContentUnavailableView(
                     "Noch keine Dateien",
@@ -227,11 +231,12 @@ struct DashboardView: View {
     }
 
     private func statistikEintrag(_ label: String, wert: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("\(wert)")
-                .font(.title3.bold())
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .monospacedDigit()
             Text(label)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
     }
@@ -255,6 +260,7 @@ struct DashboardView: View {
 
 private struct TerminZeile: View {
     let termin: DashboardTermin
+    @State private var hovered = false
 
     private static let datumFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -294,17 +300,26 @@ private struct TerminZeile: View {
                 .fixedSize()
         }
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .background {
+            if hovered {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            }
+        }
     }
 }
 
 private struct DateiZeile: View {
     let datei: DashboardDatei
+    @State private var hovered = false
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: datei.icon)
                 .font(.title3)
-                .foregroundStyle(.tint)
+                .foregroundStyle(.secondary)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(datei.name)
@@ -322,6 +337,14 @@ private struct DateiZeile: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .background {
+            if hovered {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            }
+        }
     }
 }
 
@@ -342,6 +365,8 @@ private struct DashboardKarte<Inhalt: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.body)
                     .foregroundStyle(tint)
                 Text(titel)
                     .font(.headline)
@@ -349,6 +374,7 @@ private struct DashboardKarte<Inhalt: View>: View {
             inhalt()
         }
         .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(KarteHintergrund())
     }
 }
@@ -357,9 +383,6 @@ private struct KarteHintergrund: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(Color(nsColor: .controlBackgroundColor))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
-            )
+            .shadow(color: .black.opacity(0.12), radius: 5, x: 0, y: 2)
     }
 }
