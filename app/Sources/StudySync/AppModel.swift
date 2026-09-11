@@ -566,17 +566,17 @@ final class AppModel: ObservableObject {
                 return
             }
             letzteFehlerBenachrichtigung = Date()
-            if AppEinstellungen.benachrichtigeSyncFehler {
-                let lesbar = letzteFehlerZeile ?? String(fehler.split(whereSeparator: \.isNewline).first.map(String.init) ?? fehler)
-                var body = "\(name)\n\(lesbar)"
-                // Health-Check: Ohne Auto-Login und mit Session-Problem proaktiv
-                // sagen, dass einmal eingeloggt werden muss – statt dass der
-                // nächste Auto-Sync leise weiter scheitert.
-                if istSessionProblem(lesbar) && !AppEinstellungen.autoLoginAktiv {
-                    body += "\nSession abgelaufen – bitte einmal im Browser einloggen (run.py login)."
-                }
-                Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: body)
+            // „Sync fehlgeschlagen“ ist bewusst nicht abschaltbar – die Meldung
+            // soll immer kommen.
+            let lesbar = letzteFehlerZeile ?? String(fehler.split(whereSeparator: \.isNewline).first.map(String.init) ?? fehler)
+            var body = "\(name)\n\(lesbar)"
+            // Health-Check: Ohne Auto-Login und mit Session-Problem proaktiv
+            // sagen, dass einmal eingeloggt werden muss – statt dass der
+            // nächste Auto-Sync leise weiter scheitert.
+            if istSessionProblem(lesbar) && !AppEinstellungen.autoLoginAktiv {
+                body += "\nSession abgelaufen – bitte einmal im Browser einloggen (run.py login)."
             }
+            Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: body)
         } else if AppEinstellungen.benachrichtigeSyncAbgeschlossen {
             let zusammenfassung = syncZusammenfassung()
             let body = zusammenfassung.isEmpty ? name : "\(name)\n\(zusammenfassung)"
@@ -653,7 +653,6 @@ final class AppModel: ObservableObject {
     }
 
     private func benachrichtigeAutoLoginProblem() {
-        guard AppEinstellungen.benachrichtigeSyncFehler else { return }
         Benachrichtigung.senden(
             titel: "Auto-Login fehlgeschlagen",
             body: "Das Passwort konnte mehrfach nicht aus dem Schlüsselbund gelesen werden. Bitte in den Einstellungen erneut speichern."

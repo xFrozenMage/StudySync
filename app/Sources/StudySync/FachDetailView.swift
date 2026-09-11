@@ -47,6 +47,7 @@ struct FachDetailView: View {
     @State private var zeigeEntfernenDialog = false
     @State private var planSpeicherTimer: Timer?
     @State private var timelineWochen: [TimelineWoche] = []
+    @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
     @State private var vorlageGespeichert = false
     @State private var vorlageTimer: Timer?
 
@@ -188,10 +189,12 @@ struct FachDetailView: View {
                                 }
                             }
                         }
-                        abschnitt("Semester-Historie") {
-                            TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
+                        if timelineSichtbar {
+                            abschnitt("Semester-Historie") {
+                                TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
+                            }
+                            .id("semester-historie")
                         }
-                        .id("semester-historie")
                     }
                     .padding(20)
                 }
@@ -241,6 +244,12 @@ struct FachDetailView: View {
             vorlageTimer?.invalidate()
             vorlageTimer = nil
             speichern()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .timelineAnzeigenGeaendert)) { _ in
+            timelineSichtbar = AppEinstellungen.timelineAnzeigen
+            if timelineSichtbar {
+                ladeTimeline()
+            }
         }
     }
 

@@ -144,7 +144,8 @@ final class AppUpdate {
         UpdateStatus.loeschen()
         let erfolgreich = status.status == "ok"
         Benachrichtigung.logg("Update-Status beim Start: \(status.status) – \(status.meldung)")
-        guard AppEinstellungen.benachrichtigeAppUpdates else { return }
+        // „App-Update-Meldungen“ sind bewusst nicht abschaltbar – Installations-
+        // und Fehlerstatus sollen immer gemeldet werden.
         Benachrichtigung.senden(
             titel: erfolgreich ? "Update installiert" : "Update fehlgeschlagen",
             body: status.meldung

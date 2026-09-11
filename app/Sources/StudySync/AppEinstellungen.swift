@@ -26,15 +26,10 @@ enum AppEinstellungen {
     /// Einzelne Notification-Typen, die der Nutzer wahlweise abschalten kann.
     /// Standard ist jeweils TRUE (alles empfohlen aktiv).
     /// „Sync abgeschlossen“, wenn ein Sync fehlerfrei durchlief.
+    /// („Sync fehlgeschlagen“ ist bewusst nicht abschaltbar.)
     static var benachrichtigeSyncAbgeschlossen: Bool {
         get { defaults.object(forKey: "benachrichtigeSyncAbgeschlossen") == nil ? true : defaults.bool(forKey: "benachrichtigeSyncAbgeschlossen") }
         set { defaults.set(newValue, forKey: "benachrichtigeSyncAbgeschlossen") }
-    }
-
-    /// „Sync fehlgeschlagen“, wenn ein Sync abbrach (mit eigener Rate-Limit-Pause).
-    static var benachrichtigeSyncFehler: Bool {
-        get { defaults.object(forKey: "benachrichtigeSyncFehler") == nil ? true : defaults.bool(forKey: "benachrichtigeSyncFehler") }
-        set { defaults.set(newValue, forKey: "benachrichtigeSyncFehler") }
     }
 
     /// „<Blatt> aktualisiert“ (Silent Update: Dozent hat Datei ersetzt).
@@ -43,16 +38,23 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "benachrichtigeBlattAktualisiert") }
     }
 
-    /// App-Update-Meldungen (Update installiert / fehlgeschlagen / läuft).
-    static var benachrichtigeAppUpdates: Bool {
-        get { defaults.object(forKey: "benachrichtigeAppUpdates") == nil ? true : defaults.bool(forKey: "benachrichtigeAppUpdates") }
-        set { defaults.set(newValue, forKey: "benachrichtigeAppUpdates") }
-    }
-
     /// Automatischer Sync (Vortag-Plan) verwenden.
     static var autoSyncAktiv: Bool {
         get { defaults.object(forKey: "autoSyncAktiv") == nil ? true : defaults.bool(forKey: "autoSyncAktiv") }
         set { defaults.set(newValue, forKey: "autoSyncAktiv") }
+    }
+
+    /// „Drop & Ask“: Dateien aufs Menüleisten-Icon ziehen, um sie einem Fach
+    /// zuzuordnen. Standard: an (wirkt nur, solange ein Status-Item existiert).
+    static var dropAndAskAktiv: Bool {
+        get { defaults.object(forKey: "dropAndAskAktiv") == nil ? true : defaults.bool(forKey: "dropAndAskAktiv") }
+        set { defaults.set(newValue, forKey: "dropAndAskAktiv") }
+    }
+
+    /// Semester-Zeitstrahl (Timeline) in den Fach-Details anzeigen.
+    static var timelineAnzeigen: Bool {
+        get { defaults.object(forKey: "timelineAnzeigen") == nil ? true : defaults.bool(forKey: "timelineAnzeigen") }
+        set { defaults.set(newValue, forKey: "timelineAnzeigen") }
     }
 
     /// Beim Anmelden im Hintergrund starten (Login-Item über SMAppService).
@@ -228,4 +230,8 @@ extension Notification.Name {
     static let updateStatusGeaendert = Notification.Name("de.studysync.updateStatusGeaendert")
     /// Seitenleisten-Breite in den Einstellungen geändert → offene Fenster anpassen.
     static let seitenleistenBreiteGeaendert = Notification.Name("de.studysync.seitenleistenBreiteGeaendert")
+    /// Drop & Ask wurde ein-/ausgeschaltet → Status-Item-Ziel registrieren/abmelden.
+    static let dropAndAskEinstellungGeaendert = Notification.Name("de.studysync.dropAndAskEinstellungGeaendert")
+    /// Timeline-Sichtbarkeit wurde umgeschaltet → offene Fach-Details anpassen.
+    static let timelineAnzeigenGeaendert = Notification.Name("de.studysync.timelineAnzeigenGeaendert")
 }

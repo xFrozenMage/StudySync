@@ -4,7 +4,7 @@ import SwiftUI
 import UserNotifications
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSWindowDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSWindowDelegate, NSMenuDelegate, NSPopoverDelegate {
     let model: AppModel
 
     private var statusItem: NSStatusItem?
@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var dropFlow: DropFlowModel?
     private var dropPopover: NSPopover?
     private var dropWatchdog: Timer?
+    private weak var dropOverlay: DropZielView?
 
     override init() {
         model = AppModel()
@@ -56,6 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .dropAppOeffnen, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.appOeffnen()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .dropAndAskEinstellungGeaendert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.aktualisiereDropEinstellung()
             }
         }
         NotificationCenter.default.addObserver(forName: .updateStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
@@ -234,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 guard let button else { return }
                 self?.oeffneDropPopover(button: button)
             }
+            dropOverlay = overlay
             button.addSubview(overlay)
         }
 
@@ -257,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         item.menu = menue
         statusItem = item
         aktualisiereStatus()
+        aktualisiereDropEinstellung()
     }
 
     private func menueEintrag(_ sel: Selector, titel: String, taste: String) -> NSMenuItem {
@@ -267,20 +275,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: - Drop & Ask (Popover)
 
+    /// Registriert/abmeldet das Drag-Ziel am Menüleisten-Icon, je nachdem ob
+    /// die Funktion in den Einstellungen aktiv ist. Beim Ausschalten wird ein
+    /// offenes Popover sofort geschlossen.
+    private func aktualisiereDropEinstellung() {
+        if AppEinstellungen.dropAndAskAktiv {
+            dropOverlay?.registerForDraggedTypes([.fileURL])
+        } else {
+            dropOverlay?.unregisterDraggedTypes()
+            schliesseDropPopover()
+        }
+    }
+
     /// Öffnet beim Eintreten eines Datei-Drags das Popover mit der Fachauswahl.
     private func oeffneDropPopover(button: NSView) {
-        guard dropPopover == nil, let flow = dropFlow else { return }
+        guard AppEinstellungen.dropAndAskAktiv,
+              dropPopover == nil, let flow = dropFlow else { return }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self // Teilt der App mit, wenn der Nutzer danebenklickt
+
         let host = NSHostingController(rootView: DropPopoverView(dropdown: flow).environmentObject(model))
-        // Die Popover-Fläche selbst ist ebenfalls ein Drag-Ziel: Sie hält die
-        // Drag-Aktivität am Leben, damit der Watchdog das Popover nicht schließt,
-        // während die Datei über der Kachel-Liste schwebt.
-        let ziel = DropZielView(frame: NSRect(x: 0, y: 0, width: 270, height: 220))
-        ziel.flow = flow
-        host.view = ziel
         popover.contentViewController = host
+
         flow.schliessen = { [weak self] in
             self?.schliesseDropPopover()
         }
@@ -296,6 +314,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         dropFlow?.reset()
     }
 
+    /// Wird von macOS aufgerufen, wenn das Popover geschlossen wird – auch
+    /// durch einen Klick daneben (behavior = .transient). So merkt sich die
+    /// App das Schließen und lässt beim nächsten Drag wieder öffnen.
+    func popoverDidClose(_ notification: Notification) {
+        guard let pop = notification.object as? NSPopover, pop === dropPopover else { return }
+        dropPopover = nil
+        beendeWatchdog()
+        dropFlow?.reset()
+    }
+
     /// Schließt das Popover automatisch, wenn ein angefangener Datei-Drag
     /// nicht (mehr) über Icon schwebt und der Nutzer auf dem Schreibtisch
     /// abgebrochen hat – aber nur in der Fachauswahl (Zustand B–D laufen
@@ -305,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         beendeWatchdog()
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self, let popover = self.dropPopover, let flow = self.dropFlow else { return }
-            if popover.isShown && flow.zeigtFachAuswahl && Date().timeIntervalSince(flow.dropAktivitaet) > 2.5 {
+            if popover.isShown && flow.zeigtFachAuswahl && Date().timeIntervalSince(flow.dropAktivitaet) > 4.0 {
                 self.schliesseDropPopover()
             }
         }
@@ -510,12 +538,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         alert.addButton(withTitle: "Jetzt aktualisieren")
         alert.addButton(withTitle: "Abbrechen")
         if alert.runModal() == .alertFirstButtonReturn {
-            if AppEinstellungen.benachrichtigeAppUpdates {
-                Benachrichtigung.senden(
-                    titel: "Update läuft",
-                    body: "StudySync wird aktualisiert und neu gestartet …"
-                )
-            }
+            // „Update läuft“ ist bewusst nicht abschaltbar – der Nutzer soll immer
+            // sehen, dass die App im Hintergrund aktualisiert wird.
+            Benachrichtigung.senden(
+                titel: "Update läuft",
+                body: "StudySync wird aktualisiert und neu gestartet …"
+            )
             AppUpdate.shared.ladeHerunterUndStarteNeu()
         }
     }

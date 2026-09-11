@@ -66,7 +66,6 @@ final class DropFlowModel: ObservableObject {
     }
 
     @Published var zustand: DropZustand = .auswahlFach
-    @Published var countdown: Double = 3
     /// letzte Drag-Aktivität (für den Autoschluss-Watchdog).
     @Published var dropAktivitaet = Date()
 
@@ -81,7 +80,6 @@ final class DropFlowModel: ObservableObject {
         return false
     }
 
-    private var countdownTask: Task<Void, Never>?
     private var ausfuehrungTask: Task<Void, Never>?
 
     init(engine: EngineClient) {
@@ -112,7 +110,6 @@ final class DropFlowModel: ObservableObject {
     // MARK: A -> B
 
     func fachGewaehlt(_ fach: Fach, url: URL) {
-        countdownTask?.cancel()
         ausfuehrungTask?.cancel()
         zustand = .analysiere(url)
         Task { [weak self] in
@@ -146,34 +143,12 @@ final class DropFlowModel: ObservableObject {
             zielPfad: obj["pfad"] as? String ?? "",
             dateiName: obj["datei"] as? String ?? url.lastPathComponent
         )
-        starteCountdown()
         zustand = .bestaetigen(vorschlag, url, fach: fach)
-    }
-
-    // MARK: C (Countdown)
-
-    private func starteCountdown() {
-        countdownTask?.cancel()
-        countdown = 3
-        countdownTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                guard let self, !Task.isCancelled else { return }
-                self.countdown = max(0, self.countdown - 0.1)
-                if self.countdown <= 0 {
-                    if case .bestaetigen(let vorschlag, let url, let fach) = self.zustand {
-                        self.waehleZiel(vorschlag.kategorie, url: url, fach: fach)
-                    }
-                    return
-                }
-            }
-        }
     }
 
     // MARK: C -> D
 
     func waehleZiel(_ kategorie: String, url: URL, fach: Fach) {
-        countdownTask?.cancel()
         zustand = .ausfuehren(kategorie: kategorie, url: url, fach: fach)
         ausfuehrungTask = Task { [weak self] in
             guard let self else { return }
@@ -214,9 +189,7 @@ final class DropFlowModel: ObservableObject {
     // MARK: Reset
 
     func reset() {
-        countdownTask?.cancel()
         ausfuehrungTask?.cancel()
-        countdown = 3
         zustand = .auswahlFach
     }
 
@@ -234,6 +207,9 @@ final class DropFlowModel: ObservableObject {
 struct DropPopoverView: View {
     @ObservedObject var dropdown: DropFlowModel
     @EnvironmentObject var model: AppModel
+
+    /// Fach, über dessen Kachel die Datei gerade schwebt (Hover-Highlight).
+    @State private var hoveredFachId: Int?
 
     var body: some View {
         Group {
@@ -281,8 +257,18 @@ struct DropPopoverView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(Array(model.faecher.enumerated()), id: \.element.id) { index, fach in
-                        fachKachel(fach, farbe: farbeFuerIndex(index))
-                            .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
+                        fachKachel(fach, farbe: farbeFuerIndex(index), isHovered: hoveredFachId == fach.id)
+                            .onDrop(of: [.fileURL], isTargeted: Binding(
+                                get: { hoveredFachId == fach.id },
+                                set: { inFrame in
+                                    if inFrame {
+                                        hoveredFachId = fach.id
+                                        dropdown.dragGesehen()
+                                    } else if hoveredFachId == fach.id {
+                                        hoveredFachId = nil
+                                    }
+                                }
+                            )) { providers in
                                 guard let provider = providers.first else { return false }
                                 provider.loadObject(ofClass: URL.self) { url, _ in
                                     guard let url else { return }
@@ -305,25 +291,37 @@ struct DropPopoverView: View {
         return palette[index % palette.count]
     }
 
-    private func fachKachel(_ fach: Fach, farbe: Color) -> some View {
+    private func farbeFuerKategorie(_ kategorie: String) -> Color {
+        switch kategorie {
+        case "folie": return .blue
+        case "uebung": return .green
+        default: return .indigo
+        }
+    }
+
+    private func fachKachel(_ fach: Fach, farbe: Color, isHovered: Bool) -> some View {
         VStack(spacing: 6) {
             Image(systemName: "folder.fill")
                 .font(.system(size: 15))
                 .foregroundStyle(farbe)
+                .scaleEffect(isHovered ? 1.15 : 1.0)
             Text(fach.name)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 11, weight: isHovered ? .bold : .medium))
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
+        .scaleEffect(isHovered ? 1.06 : 1.0)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(.regularMaterial)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(.white.opacity(0.2), lineWidth: 1)
+                        .stroke(isHovered ? farbe : Color.white.opacity(0.2), lineWidth: isHovered ? 2.5 : 1)
                 )
+                .shadow(color: farbe.opacity(isHovered ? 0.5 : 0), radius: isHovered ? 9 : 0)
         )
+        .animation(.easeOut(duration: 0.15), value: isHovered)
     }
 
     // MARK: Zustand B – Analysiere
@@ -347,7 +345,8 @@ struct DropPopoverView: View {
     // MARK: Zustand C – Bestätigen (Kernstück)
 
     private func bestaetigenView(vorschlag: DropVorschlag, url: URL, fach: Fach) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let zielFarbe = farbeFuerKategorie(vorschlag.kategorie)
+        return VStack(alignment: .leading, spacing: 10) {
             Text(url.lastPathComponent)
                 .font(.subheadline)
                 .lineLimit(1)
@@ -364,6 +363,13 @@ struct DropPopoverView: View {
                     .padding(.vertical, 10)
             }
             .buttonStyle(.borderedProminent)
+            // Leichte Umrandung in der Kategorie-Farbe: kennzeichnet den
+            // automatisch erkannten Zielordner (ohne den Button zu füllen).
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(zielFarbe.opacity(0.7), lineWidth: 1.5)
+                    .padding(1)
+            )
 
             HStack(spacing: 8) {
                 ForEach(vorschlag.alternativen, id: \.self) { alt in
@@ -379,11 +385,6 @@ struct DropPopoverView: View {
                 }
                 .font(.caption)
             }
-
-            ProgressView(value: dropdown.countdown, total: 3)
-                .progressViewStyle(.linear)
-                .frame(height: 4)
-                .animation(.linear(duration: 0.1), value: dropdown.countdown)
         }
         .padding(.vertical, 4)
     }

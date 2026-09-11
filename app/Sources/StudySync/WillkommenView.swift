@@ -44,6 +44,17 @@ struct WillkommenView: View {
                 }
 
                 abschnitt(
+                    icon: "paperclip",
+                    titel: "Drag & Drop aufs Menüleisten-Icon",
+                    text: "Ziehe eine heruntergeladene Datei (z.B. „Blatt 3.pdf“) direkt auf das StudySync-Icon oben rechts – ein kleines Fenster fragt dich, welchem Fach und welcher Woche du die Datei zuordnen willst. So landen Dateien sofort sortiert im richtigen Ordner, ohne dass sie durch die ganzen Fächer wandern."
+                ) {
+                    SettingsLink {
+                        Label("In den Einstellungen anpassen", systemImage: "gearshape")
+                    }
+                    .controlSize(.small)
+                }
+
+                abschnitt(
                     icon: "menubar.rectangle",
                     titel: "Die App läuft im Hintergrund",
                     text: "Über das Symbol in der Menüleiste erreichst du „App öffnen“, den Sync-Status und „Beenden“. Fächer und Abgabetermine fügst du im Hauptfenster hinzu."

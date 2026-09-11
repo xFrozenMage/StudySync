@@ -23,9 +23,7 @@ struct EinstellungenView: View {
     @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
     @State private var benachrichtigeSyncAbgeschlossen = AppEinstellungen.benachrichtigeSyncAbgeschlossen
-    @State private var benachrichtigeSyncFehler = AppEinstellungen.benachrichtigeSyncFehler
     @State private var benachrichtigeBlattAktualisiert = AppEinstellungen.benachrichtigeBlattAktualisiert
-    @State private var benachrichtigeAppUpdates = AppEinstellungen.benachrichtigeAppUpdates
     @State private var autoSyncAktiv = AppEinstellungen.autoSyncAktiv
     @State private var beimAnmeldenStarten = AppEinstellungen.beimAnmeldenStarten
     @State private var autoLoginAktiv = AppEinstellungen.autoLoginAktiv
@@ -39,6 +37,8 @@ struct EinstellungenView: View {
     @State private var erinnerungsListen: [(id: String, titel: String)] = []
     @State private var erinnerungsListeId = AppEinstellungen.erinnerungenListeId ?? ""
     @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
+    @State private var dropAndAskAktiv = AppEinstellungen.dropAndAskAktiv
+    @State private var timelineAnzeigen = AppEinstellungen.timelineAnzeigen
 
     var body: some View {
         TabView {
@@ -75,6 +75,10 @@ struct EinstellungenView: View {
                     .onChange(of: benachrichtigungsTon) { AppEinstellungen.benachrichtigungsTon = $0 }
                 Toggle("Automatischer Sync (Vortags-Plan)", isOn: $autoSyncAktiv)
                     .onChange(of: autoSyncAktiv) { AppEinstellungen.autoSyncAktiv = $0 }
+                Toggle("Drop & Ask (Drag & Drop auf Menüleisten-Icon)", isOn: $dropAndAskAktiv)
+                    .onChange(of: dropAndAskAktiv) { AppEinstellungen.dropAndAskAktiv = $0; NotificationCenter.default.post(name: .dropAndAskEinstellungGeaendert, object: nil) }
+                Toggle("Semester-Zeitstrahl in Fächern anzeigen", isOn: $timelineAnzeigen)
+                    .onChange(of: timelineAnzeigen) { AppEinstellungen.timelineAnzeigen = $0; NotificationCenter.default.post(name: .timelineAnzeigenGeaendert, object: nil) }
                 LabeledContent("Fenster-Seitenleiste") {
                     HStack {
                         Slider(value: $seitenleistenBreite, in: 160...400, step: 8)
@@ -106,16 +110,12 @@ struct EinstellungenView: View {
                     .onChange(of: abgabenVorschlaege) { AppEinstellungen.abgabenVorschlaege = $0 }
                 Toggle("Sync abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
                     .onChange(of: benachrichtigeSyncAbgeschlossen) { AppEinstellungen.benachrichtigeSyncAbgeschlossen = $0 }
-                Toggle("Sync fehlgeschlagen", isOn: $benachrichtigeSyncFehler)
-                    .onChange(of: benachrichtigeSyncFehler) { AppEinstellungen.benachrichtigeSyncFehler = $0 }
                 Toggle("Blatt wurde aktualisiert", isOn: $benachrichtigeBlattAktualisiert)
                     .onChange(of: benachrichtigeBlattAktualisiert) { AppEinstellungen.benachrichtigeBlattAktualisiert = $0 }
-                Toggle("App-Update-Meldungen", isOn: $benachrichtigeAppUpdates)
-                    .onChange(of: benachrichtigeAppUpdates) { AppEinstellungen.benachrichtigeAppUpdates = $0 }
             } header: {
                 Text("Benachrichtigt werden")
             } footer: {
-                Text("Für jede Art von Meldung kannst du einzeln entscheiden, ob du benachrichtigt werden willst. „Blatt wurde aktualisiert“ meldet ersetzte Übungsblätter (Silent Updates), „App-Update-Meldungen“ meldet Installations- und Fehlerstatus des automatischen Updates.")
+                Text("„Blatt wurde aktualisiert“ meldet ersetzte Übungsblätter (Silent Updates). „Sync fehlgeschlagen“ und „App-Update-Meldungen“ sind bewusst immer an, damit du Fehler und Update-Status nie verpasst.")
             }
 
             Section {
