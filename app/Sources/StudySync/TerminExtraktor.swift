@@ -49,7 +49,10 @@ struct Abgabetermin: Identifiable, Equatable {
 /// später eine Modell-Stufe (z. B. Apple ExtractSchema auf macOS 26+) mit
 /// derselben Ausgabe eingehängt werden könnte.
 enum TerminExtraktor {
-    static let wochentage = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+    static let wochentage = [
+        "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag",
+        "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    ]
 
     /// Wörter vor/nach einem Fach-Stichwort, die als Kontext gezogen werden.
     /// 12 statt 5: Im akademischen Deutsch stehen oft Füllphrasen zwischen
@@ -124,11 +127,12 @@ enum TerminExtraktor {
     }
 
     /// Verhindert ausgedachte Termine: Die ganze-Blatt-KI läuft nur, wenn der Text
-    /// einen Frist-Hinweis (Abgabe/Frist/Deadline/Rückgabe/Abzugeben/bis …) enthält.
+    /// einen Frist-Hinweis (Abgabe/Frist/Deadline/Rückgabe/Abzugeben/bis … bzw.
+    /// englisch due/deadline/assignment/submission/homework) enthält.
     /// Eine bloße Datumsangabe reicht dafür NICHT – sonst erfindet das Modell etwa
     /// bei Präsenzaufgaben ("Woche vom 20.10.–27.10.2025") einen Abgabetermin.
     private static func kiIstSinnvoll(_ norm: String) -> Bool {
-        let muster = #"(?i)(abgabe|abgabetermin|abgabefrist|abgabe-frist|frist|deadline|rückgab|abzugeben|einzureichen|einwerfen|einwurf|briefkasten|bis\s+(?:zum?|am|den)?\s*(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|morgen|übermorgen)|bis\s*(?:zum?|am|den)?\s*\d{1,2}\.\s*\d{1,2}\.(?:\s*(?:20)\d{2})?)"#
+        let muster = #"(?i)(abgabe|abgabetermin|abgabefrist|abgabe-frist|frist|deadline|rückgab|abzugeben|einzureichen|einwerfen|einwurf|briefkasten|due|assignment|submission|homework|bis\s+(?:zum?|am|den)?\s*(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|morgen|übermorgen)|bis\s*(?:zum?|am|den)?\s*\d{1,2}\.\s*\d{1,2}\.(?:\s*(?:20)\d{2})?)"#
         guard let rx = try? NSRegularExpression(pattern: muster) else { return false }
         return rx.firstMatch(in: norm, range: NSRange(location: 0, length: (norm as NSString).length)) != nil
     }
@@ -488,6 +492,8 @@ enum TerminExtraktor {
         "januar": 1, "februar": 2, "maerz": 3, "märz": 3, "marz": 3,
         "april": 4, "mai": 5, "juni": 6, "juli": 7, "august": 8,
         "september": 9, "oktober": 10, "november": 11, "dezember": 12,
+        "january": 1, "february": 2, "march": 3, "may": 5, "june": 6,
+        "july": 7, "october": 10, "december": 12,
     ]
 
     private static func parseMonatsname(_ norm: String, quelle: String, blatt: Int?, woche: Int?) -> Abgabetermin? {

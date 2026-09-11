@@ -2,11 +2,14 @@ import SwiftUI
 
 struct FachListeView: View {
     @EnvironmentObject var model: AppModel
-    @State private var selection: Fach.ID?
+    @State private var selection: String?
     @State private var showHinzufuegen = false
 
+    private static let dashboardID = "__dashboard__"
+
     private var ausgewaehlt: Fach? {
-        faecher.first { $0.id == selection }
+        guard let selection, selection != Self.dashboardID, let id = Int(selection) else { return nil }
+        return faecher.first { $0.id == id }
     }
 
     private var faecher: [Fach] { model.faecher.sorted { $0.name < $1.name } }
@@ -15,6 +18,11 @@ struct FachListeView: View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 List(selection: $selection) {
+                    Section {
+                        Label("Übersicht", systemImage: "house.fill")
+                            .tag(Self.dashboardID)
+                    }
+
                     Section("Fächer") {
                         ForEach(faecher) { fach in
                             HStack {
@@ -26,7 +34,7 @@ struct FachListeView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .tag(fach.id)
+                            .tag(fach.id.description)
                         }
                         if faecher.isEmpty {
                             Text("Noch keine Fächer")
@@ -54,11 +62,7 @@ struct FachListeView: View {
                 FachDetailView(fach: fach)
                     .id(fach.id)
             } else {
-                ContentUnavailableView(
-                    "Kein Fach ausgewählt",
-                    systemImage: "book.closed",
-                    description: Text("Wähle links ein Fach aus oder füge eines hinzu.")
-                )
+                DashboardView()
             }
         }
         .navigationTitle("StudySync")
@@ -72,6 +76,11 @@ struct FachListeView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
+        }
+        .onAppear {
+            if selection == nil {
+                selection = Self.dashboardID
+            }
         }
     }
 }

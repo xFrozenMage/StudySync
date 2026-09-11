@@ -91,17 +91,24 @@ enum KiTerminExtraktor {
         Du liest den Anfang (Kopf) und das Ende eines Übungsblattes einer Universität \
         und suchst den Abgabetermin (wann der Übungszettel abgegeben werden muss).
 
+        Das Dokument kann auf Deutsch ODER auf Englisch sein – erkenne die Sprache am Text \
+        und suche entsprechend nach Frist-Hinweisen. Englische Hinweise sind z. B. \
+        "due", "deadline", "due date", "assignment", "submission", "hand in", \
+        "until", "by <Wochentag>".
+
         Es ist VOLLKOMMEN IN ORDNUNG, wenn der Zettel keinen Abgabetermin nennt – viele \
         Blätter haben keinen. In dem Fall lasse das Feld datum einfach leer; das ist eine \
         richtige Antwort und gehört nicht erfunden.
 
         Antworte ausschließlich mit den drei Feldern:
-        - datum: Abgabedatum exakt im Format TT.MM.JJJJ, sofern ein Datum im Text steht.
+        - datum: Abgabedatum exakt im Format TT.MM.JJJJ, sofern ein Datum im Text steht \
+          (auch ein englisches Datum wie "15 June 2026" oder "June 15, 2026" wird so umgerechnet).
         - uhrzeit: die Uhrzeit, falls im Text genannt, im Format HH:MM, sonst leer.
         - wochentag: der Wochentag, falls er im Text ausdrücklich beim Termin steht, sonst leer.
 
         Wichtig, wenn das Abgabedatum NUR relativ genannt wird (z.B. "Abgabe: Nächsten Freitag", \
-        "Abgabe: Freitag, 1600", "Abgabe bis übermorgen"): Leite es vom Erscheinungsdatum des \
+        "Abgabe: Freitag, 1600", "Abgabe bis übermorgen" oder englisch "due next Friday", \
+        "due Friday at 4pm"): Leite es vom Erscheinungsdatum des \
         Blattes ab, das im Kopfbereich steht (so etwas wie "Freiburg, 8. Mai 2026"). Der genannte \
         Wochentag ist dann der ERSTE passende Wochentag NACH diesem Erscheinungsdatum. Und wenn \
         ein Jahr im Blattkopf steht, verwende dieses Jahr (das Blatt ist aktuell, kein 2024/2025).

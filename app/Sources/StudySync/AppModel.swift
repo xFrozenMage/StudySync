@@ -15,6 +15,8 @@ final class AppModel: ObservableObject {
     @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
     /// Fächer, deren Zielordner auf der Platte (aktuell) leer ist.
     @Published var leereFaecher: Set<Int> = []
+    /// Die 5 zuletzt geladenen/aktualisierten Dateien über alle Fächer (Dashboard).
+    @Published var letzteDateien: [DashboardDatei] = []
     /// True, wenn eine Fach-Vorlage (Regeln/Plan) in config.json gespeichert ist.
     @Published var vorlageVorhanden = false
 
@@ -207,6 +209,7 @@ final class AppModel: ObservableObject {
         aktualisiereVorlageFlag()
         erneuereOrdnerWatching()
         aktualisiereLeereFaecher()
+        aktualisiereLetzteDateien()
     }
 
     /// Liest direkt aus config.json, ob eine Vorlage existiert (das typisierte
@@ -313,6 +316,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Bestimmt die 5 zuletzt geladenen/aktualisierten Dateien über alle
+    /// Fächero-Ordner (reduzierte TimelineScanner-Logik, auf Hintergrund-Thread).
+    private func aktualisiereLetzteDateien() {
+        let engine = engine
+        let faecher = self.faecher
+        Task.detached(priority: .utility) {
+            let liste = berechneLetzteDateien(faecher: faecher, engine: engine)
+            await MainActor.run {
+                self.letzteDateien = liste
+            }
+        }
+    }
+
     func addFach(_ fach: Fach, name id: Int) {
         Task {
             do {
@@ -403,6 +419,7 @@ final class AppModel: ObservableObject {
                 benachrichtigeBeiNeuenAbgaben(fuer: faecher)
             }
             aktualisiereLeereFaecher()
+            aktualisiereLetzteDateien()
             // Neu angelegte Zielordner (bzw. Unterordner) in die Überwachung
             // aufnehmen – der Watcher wird nur für bereits existierende Pfade
             // gesetzt (open() schlägt sonst fehl).
@@ -445,6 +462,7 @@ final class AppModel: ObservableObject {
                 }
             }
             aktualisiereLeereFaecher()
+            aktualisiereLetzteDateien()
             erneuereOrdnerWatching()
         }
     }
@@ -980,4 +998,48 @@ private func berechneLeereFaecher(faecher: [Fach], engine: EngineClient) -> Set<
         leer.insert(fach.id)
     }
     return leer
+}
+
+/// Reduzierte TimelineScanner-Logik für das Dashboard: rekursiv über alle
+/// Fächero-Ordner die 5 zuletzt geladenen/aktualisierten Dateien ermitteln.
+/// Überspringt Backup-Dateien (.v1.pdf …), .part-Downloads und .DS_Store.
+private func berechneLetzteDateien(faecher: [Fach], engine: EngineClient) -> [DashboardDatei] {
+    let fm = FileManager.default
+    var eintraege: [DashboardDatei] = []
+    let schluessel: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
+
+    for fach in faecher {
+        let root = zielOrdnerDatei(fach, engine: engine)
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: Array(schluessel),
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else { continue }
+        for case let url as URL in enumerator {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let name = url.lastPathComponent
+            if name == ".DS_Store" || name.hasSuffix(".part") { continue }
+            if name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) != nil { continue }
+            guard let werte = try? url.resourceValues(forKeys: schluessel),
+                  let datum = werte.creationDate ?? werte.contentModificationDate else { continue }
+            eintraege.append(DashboardDatei(
+                name: name,
+                fachName: fach.name,
+                datum: datum,
+                icon: dashboardIcon(fuer: name)
+            ))
+        }
+    }
+
+    return Array(eintraege.sorted { $0.datum > $1.datum }.prefix(5))
+}
+
+private func dashboardIcon(fuer name: String) -> String {
+    switch name.lowercased() {
+    case _ where name.hasSuffix(".pdf"): return "doc.richtext"
+    case _ where name.hasSuffix(".png"), _ where name.hasSuffix(".jpg"),
+         _ where name.hasSuffix(".jpeg"), _ where name.hasSuffix(".gif"):
+        return "photo"
+    default: return "doc"
+    }
 }
