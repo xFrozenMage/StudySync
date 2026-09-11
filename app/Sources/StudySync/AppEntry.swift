@@ -21,6 +21,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var syncFrames: [NSImage] = []
     private var syncFrameIndex = 0
 
+    // Drop & Ask: Zustand, Popover und Auto-Schließ-Watchdog.
+    private var dropFlow: DropFlowModel?
+    private var dropPopover: NSPopover?
+    private var dropWatchdog: Timer?
+
     override init() {
         model = AppModel()
         super.init()
@@ -46,6 +51,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .configImportiert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.model.reloadAll()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .dropAppOeffnen, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.appOeffnen()
             }
         }
         NotificationCenter.default.addObserver(forName: .updateStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
@@ -213,6 +223,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             bild?.isTemplate = true
             button.image = bild
             button.toolTip = "StudySync"
+
+            // Drag & Ask: transparentes Drag-Ziel über dem Icon.
+            let flow = DropFlowModel(engine: model.engine)
+            dropFlow = flow
+            let overlay = DropZielView(frame: button.bounds)
+            overlay.autoresizingMask = [.width, .height]
+            overlay.flow = flow
+            overlay.beimEintreten = { [weak self, weak button] in
+                guard let button else { return }
+                self?.oeffneDropPopover(button: button)
+            }
+            button.addSubview(overlay)
         }
 
         infoAutoSync = NSMenuItem(title: model.autoSyncInfo, action: nil, keyEquivalent: "")
@@ -241,6 +263,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let eintrag = NSMenuItem(title: titel, action: sel, keyEquivalent: taste)
         eintrag.target = self
         return eintrag
+    }
+
+    // MARK: - Drop & Ask (Popover)
+
+    /// Öffnet beim Eintreten eines Datei-Drags das Popover mit der Fachauswahl.
+    private func oeffneDropPopover(button: NSView) {
+        guard dropPopover == nil, let flow = dropFlow else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        let host = NSHostingController(rootView: DropPopoverView(dropdown: flow).environmentObject(model))
+        // Die Popover-Fläche selbst ist ebenfalls ein Drag-Ziel: Sie hält die
+        // Drag-Aktivität am Leben, damit der Watchdog das Popover nicht schließt,
+        // während die Datei über der Kachel-Liste schwebt.
+        let ziel = DropZielView(frame: NSRect(x: 0, y: 0, width: 270, height: 220))
+        ziel.flow = flow
+        host.view = ziel
+        popover.contentViewController = host
+        flow.schliessen = { [weak self] in
+            self?.schliesseDropPopover()
+        }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        dropPopover = popover
+        starteWatchdog()
+    }
+
+    private func schliesseDropPopover() {
+        dropPopover?.close()
+        dropPopover = nil
+        beendeWatchdog()
+        dropFlow?.reset()
+    }
+
+    /// Schließt das Popover automatisch, wenn ein angefangener Datei-Drag
+    /// nicht (mehr) über Icon schwebt und der Nutzer auf dem Schreibtisch
+    /// abgebrochen hat – aber nur in der Fachauswahl (Zustand B–D laufen
+    /// selbst ab). Großzügig bemessen, damit kurzes Verharren über einer
+    /// Kachel das Popover nicht schließt.
+    private func starteWatchdog() {
+        beendeWatchdog()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self, let popover = self.dropPopover, let flow = self.dropFlow else { return }
+            if popover.isShown && flow.zeigtFachAuswahl && Date().timeIntervalSince(flow.dropAktivitaet) > 2.5 {
+                self.schliesseDropPopover()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dropWatchdog = timer
+    }
+
+    private func beendeWatchdog() {
+        dropWatchdog?.invalidate()
+        dropWatchdog = nil
     }
 
     private var fachZeile: String {

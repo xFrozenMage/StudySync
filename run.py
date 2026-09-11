@@ -1327,6 +1327,59 @@ def cmd_autosync(args):
         print("[ok] Restlicher Auto-Sync-Daemon entfernt.")
 
 
+def _fach_mit_id(faecher: list, fach_id: int | None) -> dict | None:
+    if fach_id is None:
+        return None
+    for f in faecher:
+        if f.get("id") == fach_id:
+            return f
+    return None
+
+
+def _drop_ziel(fach: dict, cfg: dict, src: Path, ziel: str | None = None) -> dict:
+    """Klassifiziert eine einzelne Datei (Drag&Drop) und liefert das Ziel.
+
+    `ziel` überschreibt die Automatik (Kategorie folien/uebung/sonstiges).
+    Wird nichts verschoben – nur zur Berechnung/Anzeige des Zielpfads.
+    """
+    import iliascore.classify as classify
+    import iliascore.organize as org
+    import iliascore.weekdetect as weekdetect
+
+    cdir = org.course_dir(Path(os.path.expanduser(cfg["download_dir"])), fach)
+    folder_context = ""
+    try:
+        rel = src.relative_to(cdir)
+        if len(rel.parts) > 1:
+            folder_context = rel.parent.as_posix()
+    except ValueError:
+        pass
+    text = f"{folder_context} {src.name}".strip()
+    cat = classify.classify(text, fach.get("regeln") or {}) if ziel is None else ziel
+    kind = org.build_kind(fach)
+    woche = None
+    if cat == "uebung":
+        base = cdir / kind["uebung"]
+        woche = weekdetect.detect_week(text)
+        if woche:
+            base = base / f"Woche {woche:02d}"
+        p = base / src.name
+    else:
+        p = cdir / kind[cat] / src.name
+    return {"kategorie": cat, "woche": woche, "pfad": str(p), "datei": src.name}
+
+
+def _freier_pfad(dst: Path) -> Path:
+    """Findet einen freien Zielnamen 'Name (1).pdf', wenn `dst` belegt ist."""
+    stem, suffix = dst.stem, dst.suffix
+    n = 1
+    while True:
+        cand = dst.with_name(f"{stem} ({n}){suffix}")
+        if not cand.exists():
+            return cand
+        n += 1
+
+
 def cmd_sortieren(args):
     """Bereitstehende Download-Dateien nach Stichworten sortieren (dry-run oder echt)."""
     import iliascore.config as cfgmod
@@ -1334,6 +1387,54 @@ def cmd_sortieren(args):
 
     cfg = cfgmod.load_config()
     target_root = Path(os.path.expanduser(cfg["download_dir"]))
+
+    # Einzeldatei (Drag&Drop aus der App): --datei + --fach-id (+ --dry-run/--ziel).
+    if args.datei:
+        src = Path(args.datei).expanduser()
+        if not src.is_file():
+            print("[fehler] Datei nicht gefunden: " + str(src))
+            sys.exit(2)
+        fach = _fach_mit_id(cfg.get("fach", []), args.fach_id)
+        if fach is None:
+            print("[fehler] Fach mit --fach-id {} nicht gefunden.".format(args.fach_id))
+            sys.exit(2)
+        if args.dry_run:
+            print(json.dumps(_drop_ziel(fach, cfg, src), ensure_ascii=False))
+            return
+        ziel = "folie" if args.ziel == "folien" else args.ziel
+        vorg = _drop_ziel(fach, cfg, src, ziel=ziel)
+        dst = Path(vorg["pfad"])
+        if dst.exists():
+            if dst.stat().st_size == src.stat().st_size:
+                # Ziel ist identisch – nur das Duplikat entfernen, nichts benennen.
+                org.move_file(src, dst)
+                try:
+                    rel = dst.relative_to(target_root).as_posix()
+                except ValueError:
+                    rel = str(dst)
+                print("[ok] Ziel existierte bereits mit gleichem Inhalt (Duplikat aufgeräumt): {} -> {}".format(src.name, rel))
+                print("ERGEBNIS=duplikat")
+                return
+            dst = _freier_pfad(dst)
+            umbenannt = True
+        else:
+            umbenannt = False
+        status = org.move_file(src, dst)
+        try:
+            rel = dst.relative_to(target_root).as_posix()
+        except ValueError:
+            rel = str(dst)
+        if status == "ok":
+            print("[ok] {} -> {}".format(src.name, rel))
+            print("ERGEBNIS=" + ("umbenannt" if umbenannt else "ok"))
+        elif status == "skip":
+            print("[ok] Ziel existierte bereits mit gleichem Inhalt (Duplikat aufgeräumt): {} -> {}".format(src.name, rel))
+            print("ERGEBNIS=duplikat")
+        else:
+            print("[fehler] Verschieben fehlgeschlagen: " + src.name)
+            print("ERGEBNIS=fehler")
+        return
+
     faecher = cfg.get("fach", [])
     if args.fach:
         faecher = [
@@ -1446,6 +1547,10 @@ def main():
     sp_sort = sub.add_parser("sortieren", help="Downloads nach Stichworten sortieren")
     sp_sort.add_argument("--fach", help="Nur dieses Fach sortieren (Name)")
     sp_sort.add_argument("--ausfuehren", action="store_true", help="Wirklich verschieben (sonst nur Plan)")
+    sp_sort.add_argument("--datei", help="Einzelne Datei (absoluter Pfad) per Drag&Drop einordnen")
+    sp_sort.add_argument("--fach-id", type=int, help="Fach-ID (zusammen mit --datei)")
+    sp_sort.add_argument("--dry-run", action="store_true", help="Mit --datei: nur JSON-Vorschlag ausgeben, nichts verschieben")
+    sp_sort.add_argument("--ziel", choices=["folie", "folien", "uebung", "sonstiges"], help="Mit --datei: Ziel-Kategorie (überschreibt die Automatik)")
     sp_auto = sub.add_parser("autosync", help="Automatischer Sync verwalten (LaunchAgent)")
     asub = sp_auto.add_subparsers(dest="autosync_cmd", required=True)
     asub.add_parser("run", help="Einmal fällige Fächer prüfen und unmittelbar synct (Tests)")
