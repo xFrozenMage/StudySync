@@ -44,12 +44,9 @@ struct FachDetailView: View {
     @State private var suchSuche: String?
     @State private var suchtLaeuft = false
     @State private var zeigeSuchPopover = false
-    @State private var zeigeEntfernenDialog = false
     @State private var planSpeicherTimer: Timer?
     @State private var timelineWochen: [TimelineWoche] = []
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
-    @State private var vorlageGespeichert = false
-    @State private var vorlageTimer: Timer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -81,36 +78,6 @@ struct FachDetailView: View {
                     if let suchbegriff = suchSuche {
                         FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
                     }
-                }
-                Button("Als Vorlage speichern") {
-                    model.runFach(["fach", "set-vorlage", "--id", "\(fach.id)"])
-                    vorlageGespeichert = true
-                    vorlageTimer?.invalidate()
-                    vorlageTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { _ in
-                        Task { @MainActor in self.vorlageGespeichert = false }
-                    }
-                }
-                .help("Speichert Regeln, Abgabe-Stichworte und Sync-Zeitplan dieses Faches als Vorlage für neue Fächer")
-                if vorlageGespeichert {
-                    Label("Vorlage gespeichert", systemImage: "checkmark")
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.green)
-                        .help("Vorlage gespeichert")
-                }
-                Button("Entfernen", role: .destructive) {
-                    zeigeEntfernenDialog = true
-                }
-                .confirmationDialog(
-                    "„\(fach.name)“ wirklich entfernen?",
-                    isPresented: $zeigeEntfernenDialog,
-                    titleVisibility: .visible
-                ) {
-                    Button("Entfernen", role: .destructive) {
-                        model.runFach(["fach", "remove", "--id", "\(fach.id)"])
-                    }
-                    Button("Abbrechen", role: .cancel) {}
-                } message: {
-                    Text("Nur der Eintrag wird aus der App entfernt. Die heruntergeladenen Dateien im Zielordner bleiben erhalten.")
                 }
             }
 
@@ -241,8 +208,6 @@ struct FachDetailView: View {
         .onDisappear {
             planSpeicherTimer?.invalidate()
             planSpeicherTimer = nil
-            vorlageTimer?.invalidate()
-            vorlageTimer = nil
             speichern()
         }
         .onReceive(NotificationCenter.default.publisher(for: .timelineAnzeigenGeaendert)) { _ in
