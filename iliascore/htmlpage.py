@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import tls
 from . import versions
+from .filetypes import is_supported_file
 
 PDF_SUFFIX = ".pdf"
 
@@ -37,7 +38,7 @@ def _page_html(link: str, timeout: float = 60.0) -> str:
 
 
 def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
-    """Alle PDF-Links im HTML als (ordner, dateiname, url), dedupliziert und sortiert."""
+    """Alle Download-Links im HTML als (ordner, dateiname, url), dedupliziert und sortiert."""
     gefunden: dict[str, tuple[str, str, str]] = {}
     for m in _HREF_RE.finditer(html):
         href = m.group(1).strip()
@@ -46,7 +47,7 @@ def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
         if t.scheme not in ("http", "https"):
             continue
         path = urllib.parse.unquote(t.path)
-        if not path.lower().endswith(PDF_SUFFIX):
+        if not is_supported_file(path):
             continue
         name = Path(path).name
         if not name:
@@ -56,13 +57,17 @@ def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
     return sorted(gefunden.values())
 
 
+# Alias für semantische Konsistenz
+parse_file_links = parse_pdf_links
+
+
 def _direct_pdf_entry(link: str) -> tuple[str, str, str] | None:
-    """Wenn der Link selbst direkt auf eine PDF-Datei zeigt: (ordner, name, url)."""
+    """Wenn der Link selbst direkt auf eine unterstützte Datei zeigt: (ordner, name, url)."""
     t = urllib.parse.urlparse(link or "")
     if t.scheme not in ("http", "https") or not t.netloc:
         return None
     path = urllib.parse.unquote(t.path)
-    if not path.lower().endswith(PDF_SUFFIX):
+    if not is_supported_file(path):
         return None
     name = Path(path).name
     folder = path.rsplit("/", 1)[0].lstrip("/") if "/" in path else ""
@@ -70,10 +75,10 @@ def _direct_pdf_entry(link: str) -> tuple[str, str, str] | None:
 
 
 def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
-    """Alle PDF-Dateien der Quelle als (ordner, dateiname, url).
+    """Alle Dateien der Quelle als (ordner, dateiname, url).
 
-    Der Link zeigt entweder direkt auf eine .pdf-Datei oder auf eine Seite,
-    deren direkte .pdf-Links eingesammelt werden (Unterseiten werden nicht
+    Der Link zeigt entweder direkt auf eine Datei oder auf eine Seite,
+    deren direkte Download-Links eingesammelt werden (Unterseiten werden nicht
     gekrochen).
     """
     direkt = _direct_pdf_entry(link)
@@ -83,9 +88,12 @@ def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
     return parse_pdf_links(html, link)
 
 
+collect_files = collect_pdfs
+
+
 def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
               versuche: int = 3) -> str:
-    """Lädt eine PDF und legt sie unter dest ab.
+    """Lädt eine Datei und legt sie unter dest ab.
 
     Rückgabe: (Status, geschriebener Pfad) von versions.ersetze_mit_version –
     "update"/"unveraendert"/"neu"/"parallel", siehe dort. Eine vom Nutzer
@@ -97,8 +105,10 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     if referer:
         req.add_header("Referer", referer)
     _, data, _ = tls.fetch(req, timeout=timeout, versuche=versuche)
-    if not data.startswith(b"%PDF"):
-        raise ValueError(f"kein PDF-Inhalt")
+    if not data or len(data) == 0:
+        raise ValueError("Datei ist leer")
+    if dest.suffix.lower() == ".pdf" and not data.startswith(b"%PDF"):
+        raise ValueError("kein PDF-Inhalt")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
     with open(tmp, "wb") as fh:

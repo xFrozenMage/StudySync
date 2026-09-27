@@ -28,7 +28,8 @@ final class VorschauFenster: NSObject, NSWindowDelegate {
         fenster.title = datei.lastPathComponent
         NSApp.setActivationPolicy(.regular)
         fenster.makeKeyAndOrderFront(nil)
-        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func baueFenster() {

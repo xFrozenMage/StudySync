@@ -103,9 +103,9 @@ struct DashboardView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Übersicht")
-                .font(.largeTitle.bold())
+                .font(.system(size: 26, weight: .bold, design: .rounded))
             Text("Sync-Status und anstehende Fristen auf einen Blick.")
-                .font(.subheadline)
+                .font(.system(size: 13, design: .rounded))
                 .foregroundStyle(.secondary)
         }
         .padding(.bottom, 4)
@@ -124,21 +124,21 @@ struct DashboardView: View {
     }
 
     private var syncKarte: some View {
-        DashboardKarte(icon: "arrow.triangle.2.circlepath", titel: "Letzter Sync", tint: .blue) {
+        DashboardKarte(icon: "arrow.triangle.2.circlepath", titel: "Letzter Sync") {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
                     Image(systemName: syncStatusIcon)
-                        .font(.title3)
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(syncFarbe)
                     Text(syncStatusText)
-                        .font(.headline)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                 }
                 Text(letzterSyncText)
-                    .font(.callout)
+                    .font(.system(size: 13, design: .rounded))
                     .foregroundStyle(.secondary)
                 if model.syncRunning {
                     Label("Sync läuft gerade …", systemImage: "hourglass")
-                        .font(.caption)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -146,15 +146,15 @@ struct DashboardView: View {
     }
 
     private var autoSyncKarte: some View {
-        DashboardKarte(icon: "clock", titel: "Nächster Auto-Sync", tint: .orange) {
+        DashboardKarte(icon: "clock", titel: "Nächster Auto-Sync") {
             Text(model.autoSyncInfo)
-                .font(.callout)
+                .font(.system(size: 13, design: .rounded))
                 .foregroundStyle(.secondary)
         }
     }
 
     private var statistikKarte: some View {
-        DashboardKarte(icon: "chart.bar", titel: "Statistik", tint: .green) {
+        DashboardKarte(icon: "chart.bar", titel: "Statistik") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], alignment: .leading, spacing: 14) {
                 statistikEintrag("Geladen", wert: AppStatistiken.pdfsGeladen)
                 statistikEintrag("Aktualisiert", wert: AppStatistiken.pdfsAktualisiert)
@@ -162,25 +162,25 @@ struct DashboardView: View {
                 statistikEintrag("Syncs fehlgeschlagen", wert: AppStatistiken.syncsFehlgeschlagen)
             }
             Text("Zählung begann \(zeitText).")
-                .font(.caption)
+                .font(.system(size: 11, design: .rounded))
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
         }
     }
 
     private var abgabenKarte: some View {
-        DashboardKarte(icon: "calendar.badge.exclamationmark", titel: "Nächste Abgabefristen", tint: .purple) {
+        DashboardKarte(icon: "calendar.badge.exclamationmark", titel: "Nächste Abgabefristen") {
             let termine = kommendeTermine
             if termine.isEmpty {
                 Text("Keine anstehenden Abgabefristen.")
-                    .font(.callout)
+                    .font(.system(size: 13, design: .rounded))
                     .foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(termine.prefix(8).enumerated()), id: \.element.id) { index, termin in
                         TerminZeile(termin: termin)
                         if index < min(termine.count, 8) - 1 {
-                            Divider().padding(.leading, 40)
+                            Divider().opacity(0.3).padding(.leading, 32)
                         }
                     }
                 }
@@ -196,7 +196,7 @@ struct DashboardView: View {
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .monospacedDigit()
             Text(label)
-                .font(.subheadline)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
         }
     }
@@ -237,35 +237,43 @@ private struct TerminZeile: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(termin.titel)
-                    .font(.callout)
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(termin.fachName)
-                    .font(.caption)
+                    .font(.system(size: 11, design: .rounded))
                     .foregroundStyle(.secondary)
                 if let hinweis = termin.hinweis {
                     Text(hinweis)
-                        .font(.caption2)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.orange)
                         .lineLimit(1)
                 }
             }
             Spacer()
             Text(datumText)
-                .font(.callout.bold())
-                .foregroundStyle(datumText == "heute" ? Color.orange : Color.primary)
-                .fixedSize()
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(datumText == "heute" ? Color.white : Color.primary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule().fill(datumText == "heute" ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
+                )
+                .overlay(
+                    Capsule().stroke(datumText == "heute" ? Color.orange.opacity(0.3) : Color.primary.opacity(0.08), lineWidth: 0.5)
+                )
         }
         .padding(.vertical, 6)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 8)
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hovered = $0 }
         .background {
             if hovered {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
             }
         }
     }
@@ -274,29 +282,27 @@ private struct TerminZeile: View {
 private struct DashboardKarte<Inhalt: View>: View {
     let icon: String
     let titel: String
-    let tint: Color
     @ViewBuilder let inhalt: () -> Inhalt
 
-    init(icon: String, titel: String, tint: Color = .accentColor, @ViewBuilder inhalt: @escaping () -> Inhalt) {
+    init(icon: String, titel: String, @ViewBuilder inhalt: @escaping () -> Inhalt) {
         self.icon = icon
         self.titel = titel
-        self.tint = tint
         self.inhalt = inhalt
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .symbolRenderingMode(.hierarchical)
-                    .font(.body)
-                    .foregroundStyle(tint)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 Text(titel)
-                    .font(.headline)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
             }
             inhalt()
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(KarteHintergrund())
     }
@@ -304,8 +310,11 @@ private struct DashboardKarte<Inhalt: View>: View {
 
 private struct KarteHintergrund: View {
     var body: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color(nsColor: .controlBackgroundColor))
-            .shadow(color: .black.opacity(0.12), radius: 5, x: 0, y: 2)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(.ultraThinMaterial)
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.8)
+            )
     }
 }

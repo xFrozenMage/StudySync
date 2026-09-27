@@ -13,18 +13,37 @@ from __future__ import annotations
 import re
 
 PATTERNS = [
-    re.compile(r"\bwoche\s*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
+    re.compile(r"\b(?:woche|week)\s*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
     re.compile(r"\bkw\s*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
     re.compile(r"\buebungsblatt[_-]?0?(\d{1,2})(?![0-9])", re.IGNORECASE),
     re.compile(r"ueblatt[_-]?0?(\d{1,2})(?![0-9])", re.IGNORECASE),
     re.compile(r"blatt[\s_-]*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
+    re.compile(r"\b(?:exercise|sheet|assignment|aufgabe|solution|loesung|homework|hw|serie|lab|problem|praxis)[\s_-]*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
 ]
 
 
-def detect_week(text: str) -> int | None:
+def detect_week(text: str, custom_keywords: list[str] | None = None) -> int | None:
+    """Ermittelt die Wochen-/Blattnummer aus dem Text.
+
+    Prüft zuerst die Standard-Muster (deutsch & englisch) und anschließend
+    dynamisch alle benutzerdefinierten Übungs-Stichworte aus den Fachregeln.
+    """
     for pat in PATTERNS:
         m = pat.search(text or "")
         if m:
             week = int(m.group(1))
             return week if week > 0 else None
+
+    # Dynamische Stichworte aus den Fachregeln (in der App konfigurierbar)
+    if custom_keywords:
+        for kw in custom_keywords:
+            kw = (kw or "").strip()
+            if not kw or len(kw) < 2:
+                continue
+            pat = re.compile(rf"\b{re.escape(kw)}[\s_-]*0?(\d{{1,2}})(?![0-9])", re.IGNORECASE)
+            m = pat.search(text or "")
+            if m:
+                week = int(m.group(1))
+                return week if week > 0 else None
+
     return None

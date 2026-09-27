@@ -49,30 +49,94 @@ struct FachDetailView: View {
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(fach.name)
-                    .font(.title2.bold())
-                Text("ID \(fach.id)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if fach.quelle == "web" || fach.quelle == "html" {
-                    Text("von anderer Website")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Enter zum Durchsuchen …", text: $sucheText)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 200)
-                        .onSubmit { starteSuche() }
-                    if suchtLaeuft {
-                        ProgressView().controlSize(.small)
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(fach.name)
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                        Text("ID \(fach.id)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+
+                        if fach.quelle == "daphne" {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("DaphneTF")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(.purple)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.purple.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().stroke(Color.purple.opacity(0.2), lineWidth: 0.5))
+                        } else if fach.quelle == "web" || fach.quelle == "html" {
+                            HStack(spacing: 4) {
+                                Image(systemName: "globe")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("Website")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(.teal)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.teal.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().stroke(Color.teal.opacity(0.2), lineWidth: 0.5))
+                        }
+                    }
+
+                    if (fach.quelle == "web" || fach.quelle == "html" || fach.quelle == "daphne"), let link = fach.link {
+                        HStack(spacing: 6) {
+                            Text(link)
+                                .font(.system(size: 12, design: .rounded))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                            if let url = URL(string: link) {
+                                Link(destination: url) {
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Im Browser öffnen")
+                            }
+                        }
                     }
                 }
+
+                Spacer()
+
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("Dateien & PDFs durchsuchen …", text: $sucheText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .rounded))
+                        .frame(width: 170)
+                        .onSubmit { starteSuche() }
+                    if suchtLaeuft {
+                        ProgressView().controlSize(.mini)
+                    } else if !sucheText.isEmpty {
+                        Button {
+                            sucheText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
                 .help("Suche startet mit Enter; durchsucht Dateinamen und PDF-Inhalte des Faches")
                 .popover(isPresented: $zeigeSuchPopover, arrowEdge: .bottom) {
                     if let suchbegriff = suchSuche {
@@ -81,45 +145,43 @@ struct FachDetailView: View {
                 }
             }
 
-            if (fach.quelle == "web" || fach.quelle == "html"), let link = fach.link {
-                Text(link)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        abschnitt("Stichworte für Folien") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        abschnitt("Stichworte für Folien", icon: "doc.text") {
                             RegelChips(woerter: $edit.folieWoerter)
                         }
-                        abschnitt("Stichworte für Übungen") {
+                        abschnitt("Stichworte für Übungen", icon: "pencil.and.outline") {
                             RegelChips(woerter: $edit.uebungWoerter)
                         }
-                        abschnitt("Ausschluss (kommen nach Sonstiges/)") {
+                        abschnitt("Ausschluss (kommen nach Sonstiges/)", icon: "nosign") {
                             RegelChips(woerter: $edit.ausschlussWoerter)
                         }
-                        abschnitt("Stichworte für das Abgabedatum") {
+                        abschnitt("Stichworte für das Abgabedatum", icon: "calendar.badge.clock") {
                             RegelChips(woerter: $edit.abgabeWoerter)
                             Text("Worte, nach denen das Abgabedatum steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt; die 5 Wörter davor und danach gehen an die Extraktion.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        abschnitt("Sync-Zeitplan") {
+                        abschnitt("Sync-Zeitplan", icon: "clock.arrow.2.circlepath") {
                             PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
                             Text(model.autoSyncInfo)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        abschnitt("Zielordner") {
+                        abschnitt("Zielordner", icon: "folder") {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(zielText)
-                                    .font(.body.monospaced())
+                                    .font(.system(.body, design: .monospaced))
                                     .textSelection(.enabled)
-                                HStack {
+                                HStack(spacing: 8) {
                                     Button("Auswählen …") {
                                         zeigeOrdnerPicker = true
+                                    }
+                                    Button {
+                                        model.oeffneImFinder(fach: fach)
+                                    } label: {
+                                        Label("Im Finder anzeigen", systemImage: "folder")
                                     }
                                     if fach.pfad != nil {
                                         Button("Zurücksetzen") {
@@ -132,16 +194,17 @@ struct FachDetailView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        abschnitt("Synchronisation") {
+                        abschnitt("Synchronisation", icon: "arrow.triangle.2.circlepath") {
                             VStack(alignment: .leading, spacing: 10) {
-                                HStack {
+                                HStack(spacing: 12) {
                                     Button {
                                         sync()
                                     } label: {
                                         if model.syncRunning {
                                             ProgressView().controlSize(.small)
                                         } else {
-                                            Text("Jetzt synchen")
+                                            Label("Jetzt synchronisieren", systemImage: "arrow.clockwise")
+                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
                                         }
                                     }
                                     .disabled(model.syncRunning)
@@ -156,8 +219,16 @@ struct FachDetailView: View {
                                 }
                             }
                         }
+                        abschnitt("Altklausuren & Prüfungsmaterial (KlaDaBa)", icon: "graduationcap") {
+                            AltklausurenPanel(fach: fach)
+                        }
+                        if fach.quelle == "ilias" {
+                            abschnitt("Übungsblatt-Abgabe (ILIAS)", icon: "tray.and.arrow.up") {
+                                IliasAbgabePanel(fach: fach)
+                            }
+                        }
                         if timelineSichtbar {
-                            abschnitt("Semester-Historie") {
+                            abschnitt("Semester-Historie", icon: "chart.bar.doc.horizontal") {
                                 TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
                             }
                             .id("semester-historie")
@@ -294,28 +365,36 @@ struct FachDetailView: View {
 
     private var syncVerlauf: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: 4) {
                 ForEach(syncEintraege.reversed()) { eintrag in
                     HStack(spacing: 8) {
                         Image(systemName: eintrag.status.symbol)
+                            .font(.system(size: 12))
                             .foregroundStyle(eintrag.status.farbe)
                         Text(eintrag.name)
-                            .font(.system(.footnote, design: .monospaced))
+                            .font(.system(size: 11, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
                         Text(eintrag.status.kurz)
-                            .font(.caption2)
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
                             .foregroundStyle(eintrag.status.farbe)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(eintrag.status.farbe.opacity(0.12), in: Capsule())
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 6)
                 }
             }
-            .padding(8)
+            .padding(10)
         }
         .frame(maxHeight: 200)
-        .background(Color(nsColor: .textBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
     }
 
     /// Wandelt eine Sync-Zeile des Python-Cores in einen grafischen Eintrag um.
@@ -411,11 +490,32 @@ struct FachDetailView: View {
         }
     }
 
-    private func abschnitt<Content: View>(_ titel: String, @ViewBuilder inhalt: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(titel).font(.headline)
+    private func abschnitt<Content: View>(
+        _ titel: String,
+        icon: String? = nil,
+        @ViewBuilder inhalt: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if let icon {
+                    Image(systemName: icon)
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Text(titel)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                Spacer()
+            }
             inhalt()
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 0.8)
+        )
     }
 
     /// Ein Nutzer hat in einem Editierfeld etwas geändert → ab jetzt nicht mehr
@@ -517,7 +617,6 @@ struct FachDetailView: View {
     }
 }
 
-/// Kleine Zähler-Kachel im grafischen Sync-Verlauf („3 Neu“, „1 Fehler“ …).
 private struct SyncKachel: View {
     let icon: String
     let farbe: Color
@@ -527,16 +626,21 @@ private struct SyncKachel: View {
     var body: some View {
         VStack(spacing: 4) {
             Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(farbe)
             Text("\(zahl)")
-                .font(.headline.monospacedDigit())
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .monospacedDigit()
             Text(label)
-                .font(.caption2)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 9)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(farbe.opacity(0.2), lineWidth: 0.8)
+        )
     }
 }

@@ -196,6 +196,113 @@ struct EngineClient {
         let data = try Data(contentsOf: configUrl)
         return try JSONDecoder().decode(Konfig.self, from: data)
     }
+
+    /// Sucht Kurse in der KlaDaBa nach einem Suchbegriff und liefert alle Treffer als Array.
+    func suchKlaDaBaKurse(query: String) async throws -> [KlaDaBaKurs] {
+        var args = ["altklausuren", "search", "--json"]
+        if !query.isEmpty {
+            args += ["--query", query]
+        }
+        var gesamt = ""
+        try await runAsync(args) { zeile in
+            gesamt += zeile + "\n"
+        }
+        guard let data = gesamt.data(using: .utf8) else { return [] }
+        let result = try JSONDecoder().decode(KlaDaBaSucheAntwort.self, from: data)
+        return result.courses
+    }
+
+    func holeAltklausuren(kurs: String, prof: String? = nil) async throws -> KlaDaBaAntwort? {
+        var args = ["altklausuren", "list", "--course", kurs, "--json"]
+        if let prof, !prof.isEmpty {
+            args += ["--prof", prof]
+        }
+        var gesamt = ""
+        try await runAsync(args) { zeile in
+            gesamt += zeile + "\n"
+        }
+        guard let data = gesamt.data(using: .utf8) else { return nil }
+        return try JSONDecoder().decode(KlaDaBaAntwort.self, from: data)
+    }
+
+    func downloadAltklausuren(kurs: String, profs: [String]? = nil, dest: String? = nil, stdinText: String? = nil, onLine: @escaping (String) -> Void) async throws {
+        var args = ["altklausuren", "download", "--course", kurs, "--auto-login"]
+        if let profs {
+            for p in profs where !p.isEmpty {
+                args += ["--prof", p]
+            }
+        }
+        if let dest, !dest.isEmpty {
+            args += ["--dest", dest]
+        }
+        try await runAsync(args, stdinText: stdinText, onLine: onLine)
+    }
+
+    // MARK: - ILIAS Abgaben
+
+    func holeIliasAbgaben(kursId: Int, gruppeId: Int? = nil, refresh: Bool = false, stdinText: String? = nil) async throws -> IliasCourseAbgabeResponse? {
+        var args = ["abgabe", "list", "--course", String(kursId), "--no-browser", "--json"]
+        if let gruppeId {
+            args += ["--group", String(gruppeId)]
+        }
+        if refresh {
+            args += ["--refresh"]
+        }
+        if stdinText != nil {
+            args += ["--auto-login"]
+        }
+        var gesamt = ""
+        try await runAsync(args, stdinText: stdinText) { zeile in
+            gesamt += zeile + "\n"
+        }
+        guard let start = gesamt.firstIndex(of: "{"),
+              let end = gesamt.lastIndex(of: "}") else { return nil }
+        let jsonStr = String(gesamt[start...end])
+        guard let data = jsonStr.data(using: .utf8) else { return nil }
+        return try JSONDecoder().decode(IliasCourseAbgabeResponse.self, from: data)
+    }
+
+    func uploadIliasAbgabe(
+        kursId: Int,
+        woche: Int,
+        dateiPfad: String,
+        gruppeId: Int? = nil,
+        dryRun: Bool = false,
+        stdinText: String? = nil,
+        onLine: @escaping (String) -> Void
+    ) async throws -> IliasUploadResult? {
+        var args = [
+            "abgabe", "upload",
+            "--course", String(kursId),
+            "--week", String(woche),
+            "--file", dateiPfad,
+            "--no-browser",
+            "--json"
+        ]
+        if let gruppeId {
+            args += ["--group", String(gruppeId)]
+        }
+        if dryRun {
+            args += ["--dry-run"]
+        }
+        if stdinText != nil {
+            args += ["--auto-login"]
+        }
+
+        var jsonOutput = ""
+        try await runAsync(args, stdinText: stdinText) { zeile in
+            onLine(zeile)
+            if zeile.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") || !jsonOutput.isEmpty {
+                jsonOutput += zeile + "\n"
+            }
+        }
+
+        if let data = jsonOutput.data(using: .utf8),
+           let res = try? JSONDecoder().decode(IliasUploadResult.self, from: data) {
+            return res
+        }
+        return nil
+    }
 }
 
 enum EngineError: LocalizedError {

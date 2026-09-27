@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from iliascore import versions
+from iliascore import filetypes, versions
 from iliascore.config import atomic_write_text
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -148,6 +148,29 @@ def _sieht_aus_wie_login_seite(body: bytes | None) -> bool:
     )) and b"<" in body
 
 
+_CACHED_CREDENTIALS: tuple[str, str] | None = None
+
+
+def get_stdin_credentials() -> tuple[str, str]:
+    """Liest Zugangsdaten (Benutzername, Passwort) einmalig über stdin ein und puffert sie.
+
+    Verhindert EOF, wenn sowohl ILIAS als auch DaphneTF im selben Sync-Lauf
+    Zugangsdaten benötigen.
+    """
+    global _CACHED_CREDENTIALS
+    if _CACHED_CREDENTIALS is not None:
+        return _CACHED_CREDENTIALS
+    try:
+        user = sys.stdin.readline().rstrip("\r\n")
+        passwort = sys.stdin.readline().rstrip("\r\n")
+        if user and passwort:
+            _CACHED_CREDENTIALS = (user, passwort)
+            return _CACHED_CREDENTIALS
+    except Exception:
+        pass
+    return ("", "")
+
+
 def try_auto_login(pw):
     """Headless-Login über den Uni-Logindienst (myLogin/Shibboleth).
 
@@ -158,10 +181,7 @@ def try_auto_login(pw):
     NICHT über Kommandozeilen-Argumente → nichts in Prozessliste/Shell-History.
     Gibt (browser, context, page) bei Erfolg zurück, sonst None.
     """
-    import sys
-
-    user = sys.stdin.readline().rstrip("\r\n")
-    passwort = sys.stdin.readline().rstrip("\r\n")
+    user, passwort = get_stdin_credentials()
     if not user or not passwort:
         print("[!] Auto-Login: Keine Zugangsdaten über stdin erhalten – manueller Login nötig.")
         return None
@@ -585,14 +605,21 @@ def get_pdf(opener, href: str) -> bytes | None:
         return None
 
 
-def _is_valid_pdf(path: Path) -> bool:
-    """True, wenn die Datei wie eine vollständig geladene PDF aussieht (>0 Byte, %PDF-Kopf)."""
+def _is_valid_file(path: Path) -> bool:
+    """True, wenn die Datei wie eine vollständig geladene Datei aussieht (>0 Byte; bei PDF %PDF-Kopf)."""
     try:
-        with open(path, "rb") as fh:
-            head = fh.read(4)
-        return path.stat().st_size > 0 and head == b"%PDF"
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+        if path.suffix.lower() == ".pdf":
+            with open(path, "rb") as fh:
+                head = fh.read(4)
+            return head == b"%PDF"
+        return True
     except Exception:
         return False
+
+
+_is_valid_pdf = _is_valid_file
 
 
 def _temp_download_path(dest: Path) -> Path:
@@ -654,74 +681,71 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
     per SHA-256 gegen den Cache abgeglichen (Silent Updates): Hat der Dozent
     ein Blatt mit gleichem Namen ersetzt, wird die alte Version als .v<N>-Backup
     gesichert und eine "[version]"-Zeile für die App ausgegeben.
-
-    Der Server kann im Content-Disposition einen eigenen Dateinamen nennen.
-    Der wird nur verwendet, wenn der Eintragsname keinen nutzbaren .pdf-
-    Suffix hat - sonst stimmt der Name mit dem vom Sorter berechneten
-    Ordner (Woche/Folien) dauerhaft überein.
     """
     try:
-        # Schneller Skip: existiert die Datei lokal schon als vom Sync
-        # geladene (im Hash-Cache), brauchen wir keinen HEAD-Request an den
-        # Server (der wäre sonst pro vorhandener Datei ein unnötiger Roundtrip).
-        # Eine selbst platzierte Datei wird NICHT übersprungen – für sie wird
-        # die ILIAS-Version als "Name (N)" daneben gelegt.
-        dest = dest.with_name(sanitize(name))
-        if not dest.suffix:
-            dest = dest.with_suffix(".pdf")
-        if _is_valid_pdf(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
-            print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
-            return True
+        cname = sanitize(name)
+        sfx = filetypes.get_supported_extension(cname)
+        if sfx:
+            dest = dest.with_name(cname)
+            if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
+                print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
+                return True
+
         meta, status, ctype = head_pdf(opener, href)
         disp = ""
         if "filename=" in meta:
             disp = meta.split("filename=", 1)[1].split(";")[0].strip().strip('"')
-        cname = name
-        if not Path(name).suffix.lower().endswith((".pdf",)):
-            cname = disp or name
-        cname = sanitize(cname)
-        sfx = Path(cname).suffix or Path(href.split("?")[0]).suffix
-        if not (ctype.startswith("application/pdf") or sfx.lower() in (".pdf",)):
-            # HEAD lieferte keinen PDF-Hinweis (z.B. 405 bei cmd=sendfile) und der
-            # Name trägt keinen .pdf-Suffix. Bevor wir überspringen, versuchen wir
-            # einen GET-Fallback, der Inhalt selbst entscheidet (echtes %PDF).
-            body = get_pdf(opener, href)
-            if body and body.startswith(b"%PDF"):
-                dest = dest.with_name(cname)
-                if not dest.suffix:
-                    dest = dest.with_suffix(".pdf")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                tmp = _temp_download_path(dest)
-                with open(tmp, "wb") as fh:
-                    fh.write(body)
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                _finish_download(tmp, dest, f"  [ok] {dest.name} (via GET-Fallback)", pruefe_version)
+
+        if not sfx:
+            if disp:
+                cname = sanitize(disp)
+                sfx = filetypes.get_supported_extension(cname)
+            if not sfx:
+                sfx = filetypes.get_supported_extension(href.split("?")[0])
+
+        raw_ctype = ctype.split(";")[0].strip().lower()
+        if not sfx and raw_ctype in filetypes.MIME_TO_EXTENSION:
+            sfx = filetypes.MIME_TO_EXTENSION[raw_ctype]
+
+        if sfx and not cname.lower().endswith(sfx):
+            cname = cname + sfx
+
+        if sfx:
+            dest = dest.with_name(cname)
+            if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
+                print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
                 return True
-            if _sieht_aus_wie_login_seite(body):
-                raise SessionAbgelaufenFehler(
-                    "ILIAS lieferte eine Login-/Fehlerseite statt der Datei (Session abgelaufen)."
-                )
-            print(f"  [überspringen] keine PDF: {cname or name} ({ctype or sfx or 'unbekannt'})", flush=True)
-            return True
-        dest = dest.with_name(cname)
-        if not dest.suffix:
-            dest = dest.with_suffix(".pdf")
-        if _is_valid_pdf(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
-            print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
-            return True
-        dest.parent.mkdir(parents=True, exist_ok=True)
+
         body = get_pdf(opener, href)
         if body is None:
             print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
             return True
+
         if _sieht_aus_wie_login_seite(body):
             raise SessionAbgelaufenFehler(
                 "ILIAS lieferte eine Login-/Fehlerseite statt der Datei (Session abgelaufen)."
             )
-        if not body.startswith(b"%PDF"):
+
+        if not sfx:
+            magic = filetypes.detect_magic_bytes(body[:16])
+            if magic:
+                sfx = magic
+                if not cname.lower().endswith(sfx):
+                    cname = cname + sfx
+            elif raw_ctype.startswith("text/"):
+                sfx = ".txt"
+                if not cname.lower().endswith(sfx):
+                    cname = cname + sfx
+            else:
+                print(f"  [überspringen] nicht unterstütztes Format: {cname or name} ({ctype or 'unbekannt'})", flush=True)
+                return True
+
+        dest = dest.with_name(cname)
+        if dest.suffix.lower() == ".pdf" and not body.startswith(b"%PDF"):
             print(f"  [überspringen] keine gültige PDF (Inhalt, {len(body)} Bytes): {dest.name}", flush=True)
             return True
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = _temp_download_path(dest)
         with open(tmp, "wb") as fh:
             fh.write(body)
@@ -729,8 +753,6 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             os.fsync(fh.fileno())
         _finish_download(tmp, dest, f"  [ok] {dest.name}", pruefe_version)
     except SessionAbgelaufenFehler:
-        # Nach oben durchreichen: Der Sync muss abbrechen, nicht stillschweigend
-        # weitermachen, wenn die Session mitten im Download abgelaufen ist.
         raise
     except Exception as ex:
         print(f"  [fehler] Download '{name}': {ex}", flush=True)
@@ -947,6 +969,8 @@ def _schreibe_sync_marker(fach_id: int | None = None):
 
 def _host_von_fach(fach: dict) -> str:
     quelle = fach.get("quelle")
+    if quelle == "daphne":
+        return "daphne.tf.uni-freiburg.de"
     if quelle in ("web", "html") and fach.get("link"):
         try:
             from urllib.parse import urlparse
@@ -986,8 +1010,9 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                 print(f"[fehler] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
                 return 1
 
+        daphne_faecher = [f for f in faecher if f.get("quelle") == "daphne"]
         link_faecher = [f for f in faecher if f.get("quelle") in ("web", "html")]
-        ilias_faecher = [f for f in faecher if f.get("quelle") not in ("web", "html")]
+        ilias_faecher = [f for f in faecher if f.get("quelle") not in ("web", "html", "daphne")]
 
         print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
 
@@ -1036,6 +1061,24 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                         finally:
                             context.close()
                             browser.close()
+
+        if daphne_faecher:
+            from iliascore import daphne
+            if not _host_erreichbar(daphne.DAPHNE_HOST):
+                print(f"[fehler] DaphneTF nicht erreichbar ({daphne.DAPHNE_HOST}) – Daphne-Fächer übersprungen.")
+                gescheitert = True
+            else:
+                daphne_session = daphne.DaphneSession()
+                creds = get_stdin_credentials() if auto_login else ("", "")
+                if creds[0] and creds[1] and not daphne_session.is_authenticated():
+                    daphne_session.login(creds[0], creds[1])
+                for fach in daphne_faecher:
+                    print(f"[i] DaphneTF-Fach: {fach.get('name')} ({fach.get('link')})")
+                    try:
+                        daphne.sync_fach(fach, Path(cfg["download_dir"]), session=daphne_session, credentials=creds)
+                    except Exception as e:
+                        print(f"[fehler] Daphne-Fach {fach.get('name')}: {e}")
+                        gescheitert = True
 
         from iliascore import htmlpage, weblink
 
@@ -1140,13 +1183,15 @@ def cmd_fach(args):
 
     if args.fach_cmd == "add":
         if args.link:
-            from iliascore import htmlpage, weblink
-            if weblink.is_supported(args.link):
+            from iliascore import daphne, htmlpage, weblink
+            if daphne.is_supported(args.link):
+                quelle = "daphne"
+            elif weblink.is_supported(args.link):
                 quelle = "web"
             elif htmlpage.is_supported(args.link):
                 quelle = "html"
             else:
-                print("[!] Dieser Link-Typ wird nicht unterstützt (Nextcloud-Share oder http(s)-Website mit PDFs).")
+                print("[!] Dieser Link-Typ wird nicht unterstützt (DaphneTF, Nextcloud-Share oder allgemeine Website).")
                 return
             if not args.name:
                 print("[!] Bitte --name angeben.")
@@ -1154,7 +1199,12 @@ def cmd_fach(args):
             fach, created = cfgmod.add_fach(cfg, cfgmod.link_id(args.link, name=args.name), args.name, quelle=quelle, link=args.link)
             cfgmod.save_config(cfg)
             verb = "hinzugefügt" if created else "aktualisiert"
-            quelle_text = "Nextcloud-Share" if quelle == "web" else "Allgemeine Website"
+            if quelle == "daphne":
+                quelle_text = "DaphneTF"
+            elif quelle == "web":
+                quelle_text = "Nextcloud-Share"
+            else:
+                quelle_text = "Allgemeine Website"
             print(f"[ok] Link-Fach {verb}: {fach['name']}  [{fach['id']}] ({quelle_text})")
             print(f"     Link: {fach.get('link')}")
             print("     Regeln:", cfgmod.regeln_text(fach))
@@ -1475,6 +1525,285 @@ def cmd_sortieren(args):
     print(f"\nFertig. {moved_total} Datei(en) verschoben.")
 
 
+def cmd_daphne(args):
+    """DaphneTF CLI-Befehle (Kurse auflisten, Login)."""
+    from iliascore import daphne
+
+    if args.daphne_cmd == "list":
+        courses = daphne.list_courses(period_url_or_slug=args.period)
+        if not courses:
+            print("[i] Keine DaphneTF-Kurse gefunden.")
+            return
+        print(f"[i] {len(courses)} Kurse auf DaphneTF gefunden:")
+        for c in courses:
+            print(f"  - {c['name']:<40} [{c['slug']}] ({c['period']}) -> {c['url']}")
+    elif args.daphne_cmd == "login":
+        import getpass
+        creds = get_stdin_credentials()
+        user, passwort = creds
+        if not user or not passwort:
+            user = input("Uni-Account (Benutzername): ").strip()
+            passwort = getpass.getpass("Passwort: ").strip()
+        sess = daphne.DaphneSession()
+        ok = sess.login(user, passwort)
+        if ok:
+            print("[ok] Erfolgreich bei DaphneTF eingeloggt.")
+        else:
+            print("[fehler] DaphneTF-Login fehlgeschlagen.")
+            sys.exit(1)
+
+
+def cmd_altklausuren(args):
+    """KlaDaBa (db.fachschaft.tf) CLI-Befehle: Suchen, Auflisten, Downloaden."""
+    from iliascore import fachschaft_db
+
+    if args.alt_cmd == "search":
+        q = args.query or ""
+        courses, lecturers = fachschaft_db.fetch_courses_and_lecturers()
+        matched_c = []
+        for c in courses:
+            if not q or q.lower() in c["name"].lower():
+                matched_c.append(c)
+        matched_l = []
+        for l in lecturers:
+            if not q or q.lower() in l["name"].lower():
+                matched_l.append(l)
+
+        if args.json:
+            print(json.dumps({"courses": matched_c, "lecturers": matched_l}, ensure_ascii=False, indent=2))
+            return
+
+        print(f"[i] Gefundene Kurse für '{q}' ({len(matched_c)}):")
+        for c in matched_c[:25]:
+            print(f"  ID {c['id']:>4}: {c['name']}")
+        if len(matched_c) > 25:
+            print(f"  ... und {len(matched_c) - 25} weitere")
+
+        if matched_l:
+            print(f"\n[i] Gefundene Dozenten für '{q}' ({len(matched_l)}):")
+            for l in matched_l[:15]:
+                print(f"  ID {l['id']:>4}: {l['name']}")
+
+    elif args.alt_cmd == "list":
+        # Kurs auflösen
+        courses = fachschaft_db.get_courses()
+        course_id = None
+        course_name = ""
+        course_arg = str(args.course).strip()
+        if course_arg.isdigit():
+            course_id = int(course_arg)
+            found = next((c for c in courses if c["id"] == course_id), None)
+            course_name = found["name"] if found else f"Kurs_{course_id}"
+        else:
+            match = fachschaft_db.match_course(course_arg, courses)
+            if not match:
+                print(f"[!] Kein Kurs für '{course_arg}' gefunden.", file=sys.stderr)
+                sys.exit(1)
+            course_id = match["id"]
+            course_name = match["name"]
+
+        # Dozent auflösen
+        lecturer_id = None
+        lecturer_name = ""
+        if args.prof:
+            lecturers = fachschaft_db.get_lecturers()
+            prof_arg = str(args.prof).strip()
+            if prof_arg.isdigit():
+                lecturer_id = int(prof_arg)
+                found_l = next((l for l in lecturers if l["id"] == lecturer_id), None)
+                lecturer_name = found_l["name"] if found_l else f"Dozent_{lecturer_id}"
+            else:
+                match_l = fachschaft_db.match_lecturer(prof_arg, lecturers)
+                if match_l:
+                    lecturer_id = match_l["id"]
+                    lecturer_name = match_l["name"]
+
+        subs = fachschaft_db.get_submissions(course_id=course_id, lecturer_id=lecturer_id)
+
+        if getattr(args, "details", False):
+            detailed_subs = []
+            for s in subs:
+                try:
+                    d = fachschaft_db.get_submission_detail(s.id)
+                    detailed_subs.append(d)
+                except Exception:
+                    detailed_subs.append(s)
+            subs = detailed_subs
+
+        if args.json:
+            out = {
+                "course_id": course_id,
+                "course_name": course_name,
+                "lecturer_id": lecturer_id,
+                "lecturer_name": lecturer_name,
+                "count": len(subs),
+                "submissions": [s.to_dict() for s in subs],
+            }
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return
+
+        print(f"[i] {len(subs)} Einträge für {course_name} gefunden:")
+        for s in subs:
+            cat, sem = fachschaft_db.categorize_submission(s.type_name, s.semester)
+            files_str = f" ({len(s.files)} Datei(en))" if s.files else ""
+            print(f"  - [{cat:<25}] {sem:<12} | {s.type_name:<25} | {s.lecturer_name}{files_str}")
+
+    elif args.alt_cmd == "download":
+        # Kurs auflösen
+        courses = fachschaft_db.get_courses()
+        course_id = None
+        course_name = ""
+        course_arg = str(args.course).strip()
+        if course_arg.isdigit():
+            course_id = int(course_arg)
+            found = next((c for c in courses if c["id"] == course_id), None)
+            course_name = found["name"] if found else f"Kurs_{course_id}"
+        else:
+            match = fachschaft_db.match_course(course_arg, courses)
+            if not match:
+                print(f"[!] Kein Kurs für '{course_arg}' gefunden.", file=sys.stderr)
+                sys.exit(1)
+            course_id = match["id"]
+            course_name = match["name"]
+
+        prof_names = []
+        if args.prof:
+            raw_profs = args.prof if isinstance(args.prof, list) else [args.prof]
+            for item in raw_profs:
+                for part in str(item).split(","):
+                    p = part.strip()
+                    if p:
+                        prof_names.append(p)
+
+        # Zielordner bestimmen
+        if args.dest:
+            target_dir = Path(args.dest)
+        else:
+            cfg = load_config()
+            root_dl = Path(cfg.get("download_dir", str(HERE / "downloads")))
+            matching_fach = None
+            for f in cfg.get("faecher", []):
+                fn = f.get("name", "").lower()
+                if fn == course_name.lower() or course_arg.lower() in fn or fn in course_name.lower():
+                    matching_fach = f
+                    break
+            if matching_fach and matching_fach.get("pfad"):
+                target_dir = Path(matching_fach["pfad"])
+            elif matching_fach:
+                target_dir = root_dl / matching_fach["name"]
+            else:
+                target_dir = root_dl / course_name
+
+        auto_creds = None
+        if args.auto_login:
+            creds = get_stdin_credentials()
+            if creds and creds[0] and creds[1]:
+                auto_creds = creds
+
+        sess = fachschaft_db.FachschaftDBSession()
+        try:
+            downloaded = fachschaft_db.download_all_for_course(
+                course_id=course_id,
+                target_base_dir=target_dir,
+                lecturer_names=prof_names if prof_names else None,
+                session=sess,
+                auto_login_creds=auto_creds,
+            )
+            print(f"[ok] {len(downloaded)} Altklausur(en)/Dateien synchronisiert in: {target_dir}")
+        except fachschaft_db.AuthenticationRequiredError:
+            print("[fehler] Authentifizierung bei Janus erforderlich. Bitte Zugangsdaten angeben.", file=sys.stderr)
+            sys.exit(1)
+        except Exception as e:
+            print(f"[fehler] {e}", file=sys.stderr)
+            sys.exit(1)
+
+
+def cmd_abgabe(args):
+    """ILIAS Übungsblatt-Abgabe (Upload, Listen, Trockenlauf & Deep-Links)."""
+    from iliascore import ilias_abgabe
+
+    # 1. Schneller Cache-Check: Falls bereits gecached und kein --refresh angefordert
+    if args.abgabe_cmd == "list" and not getattr(args, "refresh", False):
+        cached = ilias_abgabe.load_cached_abgabe_info(int(args.course), group_id=args.group)
+        if cached:
+            if args.json:
+                print(json.dumps(cached.to_dict(), ensure_ascii=False, indent=2))
+                return
+            print(f"[i] Kurs (aus Cache): {cached.course_name} [{cached.course_id}]")
+            if cached.groups:
+                print(f"[i] Gefundene Tutoratsgruppen ({len(cached.groups)}):")
+                for g in cached.groups:
+                    is_sel = " (ausgewählt)" if cached.selected_group and g.ref_id == cached.selected_group.ref_id else ""
+                    print(f"  - [{g.ref_id}] {g.title}{is_sel}")
+            if cached.assignments:
+                print(f"\n[i] Übungseinheiten ({len(cached.assignments)}):")
+                for a in cached.assignments:
+                    week_s = f"Woche {a.week:02d}" if a.week else "        "
+                    dl_s = f"Frist: {a.deadline_str}" if a.deadline_str else "keine Frist"
+                    open_s = "[Offen]" if a.is_open else "[Frist abgelaufen]"
+                    print(f"  - {week_s} | {a.title:<25} | {dl_s:<25} | {open_s} | Status: {a.status_str}")
+            return
+
+    with sync_playwright() as pw:
+        browser, context, page = ensure_logged_in(
+            pw, auto_login=args.auto_login, no_browser_fallback=getattr(args, "no_browser", False)
+        )
+        try:
+            if args.abgabe_cmd == "list":
+                info = ilias_abgabe.inspect_course_abgaben(
+                    page,
+                    course_ref_id=int(args.course),
+                    target_group_id_or_name=args.group,
+                )
+                if args.json:
+                    print(json.dumps(info.to_dict(), ensure_ascii=False, indent=2))
+                    return
+
+                print(f"[i] Kurs: {info.course_name} [{info.course_id}]")
+                if info.groups:
+                    print(f"[i] Gefundene Tutoratsgruppen ({len(info.groups)}):")
+                    for g in info.groups:
+                        is_sel = " (ausgewählt)" if info.selected_group and g.ref_id == info.selected_group.ref_id else ""
+                        print(f"  - [{g.ref_id}] {g.title}{is_sel}")
+
+                if info.assignments:
+                    print(f"\n[i] Übungseinheiten ({len(info.assignments)}):")
+                    for a in info.assignments:
+                        week_s = f"Woche {a.week:02d}" if a.week else "        "
+                        dl_s = f"Frist: {a.deadline_str}" if a.deadline_str else "keine Frist"
+                        open_s = "[Offen]" if a.is_open else "[Frist abgelaufen]"
+                        print(f"  - {week_s} | {a.title:<25} | {dl_s:<25} | {open_s} | Status: {a.status_str}")
+                else:
+                    print("[i] Keine Übungseinheiten gefunden.")
+
+            elif args.abgabe_cmd == "upload":
+                result = ilias_abgabe.submit_assignment(
+                    page,
+                    course_ref_id=int(args.course),
+                    week_or_title=args.week,
+                    file_path=args.file,
+                    group_id=args.group,
+                    dry_run=args.dry_run,
+                    on_log=print,
+                )
+                if getattr(args, "json", False):
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                else:
+                    status_prefix = "[ok]" if result["status"] == "ok" else "[dry-run]"
+                    print(f"{status_prefix} {result['message']}")
+                    if result.get("screenshot"):
+                        print(f"       Screenshot: {result['screenshot']}")
+        except ilias_abgabe.AbgabeGeschlossenFehler as e:
+            print(f"[!] {e}", file=sys.stderr)
+            sys.exit(1)
+        except Exception as e:
+            print(f"[fehler] {e}", file=sys.stderr)
+            sys.exit(1)
+        finally:
+            context.close()
+            browser.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description="ILIAS Uni Freiburg Downloader")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1497,14 +1826,58 @@ def main():
     sp_sync.add_argument("--no-browser", action="store_true",
                          help="Bei fehlgeschlagenem Auto-Login KEIN sichtbares Browserfenster öffnen (für Daemon/Hintergrund)")
 
+    sp_daphne = sub.add_parser("daphne", help="DaphneTF (Technische Fakultät) Kurse und Login")
+    dsub = sp_daphne.add_subparsers(dest="daphne_cmd", required=True)
+    p_dlist = dsub.add_parser("list", help="Verfügbare DaphneTF-Kurse anzeigen")
+    p_dlist.add_argument("--period", help="Semester-Slug (z. B. ws2526, ss2025). Standard: aktuellstes")
+    p_dlogin = dsub.add_parser("login", help="Einloggen bei DaphneTF (Zugangsdaten via stdin oder Prompt)")
+
+    sp_alt = sub.add_parser("altklausuren", help="Altklausuren & Prüfungsmaterialien (db.fachschaft.tf KlaDaBa)")
+    altsub = sp_alt.add_subparsers(dest="alt_cmd", required=True)
+    p_asearch = altsub.add_parser("search", help="Nach Fächern oder Dozenten suchen")
+    p_asearch.add_argument("--query", "-q", default="", help="Suchbegriff (z. B. 'Algorithmen' oder 'Kuhn')")
+    p_asearch.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+
+    p_alist = altsub.add_parser("list", help="Verfügbare Altklausuren eines Faches auflisten")
+    p_alist.add_argument("--course", "-c", required=True, help="Kurs-ID oder Kursname (z. B. 89 oder 'Algorithmentheorie')")
+    p_alist.add_argument("--prof", "-p", action="append", help="Optional: Dozent-ID oder Name (kann mehrfach angegeben werden)")
+    p_alist.add_argument("--details", action="store_true", help="Detailansicht inkl. Semester und Dateinamen abrufen")
+    p_alist.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+
+    p_adl = altsub.add_parser("download", help="Altklausuren und Prüfungsmaterialien herunterladen")
+    p_adl.add_argument("--course", "-c", required=True, help="Kurs-ID oder Kursname")
+    p_adl.add_argument("--prof", "-p", action="append", help="Optional: Dozent-ID oder Name (kann mehrfach angegeben werden)")
+    p_adl.add_argument("--dest", "-d", help="Zielordner (Standard: downloads/<Fach>)")
+    p_adl.add_argument("--auto-login", action="store_true", help="Janus-Auto-Login via stdin Zugangsdaten")
+
+    sp_abg = sub.add_parser("abgabe", help="Übungsblatt-Abgabe auf ILIAS (Listen, Upload, Trockenlauf)")
+    abgsub = sp_abg.add_subparsers(dest="abgabe_cmd", required=True)
+    p_abg_list = abgsub.add_parser("list", help="Abgaben und Gruppen eines Kurses auflisten")
+    p_abg_list.add_argument("--course", "-c", required=True, help="Kurs-ID (z. B. 4165011)")
+    p_abg_list.add_argument("--group", "-g", help="Optionale Tutoratsgruppen-ID oder Name")
+    p_abg_list.add_argument("--refresh", action="store_true", help="Cache ignorieren und frisch von ILIAS laden")
+    p_abg_list.add_argument("--auto-login", action="store_true", help="Auto-Login via stdin")
+    p_abg_list.add_argument("--no-browser", action="store_true", help="Kein sichtbares Fenster")
+    p_abg_list.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+
+    p_abg_up = abgsub.add_parser("upload", help="Übungsblatt-PDF auf ILIAS hochladen oder Trockenlauf ausführen")
+    p_abg_up.add_argument("--course", "-c", required=True, help="Kurs-ID (z. B. 4165011)")
+    p_abg_up.add_argument("--week", "-w", required=True, help="Wochen-/Blattnummer (z. B. 4 oder 'Blatt 4')")
+    p_abg_up.add_argument("--file", "-f", required=True, help="Pfad zur Abgabe-PDF")
+    p_abg_up.add_argument("--group", "-g", help="Optionale Tutoratsgruppen-ID oder Name")
+    p_abg_up.add_argument("--dry-run", action="store_true", help="Trockenlauf: Navigation & Formular testen ohne echten Upload")
+    p_abg_up.add_argument("--auto-login", action="store_true", help="Auto-Login via stdin")
+    p_abg_up.add_argument("--no-browser", action="store_true", help="Kein sichtbares Fenster")
+    p_abg_up.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
     p_add = fsub.add_parser("add", help="Fach anlegen/aktualisieren")
     p_add.add_argument("--id", type=int, help="Kurs-ID aus 'run.py list' (bei quelle=ilias)")
     p_add.add_argument("--name", required=True, help="Fachname")
-    p_add.add_argument("--quelle", choices=["ilias", "web", "html"], default="ilias",
-                       help="ilias (Standard), web (Nextcloud-Share) oder html (allgemeine Website). Bei --link wird automatisch erkannt.")
-    p_add.add_argument("--link", help="Link zur Website mit PDFs (Nextcloud-Share oder allgemeine Seite)")
+    p_add.add_argument("--quelle", choices=["ilias", "daphne", "web", "html"], default="ilias",
+                       help="ilias (Standard), daphne (DaphneTF), web (Nextcloud-Share) oder html (allgemeine Website). Bei --link wird automatisch erkannt.")
+    p_add.add_argument("--link", help="Link zur Website mit PDFs (DaphneTF, Nextcloud-Share oder allgemeine Seite)")
     fsub.add_parser("list", help="Fächer anzeigen")
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
     p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")
@@ -1560,6 +1933,18 @@ def main():
 
     if args.cmd == "fach":
         cmd_fach(args)
+        return
+
+    if args.cmd == "daphne":
+        cmd_daphne(args)
+        return
+
+    if args.cmd == "altklausuren":
+        cmd_altklausuren(args)
+        return
+
+    if args.cmd == "abgabe":
+        cmd_abgabe(args)
         return
 
     if args.cmd == "autosync":

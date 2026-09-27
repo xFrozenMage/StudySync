@@ -19,6 +19,21 @@ class WeekdetectTest(unittest.TestCase):
         self.assertEqual(weekdetect.detect_week("Blatt 04 (Abgabe Montag)"), 4)
         self.assertEqual(weekdetect.detect_week("Blatt 11-Aufgabe 2"), 11)
 
+    def test_exercise_and_sheet(self):
+        self.assertEqual(weekdetect.detect_week("exercise-01.pdf"), 1)
+        self.assertEqual(weekdetect.detect_week("exercise-14.pdf"), 14)
+        self.assertEqual(weekdetect.detect_week("sheet_02.pdf"), 2)
+        self.assertEqual(weekdetect.detect_week("assignment_03.zip"), 3)
+        self.assertEqual(weekdetect.detect_week("solution-01.pdf"), 1)
+        self.assertEqual(weekdetect.detect_week("homework-05.pdf"), 5)
+        self.assertEqual(weekdetect.detect_week("serie_06.pdf"), 6)
+        self.assertEqual(weekdetect.detect_week("lab07.pdf"), 7)
+
+    def test_custom_keywords(self):
+        self.assertEqual(weekdetect.detect_week("tutorium_08.pdf", custom_keywords=["tutorium"]), 8)
+        self.assertEqual(weekdetect.detect_week("challenge-09.pdf", custom_keywords=["challenge", "aufgabe"]), 9)
+        self.assertIsNone(weekdetect.detect_week("unbekannt-09.pdf", custom_keywords=["tutorium"]))
+
     def test_kein_treffer(self):
         self.assertIsNone(weekdetect.detect_week("Organisatorisches"))
         self.assertIsNone(weekdetect.detect_week("wort woche"))  # ohne Zahl

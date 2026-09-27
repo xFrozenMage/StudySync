@@ -17,11 +17,12 @@ from pathlib import Path
 
 from . import tls
 from . import versions
+from .filetypes import SUPPORTED_EXTENSIONS
 
 NEXTCLOUD_TOKEN_RE = re.compile(r"/s/([A-Za-z0-9_-]+)")
 
 # Nur diese Endungen werden heruntergeladen (kein Video, Audio, etc.)
-KEEP_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".zip", ".tex"}
+KEEP_EXTENSIONS = set(SUPPORTED_EXTENSIONS)
 
 
 def is_supported(link: str) -> bool:

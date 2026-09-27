@@ -270,7 +270,7 @@ struct DropPopoverView: View {
                                 }
                             )) { providers in
                                 guard let provider = providers.first else { return false }
-                                provider.loadObject(ofClass: URL.self) { url, _ in
+                                _ = provider.loadObject(ofClass: URL.self) { url, _ in
                                     guard let url else { return }
                                     Task { @MainActor in
                                         dropdown.fachGewaehlt(fach, url: url)

@@ -4,7 +4,7 @@ import SwiftUI
 import UserNotifications
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSWindowDelegate, NSMenuDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate, NSWindowDelegate, NSMenuDelegate, NSPopoverDelegate {
     let model: AppModel
 
     private var statusItem: NSStatusItem?
@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var infoFaecher: NSMenuItem?
     private var infoFehler: NSMenuItem?
     private var updateMenuItem: NSMenuItem?
+    private var syncAlleMenuItem: NSMenuItem?
+    private var syncFaecherItem: NSMenuItem?
+    private var syncFaecherSubMenu: NSMenu?
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
     private var statistikFenster: NSWindow?
@@ -160,14 +163,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         willkommenFenster = fenster
         NSApp.setActivationPolicy(.regular)
         fenster.makeKeyAndOrderFront(nil)
-        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Statistik-Fenster aus den Einstellungen öffnen (einmalig, wiederverwendbar).
     private func zeigeStatistikFenster() {
         if let statistikFenster {
             statistikFenster.makeKeyAndOrderFront(nil)
-            NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            NSApp.activate(ignoringOtherApps: true)
             return
         }
         let fenster = NSWindow(
@@ -185,7 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         statistikFenster = fenster
         NSApp.setActivationPolicy(.regular)
         fenster.makeKeyAndOrderFront(nil)
-        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -259,6 +265,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menue.addItem(infoAutoSync ?? NSMenuItem())
         menue.addItem(infoLetzterSync ?? NSMenuItem())
         menue.addItem(infoFaecher ?? NSMenuItem())
+        menue.addItem(.separator())
+
+        let syncAlle = menueEintrag(#selector(alleFaecherSync), titel: "Alle Fächer jetzt synchronisieren", taste: "s")
+        syncAlleMenuItem = syncAlle
+        menue.addItem(syncAlle)
+
+        let subItem = NSMenuItem(title: "Fach synchronisieren", action: nil, keyEquivalent: "")
+        let subMenu = NSMenu()
+        subItem.submenu = subMenu
+        syncFaecherItem = subItem
+        syncFaecherSubMenu = subMenu
+        menue.addItem(subItem)
+
         menue.addItem(.separator())
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
 
@@ -334,9 +353,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func starteWatchdog() {
         beendeWatchdog()
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard let self, let popover = self.dropPopover, let flow = self.dropFlow else { return }
-            if popover.isShown && flow.zeigtFachAuswahl && Date().timeIntervalSince(flow.dropAktivitaet) > 4.0 {
-                self.schliesseDropPopover()
+            Task { @MainActor [weak self] in
+                guard let self, let popover = self.dropPopover, let flow = self.dropFlow else { return }
+                if popover.isShown && flow.zeigtFachAuswahl && Date().timeIntervalSince(flow.dropAktivitaet) > 4.0 {
+                    self.schliesseDropPopover()
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -358,6 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         infoFaecher?.title = fachZeile
         AppUpdate.shared.pruefe()
         aktualisiereStatus()
+        aktualisiereSyncMenue()
     }
 
     /// Icon + Fehler-/Update-Eintrag an den letzten Status anpassen. Wird beim
@@ -367,6 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         aktualisiereIcon()
         aktualisiereFehlerMenue()
         aktualisiereUpdateMenue()
+        aktualisiereSyncMenue()
     }
 
     private func aktualisiereIcon() {
@@ -489,13 +512,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         updateMenuItem.attributedTitle = attr
     }
 
+    private func aktualisiereSyncMenue() {
+        let syncLaeuft = model.syncRunning
+        let keineFaecher = model.faecher.isEmpty
+        syncAlleMenuItem?.isEnabled = !syncLaeuft && !keineFaecher
+        syncAlleMenuItem?.title = syncLaeuft ? "Sync läuft gerade …" : "Alle Fächer jetzt synchronisieren"
+
+        guard let subMenu = syncFaecherSubMenu, let subItem = syncFaecherItem else { return }
+        subMenu.removeAllItems()
+        if keineFaecher {
+            subItem.isHidden = true
+        } else {
+            subItem.isHidden = false
+            for fach in model.faecher.sorted(by: { $0.name < $1.name }) {
+                let item = NSMenuItem(title: fach.name, action: #selector(einzelFachSync(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = fach.id
+                item.isEnabled = !syncLaeuft
+                subMenu.addItem(item)
+            }
+        }
+    }
+
     // MARK: - Menü-Aktionen
+
+    @objc private func alleFaecherSync() {
+        model.syncAlle()
+    }
+
+    @objc private func einzelFachSync(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? Int else { return }
+        model.syncFach(id: id)
+    }
 
     @objc private func appOeffnen() {
         NSApp.setActivationPolicy(.regular)
         wendeSeitenleistenBreiteAn()
         hauptFenster?.makeKeyAndOrderFront(nil)
-        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Erzwingt die eingestellte Seitenleisten-Breite an der NSSplitView des

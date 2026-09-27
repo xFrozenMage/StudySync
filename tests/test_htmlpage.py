@@ -41,6 +41,23 @@ class HtmlpageTest(unittest.TestCase):
         self.assertIn("kurs/folien", folders)
         self.assertIn("uebungen", folders)
 
+    def test_parse_multi_format_links(self):
+        html = """
+        <html><body>
+          <a href="code/starter.zip">Starter Code</a>
+          <a href="uebung.py">Python Skript</a>
+          <a href="demo.ipynb">Jupyter Notebook</a>
+          <a href="audio.mp3">Ignoriertes Audio</a>
+        </body></html>
+        """
+        result = htmlpage.parse_pdf_links(html, "https://ex.org/kurs/")
+        self.assertEqual(len(result), 3)
+        names = {name for _, name, _ in result}
+        self.assertIn("starter.zip", names)
+        self.assertIn("uebung.py", names)
+        self.assertIn("demo.ipynb", names)
+        self.assertNotIn("audio.mp3", names)
+
     def test_direct_pdf_entry(self):
         e = htmlpage._direct_pdf_entry("https://x.y/skript/folien/vorlesung-01.pdf")
         self.assertIsNotNone(e)

@@ -4,37 +4,49 @@ struct RegelChips: View {
     @Binding var woerter: [String]
     @State private var eingabe = ""
 
+    private func hinzufuegen() {
+        let w = eingabe.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !w.isEmpty && !woerter.contains(w) {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                woerter.append(w)
+            }
+        }
+        eingabe = ""
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             FlowLayout {
                 ForEach(woerter, id: \.self) { wort in
                     Chip(text: wort) {
-                        woerter.removeAll { $0 == wort }
-                    }
-                }
-            }
-            HStack {
-                TextField("Wort hinzufügen …", text: $eingabe)
-                    .onSubmit {
-                        let w = eingabe.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !w.isEmpty && !woerter.contains(w) {
-                            woerter.append(w)
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                            woerter.removeAll { $0 == wort }
                         }
-                        eingabe = ""
                     }
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 240)
-                Button {
-                    let w = eingabe.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !w.isEmpty && !woerter.contains(w) {
-                        woerter.append(w)
-                    }
-                    eingabe = ""
-                } label: {
-                    Image(systemName: "plus.circle.fill")
                 }
-                .disabled(eingabe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            HStack(spacing: 6) {
+                Image(systemName: "tag.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("Wort hinzufügen …", text: $eingabe)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .rounded))
+                    .onSubmit { hinzufuegen() }
+                if !eingabe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: hinzufuegen) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+            .frame(maxWidth: 240)
         }
     }
 }
@@ -42,20 +54,28 @@ struct RegelChips: View {
 struct Chip: View {
     let text: String
     let onRemove: () -> Void
+    @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             Text(text)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
             Button(action: onRemove) {
-                Image(systemName: "xmark.circle.fill")
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-        .overlay(Capsule().stroke(Color.accentColor.opacity(0.3)))
+        .background(
+            Capsule()
+                .fill(hovered ? Color.accentColor.opacity(0.18) : Color.accentColor.opacity(0.12))
+        )
+        .overlay(Capsule().stroke(Color.accentColor.opacity(0.25), lineWidth: 0.8))
+        .onHover { hovered = $0 }
+        .animation(.easeInOut(duration: 0.15), value: hovered)
     }
 }
 

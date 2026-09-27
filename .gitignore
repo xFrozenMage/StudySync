@@ -1,6 +1,10 @@
 # Sessions & Konfiguration
 session.json
+session_*.json
 config.json
+courses_*.json
+lecturers_*.json
+ilias_abgaben_cache.json
 
 # Downloads
 downloads/

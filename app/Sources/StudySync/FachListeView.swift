@@ -7,7 +7,6 @@ struct FachListeView: View {
     @State private var fachContextMenu: Fach?
     @State private var zeigeEntfernenDialog = false
     @State private var vorlageFeedback: String?
-
     private static let dashboardID = "__dashboard__"
 
     private var ausgewaehlt: Fach? {
@@ -20,25 +19,38 @@ struct FachListeView: View {
     var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
+                // Header oben links: Minimalistisches Emblem & Taktile Steuerkapsel
+                sidebarKopf
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+
                 List(selection: $selection) {
                     Section {
-                        Label("Übersicht", systemImage: "house.fill")
+                        SidebarUebersichtEintrag()
                             .tag(Self.dashboardID)
                     }
 
-                    Section("Fächer") {
+                    Section {
                         ForEach(faecher) { fach in
-                            HStack {
-                                Label(fach.name, systemImage: "book.closed")
-                                if model.leereFaecher.contains(fach.id) {
-                                    Spacer()
-                                    Text("(leer)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            SidebarFachEintrag(
+                                fach: fach,
+                                istLeer: model.leereFaecher.contains(fach.id)
+                            )
                             .tag(fach.id.description)
                             .contextMenu {
+                                Button {
+                                    model.oeffneImFinder(fach: fach)
+                                } label: {
+                                    Label("Im Finder anzeigen", systemImage: "folder")
+                                }
+                                Button {
+                                    model.syncFach(id: fach.id)
+                                } label: {
+                                    Label("Jetzt synchronisieren", systemImage: "arrow.clockwise")
+                                }
+                                .disabled(model.syncRunning)
+                                Divider()
                                 Button {
                                     model.runFach(["fach", "set-vorlage", "--id", "\(fach.id)"])
                                     withAnimation { vorlageFeedback = fach.name }
@@ -60,25 +72,30 @@ struct FachListeView: View {
                         }
                         if faecher.isEmpty {
                             Text("Noch keine Fächer")
+                                .font(.system(size: 12, design: .rounded))
                                 .foregroundStyle(.secondary)
+                                .padding(.vertical, 4)
+                        }
+                    } header: {
+                        HStack {
+                            Text("Fächer")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if !faecher.isEmpty {
+                                Text("\(faecher.count)")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
                     }
                 }
                 .listStyle(.sidebar)
 
-                Divider()
-                HStack {
-                    Button {
-                        showHinzufuegen = true
-                    } label: {
-                        Label("Hinzufügen", systemImage: "plus")
-                    }
-                    Spacer()
-                }
-                .padding(8)
+                // Unten: Linear/Things-Stil Aktionsleiste
+                sidebarFuss
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: AppEinstellungen.seitenleistenBreite, max: 400)
-            .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(min: 180, ideal: AppEinstellungen.seitenleistenBreite, max: 400)
         } detail: {
             if let fach = ausgewaehlt {
                 FachDetailView(fach: fach)
@@ -88,7 +105,7 @@ struct FachListeView: View {
             }
         }
         .navigationTitle("StudySync")
-            .toolbarBackground(.hidden, for: .windowToolbar)
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .sheet(isPresented: $showHinzufuegen) {
             FachHinzufuegenView()
         }
@@ -110,12 +127,16 @@ struct FachListeView: View {
         .overlay(alignment: .top) {
             if let name = vorlageFeedback {
                 Text("\u{201E}\(name)\u{201C} als Vorlage gespeichert.")
-                    .font(.callout)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                    .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-                    .padding(.top, 8)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                    .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -132,5 +153,149 @@ struct FachListeView: View {
                 selection = Self.dashboardID
             }
         }
+    }
+
+    // MARK: - Kopfbereich (Oben links: Ruhiges Emblem)
+
+    private var sidebarKopf: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
+                    )
+                Image(systemName: "graduationcap.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            Text("StudySync")
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+
+            Spacer()
+
+            if model.syncRunning {
+                ProgressView()
+                    .controlSize(.mini)
+                    .help("Synchronisation läuft …")
+            }
+        }
+    }
+
+    // MARK: - Fußbereich (Unten: Dezent & aufgeräumt)
+
+    private var sidebarFuss: some View {
+        VStack(spacing: 6) {
+            Divider()
+                .opacity(0.3)
+            Button {
+                showHinzufuegen = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("Fach hinzufügen")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+// MARK: - Übersicht-Zeile (Monochrom, ruhig)
+
+private struct SidebarUebersichtEintrag: View {
+    var body: some View {
+        HStack(spacing: 9) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.07))
+                    .frame(width: 22, height: 22)
+                Image(systemName: "house.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            Text("Übersicht")
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Kurs-Monogramm-Zeile (Kein Rainbow-Gradient)
+
+private struct SidebarFachEintrag: View {
+    let fach: Fach
+    let istLeer: Bool
+
+    /// Berechnet ein prägnantes, elegantes Monogramm (z. B. "M2", "C++", "AL")
+    private var monogramm: String {
+        let name = fach.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.lowercased().hasPrefix("c++") {
+            return "C++"
+        }
+        let teile = name.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" })
+        if teile.count >= 2 {
+            let er = teile[0].prefix(1)
+            let zw = teile[1].prefix(1)
+            // Wenn die zweite Komponente eine römische Ziffer ist (z. B. II)
+            if teile[1].uppercased().hasPrefix("II") {
+                return "\(er)2".uppercased()
+            } else if teile[1].uppercased().hasPrefix("I") {
+                return "\(er)1".uppercased()
+            }
+            return "\(er)\(zw)".uppercased()
+        } else if let einz = teile.first {
+            return String(einz.prefix(2)).uppercased()
+        }
+        return "FA"
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            // Typografisches Monogramm-Badge
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(width: 24, height: 22)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+                Text(monogramm)
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary.opacity(0.85))
+            }
+
+            Text(fach.name)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .lineLimit(1)
+
+            Spacer()
+
+            if istLeer {
+                Text("Leer")
+                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.04), in: Capsule())
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

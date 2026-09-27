@@ -1,0 +1,429 @@
+import SwiftUI
+import AppKit
+
+struct IliasAbgabePanel: View {
+    @EnvironmentObject var model: AppModel
+    let fach: Fach
+
+    @State private var abgabeDaten: IliasCourseAbgabeResponse?
+    @State private var istAmLaden = false
+    @State private var uploadLaeuft = false
+    @State private var ausgewaehlteGruppe: IliasGroupEntry?
+    @State private var uploadLogs: [String] = []
+    @State private var letzteQuittungPfad: String?
+    @State private var manuellGewaehlteDateien: [String: URL] = [:] // key: woche/title -> file URL
+    @State private var zeigeDetails = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            headerBereich
+
+            if let daten = abgabeDaten {
+                gruppenAuswahlLeiste(daten: daten)
+
+                if istAmLaden {
+                    ladeIndikator
+                } else if !daten.assignments.isEmpty {
+                    assignmentsListe(assignments: daten.assignments)
+                } else {
+                    keineAssignmentsHinweis
+                }
+            } else if istAmLaden {
+                ladeIndikator
+            } else {
+                startPruefungHinweis
+            }
+
+            if uploadLaeuft || !uploadLogs.isEmpty {
+                logBereich
+            }
+        }
+        .task(id: fach.id) {
+            await ladeUebersicht(refresh: false)
+        }
+    }
+
+    // MARK: - Header Bereich
+
+    private var headerBereich: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(abgabeDaten?.courseName ?? fach.name)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+
+                    Text("ilias.uni-freiburg.de")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.12), in: Capsule())
+                }
+
+                if let daten = abgabeDaten {
+                    Text("\(daten.assignments.count) Übungseinheiten erfasst")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("ILIAS-Übungsblätter & Abgabestatus")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            Button {
+                Task { await ladeUebersicht(refresh: true) }
+            } label: {
+                HStack(spacing: 5) {
+                    if istAmLaden {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    Text(istAmLaden ? "Wird geladen …" : "Neu von ILIAS laden")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(istAmLaden || uploadLaeuft)
+            .help("Ignoriert den Cache und lädt Gruppen und Fristen frisch von ILIAS")
+        }
+    }
+
+    // MARK: - Gruppen-Auswahl
+
+    private func gruppenAuswahlLeiste(daten: IliasCourseAbgabeResponse) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "person.2.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+            Text("Tutoratsgruppe:")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.secondary)
+
+            if !daten.groups.isEmpty {
+                Menu {
+                    ForEach(daten.groups) { g in
+                        Button {
+                            ausgewaehlteGruppe = g
+                            Task {
+                                await ladeUebersicht(gruppeId: g.refId, refresh: false)
+                            }
+                        } label: {
+                            HStack {
+                                Text(g.title)
+                                if (ausgewaehlteGruppe?.refId ?? daten.selectedGroup?.refId) == g.refId {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(ausgewaehlteGruppe?.title ?? daten.selectedGroup?.title ?? "Gruppe wählen …")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.blue.opacity(0.2), lineWidth: 0.5))
+                }
+                .menuStyle(.borderlessButton)
+
+                Button {
+                    Task { await ladeUebersicht(gruppeId: ausgewaehlteGruppe?.refId, refresh: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Tutoratsgruppen & Fristen frisch von ILIAS neu laden")
+                .disabled(istAmLaden || uploadLaeuft)
+            } else {
+                Text(daten.selectedGroup?.title ?? "Zentrale Kurs-Abgabe (keine Untergruppen)")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if let exTitle = daten.exerciseTitle, !exTitle.isEmpty {
+                Text(exTitle)
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.04), in: Capsule())
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
+    }
+
+    // MARK: - Assignments Liste
+
+    private func assignmentsListe(assignments: [IliasAssignmentEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(assignments) { a in
+                assignmentZeile(assignment: a)
+            }
+        }
+    }
+
+    private func assignmentZeile(assignment: IliasAssignmentEntry) -> some View {
+        let wocheNr = assignment.week ?? 0
+        let lokaleDatei = manuellGewaehlteDateien[assignment.id] ?? model.lokaleAbgabeDatei(fach: fach, woche: wocheNr)
+
+        return HStack(spacing: 10) {
+            // Status-Icon
+            Image(systemName: assignment.isAbgegeben ? "checkmark.circle.fill" : (assignment.isFristAbgelaufen ? "clock.badge.xmark" : "tray.and.arrow.up.fill"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(assignment.isAbgegeben ? Color.green : (assignment.isFristAbgelaufen ? Color.secondary : Color.blue))
+                .frame(width: 18)
+
+            // Woche & Titel
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    if let w = assignment.week {
+                        Text("Woche \(String(format: "%02d", w))")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                    }
+                    Text(assignment.title)
+                        .font(.system(size: 12, design: .rounded))
+                        .foregroundStyle(assignment.week != nil ? Color.secondary : Color.primary)
+                }
+
+                if !assignment.deadlineStr.isEmpty {
+                    Text("Frist: \(assignment.deadlineStr)")
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(assignment.isFristAbgelaufen ? Color.secondary : Color.orange)
+                }
+            }
+
+            Spacer()
+
+            // Status Badge
+            Text(assignment.statusStr)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(assignment.isAbgegeben ? Color.green : (assignment.isFristAbgelaufen ? Color.secondary : Color.blue))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    (assignment.isAbgegeben ? Color.green : (assignment.isFristAbgelaufen ? Color.primary : Color.blue)).opacity(0.08),
+                    in: Capsule()
+                )
+
+            // Lokale Datei Info / Picker
+            if let datei = lokaleDatei {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.fill")
+                        .font(.system(size: 9))
+                    Text(datei.lastPathComponent)
+                        .font(.system(size: 10, design: .monospaced))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(.green)
+                .help("Lokale Abgabe-PDF bereit: \(datei.path)")
+            } else {
+                Button {
+                    waehleLokaleDatei(fuer: assignment)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus.circle")
+                        Text("PDF wählen")
+                    }
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Aktions-Buttons
+            HStack(spacing: 6) {
+                // Direktsprung-Link in den Browser
+                if let urlString = assignment.submissionUrl.isEmpty ? (abgabeDaten?.exerciseRefId.map { "https://ilias.uni-freiburg.de/ilias.php?baseClass=ilRepositoryGUI&cmd=view&ref_id=\($0)" }) : assignment.submissionUrl,
+                   let url = URL(string: urlString) {
+                    Link(destination: url) {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.blue)
+                    .help("Öffnet diese Übungseinheit direkt in ILIAS")
+                }
+
+                // Upload- / Dry-Run-Button
+                Button {
+                    starteUpload(fuer: assignment, lokaleDatei: lokaleDatei, dryRun: assignment.isFristAbgelaufen)
+                } label: {
+                    if uploadLaeuft {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: assignment.isFristAbgelaufen ? "flask.fill" : "arrow.up.circle.fill")
+                            Text(assignment.isFristAbgelaufen ? "Trockenlauf" : "Abgeben")
+                        }
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(assignment.isFristAbgelaufen ? .secondary : .blue)
+                .disabled(uploadLaeuft || lokaleDatei == nil)
+                .help(assignment.isFristAbgelaufen ? "Frist abgelaufen (Semesterpause): Trockenlauf testet die Navigation und erstellt einen Screenshot." : "Lädt deine fertige PDF direkt in ILIAS hoch.")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.04), lineWidth: 0.5))
+    }
+
+    // MARK: - Hinweise & Logs
+
+    private var ladeIndikator: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Durchsuche ILIAS-Kurs nach Gruppen und Übungen (Klappmenüs werden entfaltet) …")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var keineAssignmentsHinweis: some View {
+        Text("Keine aktiven Übungseinheiten in der gewählten Gruppe gefunden.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 4)
+    }
+
+    private var startPruefungHinweis: some View {
+        Text("Noch keine Abgabetermine geladen. Klicke auf 'Aktualisieren', um ILIAS zu prüfen.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 4)
+    }
+
+    private var logBereich: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(uploadLogs.suffix(6).enumerated()), id: \.offset) { _, log in
+                        Text(log)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(log.contains("[✓]") || log.contains("[ok]") ? .green : (log.contains("[!]") ? .orange : .secondary))
+                            .textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+            }
+            .frame(maxHeight: 100)
+            .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 6))
+
+            if let receipt = letzteQuittungPfad, !receipt.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.green)
+                    Text("Quittung gesichert:")
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    Button((receipt as NSString).lastPathComponent) {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: receipt))
+                    }
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.blue)
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    // MARK: - Aktionen
+
+    private func ladeUebersicht(gruppeId: Int? = nil, refresh: Bool = false) async {
+        istAmLaden = true
+        let gid = gruppeId ?? ausgewaehlteGruppe?.refId
+        let res = await model.ladeIliasAbgaben(fuer: fach, gruppeId: gid, refresh: refresh)
+        await MainActor.run {
+            if let res {
+                self.abgabeDaten = res
+                if let target = res.groups.first(where: { $0.refId == (gid ?? res.selectedGroup?.refId) }) {
+                    self.ausgewaehlteGruppe = target
+                } else {
+                    self.ausgewaehlteGruppe = res.selectedGroup
+                }
+            }
+            self.istAmLaden = false
+        }
+    }
+
+    private func waehleLokaleDatei(fuer assignment: IliasAssignmentEntry) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.pdf]
+        panel.prompt = "Auswählen"
+        panel.message = "Wähle deine fertige Abgabe-PDF für \(assignment.title):"
+
+        if panel.runModal() == .OK, let url = panel.url {
+            manuellGewaehlteDateien[assignment.id] = url
+        }
+    }
+
+    private func starteUpload(fuer assignment: IliasAssignmentEntry, lokaleDatei: URL?, dryRun: Bool) {
+        guard !uploadLaeuft, let datei = lokaleDatei else { return }
+        uploadLaeuft = true
+        uploadLogs.removeAll()
+        letzteQuittungPfad = nil
+
+        let wocheNr = assignment.week ?? 1
+        let gruppeId = ausgewaehlteGruppe?.refId ?? abgabeDaten?.selectedGroup?.refId
+
+        let modusText = dryRun ? "Trockenlauf (Navigation & Formular-Prüfung)" : "Upload"
+        uploadLogs.append("[*] Starte \(modusText) für \(assignment.title)...")
+
+        Task {
+            do {
+                let ergebnis = try await model.uploadIliasAbgabe(
+                    fuer: fach,
+                    woche: wocheNr,
+                    dateiPfad: datei.path,
+                    gruppeId: gruppeId,
+                    dryRun: dryRun
+                ) { zeile in
+                    uploadLogs.append(zeile)
+                }
+
+                if let res = ergebnis {
+                    self.letzteQuittungPfad = res.screenshot
+                    uploadLogs.append("[ok] \(res.message)")
+                }
+            } catch {
+                uploadLogs.append("[!] \(error.localizedDescription)")
+            }
+            uploadLaeuft = false
+            await ladeUebersicht(gruppeId: gruppeId)
+        }
+    }
+}

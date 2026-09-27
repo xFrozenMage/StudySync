@@ -170,7 +170,7 @@ enum TerminExtraktor {
         if s.contains("ueblatt") || s.contains("uebungsblatt") { return true }
         guard let name = s.split(separator: "/").last else { return false }
         guard let rx = try? NSRegularExpression(
-            pattern: #"^(blatt|ueblatt|uebungsblatt|uebung|aufgabe|exercise)[ _\-]?\d"#
+            pattern: #"^(blatt|ueblatt|uebungsblatt|uebung|aufgabe|exercise|sheet|assignment|homework|hw|serie|lab|problem)[ _\-]?\d"#
         ) else { return false }
         let nname = String(name)
         return rx.firstMatch(in: nname, range: NSRange(location: 0, length: (nname as NSString).length)) != nil
@@ -740,16 +740,14 @@ enum TerminExtraktor {
     }
 
     private static func blattAus(quelle: String) -> Int? {
-        // Wie weekdetect.py: "uebungsblatt01"/"ueblatt01"/"blatt-01" (auch mit
-        // _ oder - als Trenner und optionaler führender 0).
-        if let m = eineFee(#"(?:uebungsblatt|ueblatt|blatt)[\s_\-]*0?(\d{1,2})"#, in: quelle) {
+        if let m = eineFee(#"(?:uebungsblatt|ueblatt|blatt|exercise|sheet|assignment|aufgabe|homework|hw|serie|lab|problem)[\s_\-]*0?(\d{1,2})"#, in: quelle) {
             return Int(m)
         }
         return nil
     }
 
     private static func wocheAus(quelle: String) -> Int? {
-        if let m = eineFee(#"Woche\s*(\d{1,2})"#, in: quelle) {
+        if let m = eineFee(#"(?:woche|week)\s*0?(\d{1,2})"#, in: quelle) {
             return Int(m)
         }
         return nil

@@ -17,7 +17,7 @@ from . import classify
 from . import weekdetect
 
 SONSTIGES = "Sonstiges"
-SORTIER_ORDNER = {"Folien", "Uebungen", SONSTIGES}
+SORTIER_ORDNER = {"Folien", "Uebungen", SONSTIGES, "Altklausuren & Pruefungsmaterial"}
 
 
 def sanitize(name: str) -> str:
@@ -61,10 +61,12 @@ def build_kind(fach: dict) -> dict:
 def target_path(fach: dict, cdir: Path, folder_context: str, filename: str) -> Path:
     """Finales Ziel einer Datei innerhalb des Kurs-Ordners (ohne Datei anzufassen)."""
     text = f"{folder_context} {filename}".strip()
-    cat = classify.classify(text, fach.get("regeln") or {})
+    regeln = fach.get("regeln") or {}
+    cat = classify.classify(text, regeln)
     kind = build_kind(fach)
     if cat == "uebung":
-        week = weekdetect.detect_week(text)
+        custom_kw = regeln.get("uebung") or []
+        week = weekdetect.detect_week(text, custom_keywords=custom_kw)
         base = cdir / kind["uebung"]
         if week:
             return base / f"Woche {week:02d}" / filename
@@ -139,14 +141,16 @@ def move_file(src: Path, dst: Path) -> str:
         pass  # gleiche Datei nicht ermittelbar (z. B. dst existiert nicht)
     if dst.exists():
         if dst.stat().st_size == src.stat().st_size:
-            # Ziel ist identisch (gleiche Größe) – die Quelldatei ist ein
-            # Duplikat und darf nicht liegen bleiben (sonst landet sie beim
-            # nächsten Lauf erneut im Papierkorb-Ordner des Downloads).
-            try:
-                os.unlink(src)
-            except OSError:
-                return "fehler"
-            return "skip"
+            from . import versions
+            if versions.datei_sha256(dst) == versions.datei_sha256(src):
+                # Ziel ist identisch (gleicher Hash) – die Quelldatei ist ein
+                # Duplikat und darf nicht liegen bleiben (sonst landet sie beim
+                # nächsten Lauf erneut im Papierkorb-Ordner des Downloads).
+                try:
+                    os.unlink(src)
+                except OSError:
+                    return "fehler"
+                return "skip"
         stem, suffix = dst.stem, dst.suffix
         n = 1
         while True:

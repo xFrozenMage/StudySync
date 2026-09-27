@@ -1,0 +1,504 @@
+"""DaphneTF Anbindung für die Technische Fakultät (TF) der Universität Freiburg.
+
+Unterstützt Fächer von https://daphne.tf.uni-freiburg.de:
+- Automatischer oder sitzungsbasierter Login mit dem Uni-Account (RZ-Konto)
+- Session-Caching in session_daphne.json (0600 Zugriffsrechte)
+- Auslesen von Kursen und Semestern (/periods/)
+- Einsammeln von Übungsblättern, Starter-Code (.zip, .tar.gz, .cpp, .py) und Materialien
+- Automatisches Verfolgen verlinkter Vorlesungswebseiten (/links/webseite, Wiki, etc.)
+  zum Herunterladen der Vorlesungsfolien
+- Vollständige Integration in den Sorter, Versionierung (versions.py) und Abgabe-Erkennung
+"""
+from __future__ import annotations
+
+import http.cookiejar
+import json
+import os
+import re
+import socket
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from . import filetypes, htmlpage, tls, versions
+from .filetypes import is_supported_file
+from .organize import Sorter
+
+DAPHNE_HOST = "daphne.tf.uni-freiburg.de"
+DAPHNE_BASE = f"https://{DAPHNE_HOST}"
+LOGIN_PATH = "/login/"
+LOGIN_URL = f"{DAPHNE_BASE}{LOGIN_PATH}?next=/"
+PERIODS_URL = f"{DAPHNE_BASE}/periods/"
+
+HERE = Path(__file__).resolve().parent.parent
+DEFAULT_SESSION_FILE = HERE / "session_daphne.json"
+
+_HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
+_CSRF_INPUT_RE = re.compile(r'name=["\']csrfmiddlewaretoken["\']\s+value=["\']([^"\']+)["\']', re.IGNORECASE)
+
+
+def is_supported(link: str) -> bool:
+    """True, wenn der Link auf DaphneTF (daphne.tf.uni-freiburg.de) verweist."""
+    if not link:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(link.strip())
+        host = (parsed.hostname or "").lower()
+        return host == DAPHNE_HOST or host.endswith(".tf.uni-freiburg.de") and "daphne" in host
+    except Exception:
+        return False
+
+
+def normalize_course_url(link: str) -> str:
+    """Normalisiert einen Daphne-Link zu einer vollständigen HTTPS-URL der Kursseite."""
+    link = (link or "").strip()
+    if not link.startswith("http://") and not link.startswith("https://"):
+        if link.startswith("/"):
+            link = f"{DAPHNE_BASE}{link}"
+        else:
+            link = f"{DAPHNE_BASE}/{link}"
+    parsed = urllib.parse.urlparse(link)
+    parts = [p for p in parsed.path.strip("/").split("/") if p]
+    if len(parts) >= 2 and (parts[0].startswith("ss") or parts[0].startswith("ws")):
+        return f"{DAPHNE_BASE}/{parts[0]}/{parts[1]}/"
+    if not link.endswith("/"):
+        link += "/"
+    return link
+
+
+def extract_course_slugs(url: str) -> tuple[str, str]:
+    """Extrahiert (period_slug, course_slug) aus einer Daphne-Kurs-URL.
+
+    Z. B. 'https://daphne.tf.uni-freiburg.de/ws2526/AlgoTheo/' -> ('ws2526', 'AlgoTheo')
+    """
+    parsed = urllib.parse.urlparse(url)
+    parts = [p for p in parsed.path.strip("/").split("/") if p]
+    period = parts[0] if len(parts) >= 1 else ""
+    course = parts[1] if len(parts) >= 2 else ""
+    return period, course
+
+
+class DaphneSession:
+    """Verwaltet Login, Session-Cookies und HTTP-Anfragen an DaphneTF."""
+
+    def __init__(self, session_file: Path | str | None = None):
+        self.session_file = Path(session_file or DEFAULT_SESSION_FILE)
+        self.cookie_jar = http.cookiejar.CookieJar()
+        self._opener: urllib.request.OpenerDirector | None = None
+        self._rebuild_opener()
+        self.load()
+
+    def _rebuild_opener(self) -> None:
+        handler = urllib.request.HTTPCookieProcessor(self.cookie_jar)
+        ssl_ctx = tls.default_ssl_context()
+        https_handler = urllib.request.HTTPSHandler(context=ssl_ctx)
+        self._opener = urllib.request.build_opener(handler, https_handler)
+
+    def load(self) -> bool:
+        """Lädt gespeicherte Cookies aus session_daphne.json."""
+        if not self.session_file.exists():
+            return False
+        try:
+            data = json.loads(self.session_file.read_text(encoding="utf-8"))
+            cookies = data.get("cookies", {})
+            for name, val in cookies.items():
+                c = http.cookiejar.Cookie(
+                    version=0,
+                    name=name,
+                    value=val,
+                    port=None,
+                    port_specified=False,
+                    domain=DAPHNE_HOST,
+                    domain_specified=True,
+                    domain_initial_dot=False,
+                    path="/",
+                    path_specified=True,
+                    secure=True,
+                    expires=None,
+                    discard=False,
+                    comment=None,
+                    comment_url=None,
+                    rest={},
+                    rfc2109=False,
+                )
+                self.cookie_jar.set_cookie(c)
+            return bool(cookies.get("sessionid"))
+        except Exception:
+            return False
+
+    def save(self) -> None:
+        """Speichert aktuelle Session-Cookies atomar und mit 0600 Rechten."""
+        cookies = {}
+        for c in self.cookie_jar:
+            if c.domain in (DAPHNE_HOST, f".{DAPHNE_HOST}"):
+                cookies[c.name] = c.value
+        data = {
+            "cookies": cookies,
+            "saved_at": time.time(),
+        }
+        self.session_file.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(data, indent=2)
+        from .config import atomic_write_text
+
+        atomic_write_text(self.session_file, raw)
+        try:
+            os.chmod(self.session_file, 0o600)
+        except OSError:
+            pass
+
+    def get_cookie(self, name: str) -> str | None:
+        for c in self.cookie_jar:
+            if c.name == name and c.domain in (DAPHNE_HOST, f".{DAPHNE_HOST}"):
+                return c.value
+        return None
+
+    def fetch_html(self, url: str, referer: str | None = None, timeout: float = 30.0) -> str:
+        """Führt einen GET-Request aus und liefert den decodierten HTML-String."""
+        req = urllib.request.Request(url, method="GET")
+        req.add_header("User-Agent", "StudySync/0.1")
+        if referer:
+            req.add_header("Referer", referer)
+        with self._opener.open(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", "replace")
+
+    def is_authenticated(self) -> bool:
+        """Prüft, ob die gespeicherte Session aktuell gültig eingeloggt ist."""
+        if not self.get_cookie("sessionid"):
+            return False
+        try:
+            html = self.fetch_html(f"{DAPHNE_BASE}/", timeout=10.0)
+            # Auf der Startseite existiert im ausgeloggten Zustand 'Please login',
+            # im eingeloggten Zustand der Logout-Link / Benutzername.
+            return "/logout/" in html or ("Please login" not in html and "/login/" not in html)
+        except Exception:
+            return False
+
+    def login(self, user: str, passwort: str) -> bool:
+        """Führt den Login bei DaphneTF per HTTP POST aus."""
+        user = (user or "").strip()
+        passwort = (passwort or "").strip()
+        if not user or not passwort:
+            return False
+
+        # 1. Login-Seite abrufen für CSRF-Token
+        try:
+            req = urllib.request.Request(LOGIN_URL, method="GET")
+            req.add_header("User-Agent", "StudySync/0.1")
+            with self._opener.open(req, timeout=15.0) as resp:
+                login_html = resp.read().decode("utf-8", "replace")
+        except Exception as e:
+            print(f"[!] Daphne-Login: Login-Seite konnte nicht geladen werden ({e}).")
+            return False
+
+        csrf_m = _CSRF_INPUT_RE.search(login_html)
+        csrf_token = csrf_m.group(1) if csrf_m else self.get_cookie("csrftoken")
+        if not csrf_token:
+            print("[!] Daphne-Login: Kein CSRF-Token gefunden.")
+            return False
+
+        # 2. Formular absenden
+        form_data = urllib.parse.urlencode({
+            "csrfmiddlewaretoken": csrf_token,
+            "username": user,
+            "password": passwort,
+            "next": "/",
+        }).encode("utf-8")
+
+        req_post = urllib.request.Request(f"{DAPHNE_BASE}{LOGIN_PATH}", data=form_data, method="POST")
+        req_post.add_header("User-Agent", "StudySync/0.1")
+        req_post.add_header("Referer", LOGIN_URL)
+        req_post.add_header("Content-Type", "application/x-www-form-urlencoded")
+
+        try:
+            with self._opener.open(req_post, timeout=20.0) as resp:
+                result_html = resp.read().decode("utf-8", "replace")
+        except Exception as e:
+            print(f"[!] Daphne-Login fehlgeschlagen ({e}).")
+            return False
+
+        # 3. Überprüfen, ob Login erfolgreich war
+        sessionid = self.get_cookie("sessionid")
+        ist_erfolg = bool(sessionid) and "Please enter a correct" not in result_html and "is-danger" not in result_html
+        if ist_erfolg:
+            self.save()
+            print("[ok] DaphneTF-Login erfolgreich, Session gespeichert.")
+            return True
+
+        print("[!] DaphneTF-Login fehlgeschlagen (falsche Zugangsdaten).")
+        return False
+
+    def download_file(self, url: str, referer: str, dest: Path, timeout: float = 300.0) -> str:
+        """Lädt eine Datei mit Session-Unterstützung und übergibt sie an versions.ersetze_mit_version."""
+        req = urllib.request.Request(url, method="GET")
+        req.add_header("User-Agent", "StudySync/0.1")
+        if referer:
+            req.add_header("Referer", referer)
+
+        with self._opener.open(req, timeout=timeout) as resp:
+            data = resp.read()
+
+        if not data:
+            raise ValueError("Datei ist leer")
+        if dest.suffix.lower() == ".pdf" and not data.startswith(b"%PDF"):
+            raise ValueError("kein PDF-Inhalt")
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".part")
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+
+        return versions.ersetze_mit_version(tmp, dest)
+
+
+def list_periods(session: DaphneSession | None = None) -> list[dict]:
+    """Liest alle verfügbaren Semester (/periods/) von DaphneTF aus."""
+    sess = session or DaphneSession()
+    try:
+        html = sess.fetch_html(PERIODS_URL)
+    except Exception as e:
+        print(f"[!] Daphne-Semester konnten nicht geladen werden: {e}")
+        return []
+
+    periods: list[dict] = []
+    seen = set()
+    for m in _HREF_RE.finditer(html):
+        href = m.group(1).strip()
+        text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        if href.startswith("/") and len(href.strip("/").split("/")) == 1:
+            slug = href.strip("/")
+            if (slug.startswith("ws") or slug.startswith("ss")) and slug not in seen:
+                seen.add(slug)
+                full_url = urllib.parse.urljoin(DAPHNE_BASE, href)
+                periods.append({"slug": slug, "name": text or slug, "url": full_url})
+    return periods
+
+
+def list_courses(period_url_or_slug: str | None = None, session: DaphneSession | None = None) -> list[dict]:
+    """Liest Kurse eines Semesters von DaphneTF aus. Ohne Angabe wird das aktuellste Semester genommen."""
+    sess = session or DaphneSession()
+    target_url = None
+
+    if period_url_or_slug:
+        if period_url_or_slug.startswith("http"):
+            target_url = period_url_or_slug
+        else:
+            target_url = f"{DAPHNE_BASE}/{period_url_or_slug.strip('/')}/"
+    else:
+        periods = list_periods(sess)
+        if periods:
+            target_url = periods[0]["url"]
+        else:
+            target_url = f"{DAPHNE_BASE}/"
+
+    try:
+        html = sess.fetch_html(target_url)
+    except Exception as e:
+        print(f"[!] Daphne-Kurse konnten nicht geladen werden ({e}).")
+        return []
+
+    parsed_target = urllib.parse.urlparse(target_url)
+    period_slug = parsed_target.path.strip("/").split("/")[0] if parsed_target.path.strip("/") else ""
+
+    courses: list[dict] = []
+    seen = set()
+
+    for m in _HREF_RE.finditer(html):
+        href = m.group(1).strip()
+        text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        full_url = urllib.parse.urljoin(target_url, href)
+        p = urllib.parse.urlparse(full_url)
+        if p.hostname != DAPHNE_HOST:
+            continue
+        parts = [x for x in p.path.strip("/").split("/") if x]
+        # Ein Kurslink hat typischerweise 2 Segmente: /<period>/<course>/
+        if len(parts) == 2 and (not period_slug or parts[0] == period_slug):
+            course_slug = parts[1]
+            if course_slug in seen or course_slug.lower() in ("login", "logout", "periods", "ci", "forum", "imprint"):
+                continue
+            seen.add(course_slug)
+            courses.append({
+                "slug": course_slug,
+                "name": text or course_slug,
+                "period": parts[0],
+                "url": normalize_course_url(full_url),
+            })
+    return courses
+
+
+def _folder_fuer_daphne_datei(url_or_path: str, link_text: str = "") -> str:
+    """Klassifiziert eine Daphne-Datei in Folien, Uebungen oder Sonstiges."""
+    combined = f"{url_or_path} {link_text}".lower()
+    if any(k in combined for k in ("sheet", "blatt", "uebung", "übung", "exercise", "assignment", "solution", "loesung", "starter", "aufgabe")):
+        return "Uebungen"
+    if any(k in combined for k in ("folie", "slide", "vorlesung", "lecture", "skript", "kapitel", "chapter")):
+        return "Folien"
+    # Quellcode-Dateien und Starter-Code gehören standardmäßig zu Übungen
+    ext = filetypes.get_supported_extension(url_or_path)
+    if ext in (".cpp", ".h", ".c", ".py", ".java", ".ipynb", ".tar.gz", ".zip"):
+        return "Uebungen"
+    # Fallback: Pfad-Bestandteile
+    p = urllib.parse.urlparse(url_or_path).path
+    if "/" in p:
+        return p.rsplit("/", 1)[0].lstrip("/")
+    return ""
+
+
+def collect_files(course_url: str, session: DaphneSession | None = None) -> list[tuple[str, str, str]]:
+    """Sammelt alle herunterladbaren Dateien eines Daphne-Kurses.
+
+    Rückgabe: Liste von (ordner, dateiname, url), dedupliziert.
+    Besucht:
+    1. Die Kursseite selbst (direkte Datei-Links wie PDFs, ZIPs, Code)
+    2. Unterseiten des Kurses (/sheet/..., /assignments/...)
+    3. Verlinkte externe Lehrstuhl-Webseiten (/links/webseite/, Wiki etc.)
+    """
+    sess = session or DaphneSession()
+    course_url = normalize_course_url(course_url)
+    parsed_course = urllib.parse.urlparse(course_url)
+    course_path = parsed_course.path.rstrip("/") + "/"
+
+    try:
+        html = sess.fetch_html(course_url)
+    except Exception as e:
+        print(f"[!] Daphne-Kursseite konnte nicht geladen werden ({e}): {course_url}")
+        return []
+
+    gefundene_dateien: dict[str, tuple[str, str, str]] = {}
+    externe_links: list[str] = []
+    interne_subpages: list[str] = []
+
+    # 1. Links auf der Kursseite analysieren
+    for m in _HREF_RE.finditer(html):
+        href = m.group(1).strip()
+        link_text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        target = urllib.parse.urljoin(course_url, href)
+        t = urllib.parse.urlparse(target)
+
+        # Prüfe, ob es sich direkt um eine unterstützte Datei handelt
+        path = urllib.parse.unquote(t.path)
+        if is_supported_file(path):
+            name = Path(path).name
+            if name:
+                folder = _folder_fuer_daphne_datei(path, link_text)
+                gefundene_dateien.setdefault(target, (folder, name, target))
+            continue
+
+        # Interne Daphne-Links prüfen
+        if t.hostname == DAPHNE_HOST:
+            if t.path.startswith(course_path):
+                subpath = t.path[len(course_path):].strip("/")
+                if subpath.startswith("links/"):
+                    # Weiterleitungslink zu externer Vorlesungswebsite
+                    externe_links.append(target)
+                elif any(sub in subpath.lower() for sub in ("sheet", "exercise", "assignment", "material", "uebung")):
+                    interne_subpages.append(target)
+        elif t.scheme in ("http", "https") and not t.hostname.endswith("uni-freiburg.de/"):
+            # Direkte externe Links auf Lehrstuhlseiten (z. B. cca.informatik, ad-wiki, ac.informatik)
+            if any(term in (t.hostname or "") for term in ("informatik", "tf.uni-freiburg")):
+                externe_links.append(target)
+
+    # 2. Daphne-interne Subpages (z. B. Übungsblatt-Detailseiten) untersuchen
+    for subpage in set(interne_subpages):
+        try:
+            sub_html = sess.fetch_html(subpage, referer=course_url, timeout=15.0)
+            for m in _HREF_RE.finditer(sub_html):
+                href = m.group(1).strip()
+                link_text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+                target = urllib.parse.urljoin(subpage, href)
+                t = urllib.parse.urlparse(target)
+                path = urllib.parse.unquote(t.path)
+                if is_supported_file(path):
+                    name = Path(path).name
+                    if name:
+                        folder = _folder_fuer_daphne_datei(path, link_text)
+                        gefundene_dateien.setdefault(target, (folder, name, target))
+        except Exception:
+            continue
+
+    # 3. Externe verlinkte Lehrstuhlseiten verfolgen (für Vorlesungsfolien)
+    for ext_link in set(externe_links):
+        try:
+            # Weiterleitungsziel ermitteln (z.B. /links/webseite/ -> https://cca.informatik.../cpp/ss25/)
+            req = urllib.request.Request(ext_link, method="GET")
+            req.add_header("User-Agent", "StudySync/0.1")
+            with sess._opener.open(req, timeout=15.0) as resp:
+                final_url = resp.geturl()
+                ext_html = resp.read().decode("utf-8", "replace")
+
+            # Nur externe Webseiten durchsuchen, nicht zurück zu Daphne
+            if urllib.parse.urlparse(final_url).hostname != DAPHNE_HOST:
+                ext_files = htmlpage.parse_pdf_links(ext_html, final_url)
+                for f_folder, f_name, f_url in ext_files:
+                    folder = f_folder or _folder_fuer_daphne_datei(f_url, f_name)
+                    gefundene_dateien.setdefault(f_url, (folder, f_name, f_url))
+        except Exception:
+            continue
+
+    return sorted(gefundene_dateien.values())
+
+
+def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
+              session: DaphneSession | None = None, credentials: tuple[str, str] | None = None):
+    """Synchronisiert ein Daphne-Fach mit dem lokalen Dateisystem."""
+    sess = session or DaphneSession()
+
+    # Falls nicht authentifiziert und Credentials vorliegen -> Login versuchen
+    if credentials and not sess.is_authenticated():
+        user, passwort = credentials
+        if user and passwort:
+            sess.login(user, passwort)
+
+    link = fach.get("link")
+    if not link:
+        raise ValueError("Daphne-Fach hat keinen Link.")
+
+    files = collect_files(link, session=sess)
+    if not files:
+        print(f"[!] Keine Dateien für Daphne-Kurs {fach.get('name')} gefunden ({link}).")
+        if not sess.is_authenticated():
+            print("[i] Hinweis: Einige Kurse erfordern einen Login bei DaphneTF für Übungsblätter.")
+        return
+
+    sorter = Sorter(fach, target_root)
+    neu = 0
+    skip = 0
+    print(f"[i] {len(files)} Dateien für {fach.get('name')} auf DaphneTF / Lehrstuhl-Website gefunden.")
+
+    for folder, name, url in files:
+        dest = sorter.final_dest(folder, name)
+        try:
+            status, ziel = sess.download_file(url, referer=link, dest=dest)
+        except Exception as e:
+            print(f"  [fehler] {name}: {e}")
+            continue
+
+        if status == "parallel":
+            neu += 1
+            if on_file:
+                on_file(name, "neu", ziel)
+            rel_ziel = ziel.relative_to(target_root) if ziel.is_relative_to(target_root) else ziel
+            print(f"  [neu] {rel_ziel} (eigene Datei {dest.name} belegt den Namen)")
+        elif status == "update":
+            neu += 1
+            if on_file:
+                on_file(name, "version", ziel)
+            print(f"  [version] datei={ziel.name} pfad={ziel}")
+        elif status == "unveraendert":
+            skip += 1
+            if on_file:
+                on_file(name, "skip", dest)
+            print(f"  [überspringen] unverändert: {name}")
+        else:
+            neu += 1
+            if on_file:
+                on_file(name, "neu", dest)
+            rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
+            print(f"  [neu] {name} -> {rel_ziel}")
+
+        time.sleep(0.3)
+
+    print(f"[i] Daphne-Sync abgeschlossen: {neu} neu/aktualisiert, {skip} übersprungen.")

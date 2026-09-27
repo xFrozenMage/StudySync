@@ -354,6 +354,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func addFachDaphne(name: String, link: String) {
+        Task {
+            do {
+                try await engine.runAsync(["fach", "add", "--quelle", "daphne", "--link", link, "--name", name]) { _ in }
+                reloadAll()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func runFach(_ arguments: [String], completion: (() -> Void)? = nil) {
         // Nacheinander ausführen (siehe runFachKette) – verhindert parallele
         // Prozesse auf config.json.
@@ -427,6 +438,30 @@ final class AppModel: ObservableObject {
             // gesetzt (open() schlägt sonst fehl).
             erneuereOrdnerWatching()
         }
+    }
+
+    func syncAlle() {
+        syncAlle(onLine: { _ in }, completion: {})
+    }
+
+    func syncFach(id: Int) {
+        syncFach(id: id, onLine: { _ in }, completion: { _ in })
+    }
+
+    func fachOrdner(fuer fach: Fach) -> URL {
+        fachOrdnerFuer(fach, engine: engine)
+    }
+
+    func oeffneImFinder(fach: Fach) {
+        let ordner = fachOrdner(fuer: fach)
+        oeffneImFinder(ordner: ordner)
+    }
+
+    func oeffneImFinder(ordner: URL) {
+        if !FileManager.default.fileExists(atPath: ordner.path) {
+            try? FileManager.default.createDirectory(at: ordner, withIntermediateDirectories: true)
+        }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: ordner.path)
     }
 
     func syncFach(id: Int, onLine: @escaping (String) -> Void, completion: @escaping (String?) -> Void) {
@@ -779,7 +814,9 @@ final class AppModel: ObservableObject {
 
     private func netzErreichbarFuer(_ fach: Fach) async -> Bool {
         let host: String
-        if (fach.quelle == "web" || fach.quelle == "html"), let link = fach.link,
+        if fach.quelle == "daphne" {
+            host = "daphne.tf.uni-freiburg.de"
+        } else if (fach.quelle == "web" || fach.quelle == "html"), let link = fach.link,
            let u = URL(string: link), let h = u.host {
             host = h
         } else {
@@ -794,29 +831,29 @@ final class AppModel: ObservableObject {
         guard let port = NWEndpoint.Port(rawValue: 443) else { return false }
         let conn = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
         return await withCheckedContinuation { continuation in
+            let lock = NSLock()
             var fertig = false
-            conn.stateUpdateHandler = { state in
+            let beende: (Bool) -> Void = { ergebnis in
+                lock.lock()
+                defer { lock.unlock() }
                 guard !fertig else { return }
+                fertig = true
+                continuation.resume(returning: ergebnis)
+                conn.cancel()
+            }
+            conn.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    fertig = true
-                    continuation.resume(returning: true)
-                    conn.cancel()
+                    beende(true)
                 case .failed:
-                    fertig = true
-                    continuation.resume(returning: false)
-                    conn.cancel()
+                    beende(false)
                 default:
                     break
                 }
             }
             conn.start(queue: DispatchQueue.global())
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if !fertig {
-                    fertig = true
-                    continuation.resume(returning: false)
-                    conn.cancel()
-                }
+                beende(false)
             }
         }
     }
@@ -848,14 +885,15 @@ final class AppModel: ObservableObject {
         // konkurrieren über dieselbe syncRunning-Flag). Die State-Markierung
         // passiert NUR bei Erfolg – stirbt die App während des Syncs, bleibt
         // der Slot offen und wird beim nächsten Tick erneut versucht.
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             // Netz-Check: Den teuren Python-Sync nur bei erreichbarem Host starten.
-            guard await netzErreichbarFuer(kandidat.fach) else {
+            guard await self.netzErreichbarFuer(kandidat.fach) else {
                 Benachrichtigung.logg("Auto-Sync übersprungen (Host nicht erreichbar): \(kandidat.fach.name)")
                 return
             }
-            autoLaeuft = true
-            syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
+            self.autoLaeuft = true
+            self.syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
                 guard let self else { return }
                 self.autoLaeuft = false
                 if fehler != nil {
@@ -935,6 +973,122 @@ final class AppModel: ObservableObject {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         return f.string(from: d)
+    }
+
+    // MARK: - KlaDaBa (Altklausuren & Prüfungsmaterial)
+
+    /// Durchsucht den KlaDaBa-Katalog (~479 Kurse) nach `query` und liefert sortierte Treffer.
+    func suchKlaDaBaKurse(query: String) async -> [KlaDaBaKurs] {
+        do {
+            return try await engine.suchKlaDaBaKurse(query: query)
+        } catch {
+            return []
+        }
+    }
+
+    /// Lädt die Submissions für einen Kurs – entweder über die gespeicherte KlaDaBa-ID
+    /// oder per Fuzzy-Matching auf den Fachnamen (Fallback).
+    func ladeAltklausuren(fuer fach: Fach, kladabaKursId: Int? = nil) async -> KlaDaBaAntwort? {
+        do {
+            // Wenn eine explizite KlaDaBa-Kurs-ID übergeben wird, nutze diese direkt
+            if let kid = kladabaKursId {
+                return try await engine.holeAltklausuren(kurs: String(kid))
+            }
+            return try await engine.holeAltklausuren(kurs: fach.name)
+        } catch {
+            return nil
+        }
+    }
+
+    func downloadAltklausuren(fuer fach: Fach, kursId: Int? = nil, profs: [String]? = nil, onZeile: @escaping (String) -> Void) async throws {
+        let zielOrdner = fachOrdner(fachId: fach.id).path
+        let kursArg = kursId.map { String($0) } ?? fach.name
+        try await engine.downloadAltklausuren(
+            kurs: kursArg,
+            profs: profs,
+            dest: zielOrdner,
+            stdinText: stdinZugangsdaten(),
+            onLine: onZeile
+        )
+    }
+
+    func altklausurenOrdner(fach: Fach) -> URL {
+        fachOrdner(fachId: fach.id)
+            .appendingPathComponent("Altklausuren & Pruefungsmaterial")
+    }
+
+    func hatLokaleAltklausuren(fach: Fach) -> Bool {
+        let ordner = altklausurenOrdner(fach: fach)
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: ordner.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    // MARK: - ILIAS Übungsblatt-Abgabe
+
+    func ladeIliasAbgaben(fuer fach: Fach, gruppeId: Int? = nil, refresh: Bool = false) async -> IliasCourseAbgabeResponse? {
+        do {
+            return try await engine.holeIliasAbgaben(
+                kursId: fach.id,
+                gruppeId: gruppeId,
+                refresh: refresh,
+                stdinText: stdinZugangsdaten()
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    func uploadIliasAbgabe(
+        fuer fach: Fach,
+        woche: Int,
+        dateiPfad: String,
+        gruppeId: Int? = nil,
+        dryRun: Bool = false,
+        onZeile: @escaping (String) -> Void
+    ) async throws -> IliasUploadResult? {
+        return try await engine.uploadIliasAbgabe(
+            kursId: fach.id,
+            woche: woche,
+            dateiPfad: dateiPfad,
+            gruppeId: gruppeId,
+            dryRun: dryRun,
+            stdinText: stdinZugangsdaten(),
+            onLine: onZeile
+        )
+    }
+
+    /// Sucht nach einer lokalen Abgabe-PDF im Übungsordner der jeweiligen Woche (z. B. Abgabe_Blatt_04.pdf).
+    func lokaleAbgabeDatei(fach: Fach, woche: Int) -> URL? {
+        let ordner = fachOrdner(fachId: fach.id)
+        let wocheFormat = String(format: "%02d", woche)
+        let moeglicheOrdner = [
+            ordner.appendingPathComponent("Uebungen").appendingPathComponent("Woche \(wocheFormat)"),
+            ordner.appendingPathComponent("Uebungen").appendingPathComponent("Woche \(woche)"),
+            ordner.appendingPathComponent("Uebungen"),
+            ordner,
+        ]
+
+        let fm = FileManager.default
+        for dir in moeglicheOrdner {
+            guard fm.fileExists(atPath: dir.path) else { continue }
+            guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+            // 1. Zuerst nach Dateien suchen, die explizit 'abgabe' im Namen haben
+            for f in files where f.pathExtension.lowercased() == "pdf" {
+                let name = f.lastPathComponent.lowercased()
+                if name.contains("abgabe") && (name.contains(wocheFormat) || name.contains(String(woche))) {
+                    return f
+                }
+            }
+            // 2. Danach nach Lösung/Solution/Bearbeitung suchen
+            for f in files where f.pathExtension.lowercased() == "pdf" {
+                let name = f.lastPathComponent.lowercased()
+                if (name.contains("loesung") || name.contains("lösung") || name.contains("solution") || name.contains("bearbeitung"))
+                    && (name.contains(wocheFormat) || name.contains(String(woche))) {
+                    return f
+                }
+            }
+        }
+        return nil
     }
 }
 

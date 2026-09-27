@@ -254,22 +254,92 @@ enum TimelineScanner {
     }
 }
 
+enum TimelineFilter: String, CaseIterable, Identifiable {
+    case alle = "Alle"
+    case uebungen = "Übungen"
+    case folien = "Folien"
+    case sonstiges = "Sonstiges"
+    case updates = "Updates"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .alle: return "line.3.horizontal.decrease.circle"
+        case .uebungen: return "doc.text.fill"
+        case .folien: return "rectangle.on.rectangle.angled.fill"
+        case .sonstiges: return "archivebox.fill"
+        case .updates: return "arrow.triangle.2.circlepath.circle.fill"
+        }
+    }
+}
+
 // MARK: - Views
 
 struct TimelinePanel: View {
     let wochen: [TimelineWoche]
     var sucheText: String = ""
+    @State private var filter: TimelineFilter = .alle
+
+    private var gefilterteWochen: [TimelineWoche] {
+        switch filter {
+        case .alle:
+            return wochen
+        case .uebungen:
+            return wochen.compactMap { w in
+                guard !w.uebungen.isEmpty else { return nil }
+                var kopie = w
+                kopie.folien = []
+                kopie.sonstiges = []
+                return kopie
+            }
+        case .folien:
+            return wochen.compactMap { w in
+                guard !w.folien.isEmpty else { return nil }
+                var kopie = w
+                kopie.uebungen = []
+                kopie.sonstiges = []
+                return kopie
+            }
+        case .sonstiges:
+            return wochen.compactMap { w in
+                guard !w.sonstiges.isEmpty else { return nil }
+                var kopie = w
+                kopie.uebungen = []
+                kopie.folien = []
+                return kopie
+            }
+        case .updates:
+            return wochen.compactMap { w in
+                guard w.hatUpdate else { return nil }
+                var kopie = w
+                kopie.uebungen = kopie.uebungen.filter { $0.aktualisiert }
+                kopie.folien = kopie.folien.filter { $0.aktualisiert }
+                kopie.sonstiges = kopie.sonstiges.filter { $0.aktualisiert }
+                return kopie
+            }
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline)
+                    .font(.subheadline.bold())
                 Text("· Links: öffnen · Rechts: Menü")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+                Spacer()
+                Picker("Filter", selection: $filter) {
+                    ForEach(TimelineFilter.allCases) { f in
+                        Text(f.rawValue).tag(f)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .frame(maxWidth: 320)
             }
-            TimelineBaum(wochen: wochen, sucheText: sucheText)
+            TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText)
         }
     }
 }
