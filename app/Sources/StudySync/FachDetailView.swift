@@ -341,61 +341,14 @@ struct FachDetailView: View {
     // MARK: - 2. Liquid Glass Tab Bar
 
     private var tabLeiste: some View {
-        HStack(spacing: 3) {
-            ForEach(verfuegbareTabs) { tab in
-                let aktiv = ausgewaehlterTab == tab
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                        ausgewaehlterTab = tab
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 11, weight: aktiv ? .semibold : .regular))
-
-                        Text(tab.rawValue)
-                            .font(.system(size: 12, weight: aktiv ? .semibold : .medium, design: .rounded))
-
-                        // Dynamischer Abgaben-Badge
-                        if tab == .abgaben && !offeneAbgaben.isEmpty {
-                            Text("\(offeneAbgaben.count)")
-                                .font(.system(size: 9, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.orange, in: Capsule())
-                        }
-                    }
-                    .foregroundStyle(aktiv ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background {
-                        if aktiv {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(.regularMaterial)
-                                .shadow(color: Color.black.opacity(0.08), radius: 3, y: 1)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                )
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
+        LiquidGlassCapsuleSlider(
+            items: verfuegbareTabs,
+            selection: $ausgewaehlterTab,
+            title: { $0.rawValue },
+            icon: { $0.icon },
+            badge: { tab in
+                tab == .abgaben ? offeneAbgaben.count : 0
             }
-        }
-        .padding(3)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
         )
     }
 

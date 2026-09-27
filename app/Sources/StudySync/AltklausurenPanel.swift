@@ -504,46 +504,10 @@ struct AltklausurenPanel: View {
     // MARK: - Filter Chips
 
     private var filterChips: some View {
-        HStack(spacing: 2) {
-            ForEach(filterOptionen, id: \.self) { opt in
-                let aktiv = ausgewaehlterFilter == opt
-                Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                        ausgewaehlterFilter = opt
-                    }
-                } label: {
-                    Text(opt)
-                        .font(.system(size: 11, weight: aktiv ? .semibold : .medium, design: .rounded))
-                        .foregroundStyle(aktiv ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background {
-                            if aktiv {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(.regularMaterial)
-                                    .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                    )
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
+        LiquidGlassCapsuleSlider(
+            items: filterOptionen,
+            selection: $ausgewaehlterFilter,
+            title: { $0 }
         )
     }
 

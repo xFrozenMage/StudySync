@@ -321,100 +321,111 @@ struct TimelinePanel: View {
         }
     }
 
+    @State private var expandedKnoten: TimelineKnotenID? = nil
+    @State private var klickMonitor: Any? = nil
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Liquid Glass Subheader
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.tint)
-                    Text("Wochenübersicht")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                    Text("· Links: öffnen · Rechts: Menü")
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
+        ZStack {
+            VStack(alignment: .leading, spacing: 14) {
+                // Liquid Glass Subheader
+                HStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.tint)
+                        Text("Wochenübersicht")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                        Text("· Links: öffnen · Rechts: Menü")
+                            .font(.system(size: 11, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
 
-                Spacer()
+                    Spacer()
 
-                // Liquid Glass Segmented Filter
-                liquidGlassFilter
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
+                    // Echter Liquid Glass Capsule Slider
+                    LiquidGlassCapsuleSlider(
+                        items: TimelineFilter.allCases,
+                        selection: $filter,
+                        title: { $0.rawValue }
                     )
-            )
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.8
+                        )
+                )
 
-            // Scrollable Timeline tree starting directly at top
-            ScrollView {
-                TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText)
-                    .padding(.top, 4)
+                // Scrollable Timeline tree starting directly at top
+                ScrollView {
+                    TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText, expandedKnoten: $expandedKnoten)
+                        .padding(.top, 4)
+                }
+                .scrollClipDisabled()
             }
-            .scrollClipDisabled()
+
+            // Klick-Barriere: Schließt geöffnete Karten bei Klick irgendwo außerhalb
+            if expandedKnoten != nil {
+                Color.black.opacity(0.0001)
+                    .ignoresSafeArea()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                            expandedKnoten = nil
+                        }
+                    }
+                    .zIndex(1500)
+            }
+        }
+        .onAppear {
+            starteKlickMonitor()
+        }
+        .onDisappear {
+            stoppeKlickMonitor()
         }
     }
 
-    private var liquidGlassFilter: some View {
-        HStack(spacing: 2) {
-            ForEach(TimelineFilter.allCases) { f in
-                let aktiv = filter == f
-                Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                        filter = f
-                    }
-                } label: {
-                    Text(f.rawValue)
-                        .font(.system(size: 11, weight: aktiv ? .semibold : .medium, design: .rounded))
-                        .foregroundStyle(aktiv ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background {
-                            if aktiv {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(.regularMaterial)
-                                    .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                    )
-                            }
+    private func starteKlickMonitor() {
+        stoppeKlickMonitor()
+        klickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            guard self.expandedKnoten != nil else { return event }
+            let clickX = event.locationInWindow.x
+            // Wenn in Sidebar (<240px) oder ganz oben geklickt wird: Fächer schließen
+            if clickX < 240 {
+                Task { @MainActor in
+                    if self.expandedKnoten != nil {
+                        withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                            self.expandedKnoten = nil
                         }
+                    }
                 }
-                .buttonStyle(.plain)
             }
+            return event
         }
-        .padding(2.5)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
-        )
+    }
+
+    private func stoppeKlickMonitor() {
+        if let m = klickMonitor {
+            NSEvent.removeMonitor(m)
+            klickMonitor = nil
+        }
     }
 }
 
 struct TimelineBaum: View {
     let wochen: [TimelineWoche]
     let sucheText: String
+    @Binding var expandedKnoten: TimelineKnotenID?
 
-    @State private var expandedKnoten: TimelineKnotenID? = nil
     /// Cache für PDF-Volltexte (URL-Pfad -> kleingeschriebener Text), damit die
     /// Such-Dimmung auch Dateien erkennt, die den Begriff nur im Inhalt haben.
     @State private var inhaltsIndex: [String: String] = [:]
