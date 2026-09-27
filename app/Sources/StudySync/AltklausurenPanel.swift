@@ -148,6 +148,8 @@ struct AltklausurenPanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Spacer(minLength: 0)
         }
         .task(id: fach.id) {
             await ladeUebersicht()
@@ -245,6 +247,20 @@ struct AltklausurenPanel: View {
                 .disabled(downloadLaeuft || anzahlAusgewaehlteSubmissions == 0)
             }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
     }
 
     @ViewBuilder
@@ -488,21 +504,47 @@ struct AltklausurenPanel: View {
     // MARK: - Filter Chips
 
     private var filterChips: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(filterOptionen, id: \.self) { opt in
+                let aktiv = ausgewaehlterFilter == opt
                 Button {
-                    ausgewaehlterFilter = opt
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        ausgewaehlterFilter = opt
+                    }
                 } label: {
                     Text(opt)
-                        .font(.system(size: 10, weight: ausgewaehlterFilter == opt ? .bold : .medium, design: .rounded))
+                        .font(.system(size: 11, weight: aktiv ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(aktiv ? Color.primary : Color.secondary)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(ausgewaehlterFilter == opt ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.04), in: Capsule())
-                        .foregroundStyle(ausgewaehlterFilter == opt ? Color.accentColor : Color.secondary)
+                        .padding(.vertical, 3.5)
+                        .background {
+                            if aktiv {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(.regularMaterial)
+                                    .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                    )
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
             }
         }
+        .padding(2)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
     }
 
     // MARK: - Submissions Liste

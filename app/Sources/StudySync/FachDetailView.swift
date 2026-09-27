@@ -108,21 +108,20 @@ struct FachDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 1. Hero Header & Actions
-            kopfBereich
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
+            // 1. Unifizierter Liquid Glass Header (Apple Toolbar / Hero)
+            VStack(alignment: .leading, spacing: 12) {
+                kopfBereich
+                tabLeiste
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            .background(.ultraThinMaterial)
+            .overlay(alignment: .bottom) {
+                Divider().opacity(0.4)
+            }
 
-            // 2. Liquid Glass Tab Bar
-            tabLeiste
-                .padding(.horizontal, 24)
-                .padding(.bottom, 16)
-
-            Divider()
-                .opacity(0.4)
-
-            // 3. Aktiver Tab-Inhalt
+            // 2. Aktiver Tab-Inhalt (Pin to top!)
             Group {
                 switch ausgewaehlterTab {
                 case .uebersicht:
@@ -137,7 +136,7 @@ struct FachDetailView: View {
                     regelnTab
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background {
             Color(nsColor: .windowBackgroundColor)
@@ -602,20 +601,27 @@ struct FachDetailView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Tab 3: Abgaben (ILIAS)
 
     private var abgabenTab: some View {
-        IliasAbgabePanel(fach: fach)
-            .padding(20)
+        ScrollView {
+            IliasAbgabePanel(fach: fach)
+                .padding(20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Tab 4: Altklausuren (KlaDaBa)
 
     private var altklausurenTab: some View {
-        AltklausurenPanel(fach: fach)
-            .padding(20)
+        ScrollView {
+            AltklausurenPanel(fach: fach)
+                .padding(20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Tab 5: Regeln & Einstellungen (macOS Grouped Form)

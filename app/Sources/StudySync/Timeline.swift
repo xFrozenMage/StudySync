@@ -322,25 +322,90 @@ struct TimelinePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Label("Wochenübersicht", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline.bold())
-                Text("· Links: öffnen · Rechts: Menü")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Picker("Filter", selection: $filter) {
-                    ForEach(TimelineFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
-                    }
+        VStack(alignment: .leading, spacing: 14) {
+            // Liquid Glass Subheader
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tint)
+                    Text("Wochenübersicht")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                    Text("· Links: öffnen · Rechts: Menü")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
-                .controlSize(.small)
-                .frame(maxWidth: 320)
+
+                Spacer()
+
+                // Liquid Glass Segmented Filter
+                liquidGlassFilter
             }
-            TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            )
+
+            // Scrollable Timeline tree starting directly at top
+            ScrollView {
+                TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText)
+                    .padding(.top, 4)
+            }
         }
+    }
+
+    private var liquidGlassFilter: some View {
+        HStack(spacing: 2) {
+            ForEach(TimelineFilter.allCases) { f in
+                let aktiv = filter == f
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        filter = f
+                    }
+                } label: {
+                    Text(f.rawValue)
+                        .font(.system(size: 11, weight: aktiv ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(aktiv ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background {
+                            if aktiv {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(.regularMaterial)
+                                    .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                    )
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2.5)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
     }
 }
 
@@ -365,7 +430,7 @@ struct TimelineBaum: View {
                         TimelineKopf(kategorie: .folie).frame(maxWidth: .infinity)
                         TimelineKopf(kategorie: .sonstiges).frame(maxWidth: .infinity)
                     }
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 6)
 
                     if wochen.isEmpty == false {
                         HStack(spacing: 0) {
@@ -376,7 +441,7 @@ struct TimelineBaum: View {
                         }
                     }
                 }
-                .padding(.top, 14)
+                .padding(.top, 10)
 
                 GeometryReader { m in
                     let spaltenbreite = max(m.size.width - 90, 1)
@@ -390,27 +455,28 @@ struct TimelineBaum: View {
                             p.move(to: CGPoint(x: wurzelX, y: 3))
                             p.addLine(to: CGPoint(x: ersteX, y: m.size.height))
                         }
-                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .green.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .green.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 2, lineCap: .round))
 
                         Path { p in
                             p.move(to: CGPoint(x: wurzelX, y: 3))
                             p.addLine(to: CGPoint(x: mitteX, y: m.size.height))
                         }
-                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .blue.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .blue.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 2, lineCap: .round))
 
                         Path { p in
                             p.move(to: CGPoint(x: wurzelX, y: 3))
                             p.addLine(to: CGPoint(x: letzteX, y: m.size.height))
                         }
-                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .indigo.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .indigo.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 2, lineCap: .round))
 
                         Circle()
                             .fill(Color.secondary.opacity(0.7))
-                            .frame(width: 9, height: 9)
+                            .frame(width: 8, height: 8)
                             .position(x: wurzelX, y: 3)
                     }
                 }
             }
+            .frame(height: 48)
 
             if wochen.isEmpty {
                 Text("Noch keine heruntergeladenen Dateien vorhanden.")
@@ -427,7 +493,7 @@ struct TimelineBaum: View {
                 }
             }
         }
-        .padding(.top, 165)
+        .padding(.top, 8)
         .padding(.bottom, 8)
         .contentShape(Rectangle())
         .onTapGesture {
