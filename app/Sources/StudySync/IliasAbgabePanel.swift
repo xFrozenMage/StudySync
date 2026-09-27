@@ -160,12 +160,30 @@ struct IliasAbgabePanel: View {
             Spacer()
 
             if let exTitle = daten.exerciseTitle, !exTitle.isEmpty {
-                Text(exTitle)
-                    .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.04), in: Capsule())
+                if let exRef = daten.exerciseRefId,
+                   let url = URL(string: "https://ilias.uni-freiburg.de/ilias.php?baseClass=ilRepositoryGUI&cmd=view&ref_id=\(exRef)") {
+                    Link(destination: url) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.system(size: 9))
+                            Text(exTitle)
+                                .font(.system(size: 10, design: .rounded))
+                        }
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Öffnet '\(exTitle)' direkt in ILIAS")
+                } else {
+                    Text(exTitle)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.04), in: Capsule())
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -308,10 +326,59 @@ struct IliasAbgabePanel: View {
     }
 
     private var keineAssignmentsHinweis: some View {
-        Text("Keine aktiven Übungseinheiten in der gewählten Gruppe gefunden.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.vertical, 4)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Aktuell keine aktiven Übungseinheiten auf ILIAS (Semesterpause)")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    Text("ILIAS meldet für dieses Objekt: „Keine Übungseinheiten vorhanden“. Zum Semesterstart erscheinen neue Blätter hier automatisch.")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(Color.secondary)
+                }
+            }
+
+            HStack(spacing: 10) {
+                if let exRef = abgabeDaten?.exerciseRefId ?? abgabeDaten?.selectedGroup?.refId,
+                   let url = URL(string: "https://ilias.uni-freiburg.de/ilias.php?baseClass=ilRepositoryGUI&cmd=view&ref_id=\(exRef)") {
+                    Link(destination: url) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.right.square")
+                            Text("In ILIAS öffnen")
+                        }
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.blue)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    starteTrockenlaufFuerBeliebigeDatei()
+                } label: {
+                    if uploadLaeuft {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: "flask.fill")
+                            Text("Trockenlauf testen")
+                        }
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.secondary)
+                .disabled(uploadLaeuft)
+                .help("Wählt eine Test-PDF und prüft die Navigation bis zum Abgabeobjekt in ILIAS inklusive Screenshot.")
+            }
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
     }
 
     private var startPruefungHinweis: some View {
@@ -424,6 +491,75 @@ struct IliasAbgabePanel: View {
             }
             uploadLaeuft = false
             await ladeUebersicht(gruppeId: gruppeId)
+        }
+    }
+
+    private func starteTrockenlaufFuerBeliebigeDatei() {
+        let fOrdner = model.fachOrdner(fuer: fach)
+        let pdfs = (try? FileManager.default.subpathsOfDirectory(atPath: fOrdner.path))?
+            .filter { $0.lowercased().hasSuffix(".pdf") }
+            .map { fOrdner.appendingPathComponent($0) }
+        let testDatei = pdfs?.first
+
+        if let testDatei {
+            uploadLaeuft = true
+            uploadLogs.removeAll()
+            letzteQuittungPfad = nil
+            uploadLogs.append("[*] Starte Trockenlauf mit Test-Datei: \(testDatei.lastPathComponent)...")
+
+            Task {
+                do {
+                    let ergebnis = try await model.uploadIliasAbgabe(
+                        fuer: fach,
+                        woche: 1,
+                        dateiPfad: testDatei.path,
+                        gruppeId: ausgewaehlteGruppe?.refId,
+                        dryRun: true
+                    ) { zeile in
+                        uploadLogs.append(zeile)
+                    }
+                    if let res = ergebnis {
+                        self.letzteQuittungPfad = res.screenshot
+                        uploadLogs.append("[ok] \(res.message)")
+                    }
+                } catch {
+                    uploadLogs.append("[!] \(error.localizedDescription)")
+                }
+                uploadLaeuft = false
+            }
+        } else {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowedContentTypes = [.pdf]
+            panel.prompt = "Trockenlauf testen"
+            panel.message = "Wähle eine beliebige Test-PDF für den Trockenlauf:"
+            if panel.runModal() == .OK, let url = panel.url {
+                uploadLaeuft = true
+                uploadLogs.removeAll()
+                letzteQuittungPfad = nil
+                uploadLogs.append("[*] Starte Trockenlauf mit: \(url.lastPathComponent)...")
+                Task {
+                    do {
+                        let ergebnis = try await model.uploadIliasAbgabe(
+                            fuer: fach,
+                            woche: 1,
+                            dateiPfad: url.path,
+                            gruppeId: ausgewaehlteGruppe?.refId,
+                            dryRun: true
+                        ) { zeile in
+                            uploadLogs.append(zeile)
+                        }
+                        if let res = ergebnis {
+                            self.letzteQuittungPfad = res.screenshot
+                            uploadLogs.append("[ok] \(res.message)")
+                        }
+                    } catch {
+                        uploadLogs.append("[!] \(error.localizedDescription)")
+                    }
+                    uploadLaeuft = false
+                }
+            }
         }
     }
 }

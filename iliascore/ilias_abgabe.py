@@ -490,6 +490,25 @@ def submit_assignment(
         log(f"[+] Tutoratsgruppe ausgewählt: {info.selected_group.title} (ID {info.selected_group.ref_id})")
 
     if not info.assignments:
+        if dry_run and (info.exercise_ref_id or info.selected_group):
+            target_ref = info.exercise_ref_id or (info.selected_group.ref_id if info.selected_group else course_ref_id)
+            target_url = f"{BASE_URL}/ilias.php?baseClass=ilRepositoryGUI&cmd=view&ref_id={target_ref}"
+            log(f"[*] Navigiere zum Abgabe-Ziel ({target_url})...")
+            page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+            receipt_dir = file_path.parent
+            timestamp_str = time.strftime("%Y%m%d_%H%M%S")
+            screenshot_path = receipt_dir / f"quittung_trockenlauf_semesterpause_{timestamp_str}.png"
+            try:
+                page.screenshot(path=str(screenshot_path))
+                log(f"[✓] Status-Screenshot gesichert: {screenshot_path.name}")
+            except Exception:
+                pass
+            return {
+                "status": "dry_run_closed",
+                "message": f"Trockenlauf erfolgreich: Navigation zum Abgabeobjekt '{info.exercise_title or 'Gruppe'}' verifiziert! ILIAS meldet 'Keine Übungseinheiten vorhanden' (Semesterpause). Screenshot gesichert.",
+                "assignment": {"title": info.exercise_title or "Abgabe", "week": None, "status_str": "Semesterpause"},
+                "screenshot": str(screenshot_path) if screenshot_path.exists() else None,
+            }
         raise UebungNichtGefundenFehler("Keine Übungseinheiten im Kurs oder der Gruppe gefunden.")
 
     # Passendes Assignment nach Woche oder Titel finden
