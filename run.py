@@ -950,6 +950,24 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
         sorter=sorter, folder_context="",
     )
 
+    # Opportunistischer Abgabe-Scan während des regulären Syncs:
+    # Da Playwright bereits auf ILIAS angemeldet und auf der Kursseite ist, erfassen wir die Abgabeeinheiten
+    # und Fristen direkt mit – ohne zusätzlichen Browserstart oder Login!
+    try:
+        from iliascore import ilias_abgabe
+        if "ilias" in str(course.get("url", "")).lower():
+            info = ilias_abgabe.inspect_course_abgaben(
+                page,
+                course_ref_id=int(fach["id"]),
+                target_group_id_or_name=fach.get("gruppe_id") or fach.get("tutorat"),
+            )
+            ilias_abgabe.save_cached_abgabe_info(info)
+            einheiten_txt = f"{len(info.assignments)} Einheit(en)" if info.assignments else "keine Einheiten"
+            print(f"[i] Abgabe-Cache für {course['name']} im Hintergrund aktualisiert ({einheiten_txt}).")
+    except Exception as e:
+        # Ein Abgabe-Scan-Fehler darf den regulären Datei-Download niemals beeinträchtigen
+        pass
+
 
 def _schreibe_sync_marker(fach_id: int | None = None):
     """Meldet einen abgeschlossenen Sync über logs/letzter_sync.txt an die App.

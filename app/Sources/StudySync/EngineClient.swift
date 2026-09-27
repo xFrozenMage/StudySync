@@ -240,6 +240,49 @@ struct EngineClient {
 
     // MARK: - ILIAS Abgaben
 
+    /// Liest die Abgabe-Informationen direkt synchron aus ilias_abgaben_cache.json (< 1 ms).
+    /// Keinerlei Prozess-Start, keine Verzögerung beim Öffnen des Fachs!
+    func gecachteIliasAbgabenDirekt(kursId: Int, gruppeId: Int? = nil) -> IliasCourseAbgabeResponse? {
+        let abgabenFile = projectDir.appendingPathComponent("ilias_abgaben_cache.json")
+        guard let data = try? Data(contentsOf: abgabenFile),
+              let alle = try? JSONDecoder().decode([String: IliasCourseAbgabeResponse].self, from: data),
+              var kursInfo = alle[String(kursId)] else {
+            return nil
+        }
+        // Falls eine bestimmte Gruppe gewählt werden soll
+        if let gruppeId, !kursInfo.groups.isEmpty {
+            if let ziel = kursInfo.groups.first(where: { $0.refId == gruppeId }) {
+                kursInfo = IliasCourseAbgabeResponse(
+                    courseId: kursInfo.courseId,
+                    courseName: kursInfo.courseName,
+                    groups: kursInfo.groups,
+                    selectedGroup: ziel,
+                    exerciseRefId: kursInfo.exerciseRefId,
+                    exerciseTitle: kursInfo.exerciseTitle,
+                    assignments: kursInfo.assignments,
+                    cachedAt: kursInfo.cachedAt,
+                    ageSeconds: kursInfo.ageSeconds
+                )
+            }
+        }
+        return kursInfo
+    }
+
+    /// Prüft, ob der lokale Cache für diesen Kurs älter als das konfigurierte Intervall ist.
+    func istIliasAbgabeCacheStale(kursId: Int, maxAlterStunden: Int) -> Bool {
+        guard let info = gecachteIliasAbgabenDirekt(kursId: kursId),
+              let cachedAt = info.cachedAt, cachedAt > 0 else {
+            return true
+        }
+        let alterSekunden = Date().timeIntervalSince1970 - cachedAt
+        // Adaptive TTL: Hat der Kurs 0 Einheiten (z. B. Semesterpause),
+        // verlängern wir die Frische auf mindestens 7 Tage.
+        if info.assignments.isEmpty {
+            return alterSekunden > max(Double(maxAlterStunden * 3600), 7.0 * 86400.0)
+        }
+        return alterSekunden > Double(maxAlterStunden * 3600)
+    }
+
     func holeIliasAbgaben(kursId: Int, gruppeId: Int? = nil, refresh: Bool = false, stdinText: String? = nil) async throws -> IliasCourseAbgabeResponse? {
         var args = ["abgabe", "list", "--course", String(kursId), "--no-browser", "--json"]
         if let gruppeId {

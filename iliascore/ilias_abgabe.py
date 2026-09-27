@@ -75,6 +75,8 @@ class IliasCourseAbgabeInfo:
         d["groups"] = [g.to_dict() for g in self.groups]
         d["selected_group"] = self.selected_group.to_dict() if self.selected_group else None
         d["assignments"] = [a.to_dict() for a in self.assignments]
+        d["cached_at"] = self.cached_at
+        d["age_seconds"] = max(0.0, time.time() - self.cached_at)
         return d
 
 
@@ -93,8 +95,17 @@ def load_cached_abgabe_info(course_id: int, group_id: int | str | None = None, m
             return None
         cdata = data[course_key]
         cached_at = float(cdata.get("cached_at", 0.0))
-        if max_age_seconds is not None and max_age_seconds > 0:
-            if time.time() - cached_at > max_age_seconds:
+        assignments_raw = cdata.get("assignments", [])
+
+        # Adaptive TTL: Hat der Kurs aktuell 0 Übungseinheiten (z. B. Semesterpause oder
+        # reine Vorlesung ohne Übungsblatt-Upload), wird der Server nicht alle 12h
+        # unnötig belastet, sondern die Gültigkeit auf bis zu 7 Tage gestreckt.
+        effective_max_age = max_age_seconds
+        if not assignments_raw and max_age_seconds is not None and max_age_seconds > 0:
+            effective_max_age = max(max_age_seconds, 7 * 86400.0)
+
+        if effective_max_age is not None and effective_max_age > 0:
+            if time.time() - cached_at > effective_max_age:
                 return None
         groups = [IliasGroup(**g) for g in cdata.get("groups", [])]
         sel_g = IliasGroup(**cdata["selected_group"]) if cdata.get("selected_group") else None

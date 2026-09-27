@@ -55,6 +55,8 @@ public struct IliasCourseAbgabeResponse: Codable {
     public let exerciseRefId: Int?
     public let exerciseTitle: String?
     public let assignments: [IliasAssignmentEntry]
+    public let cachedAt: Double?
+    public let ageSeconds: Double?
 
     enum CodingKeys: String, CodingKey {
         case courseId = "course_id"
@@ -64,6 +66,27 @@ public struct IliasCourseAbgabeResponse: Codable {
         case exerciseRefId = "exercise_ref_id"
         case exerciseTitle = "exercise_title"
         case assignments
+        case cachedAt = "cached_at"
+        case ageSeconds = "age_seconds"
+    }
+
+    /// Menschenlesbare Altersangabe (z. B. „Vor 5 Min.“, „Vor 2 Std.“, „Gestern“).
+    public var formatierteCacheZeit: String? {
+        guard let cachedAt, cachedAt > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: cachedAt)
+        let diff = Date().timeIntervalSince(date)
+        if diff < 60 {
+            return "Gerade eben"
+        } else if diff < 3600 {
+            let min = Int(diff / 60)
+            return "Vor \(min) Min."
+        } else if diff < 86400 {
+            let h = Int(diff / 3600)
+            return "Vor \(h) Std."
+        } else {
+            let d = Int(diff / 86400)
+            return "Vor \(d) Tag\(d == 1 ? "" : "en")"
+        }
     }
 }
 

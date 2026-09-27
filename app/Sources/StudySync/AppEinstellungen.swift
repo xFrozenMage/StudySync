@@ -284,4 +284,6 @@ extension Notification.Name {
     static let tutorialOeffnen = Notification.Name("de.studysync.tutorialOeffnen")
     /// Aus dem Tutorial heraus das „Fach hinzufügen“-Sheet öffnen.
     static let fachHinzufuegenOeffnen = Notification.Name("de.studysync.fachHinzufuegenOeffnen")
+    /// ILIAS-Abgabecache wurde aktualisiert (z. B. durch Sync oder Hintergrund-Fetch).
+    static let abgabenCacheAktualisiert = Notification.Name("de.studysync.abgabenCacheAktualisiert")
 }

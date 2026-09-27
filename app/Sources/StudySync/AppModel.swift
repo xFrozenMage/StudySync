@@ -426,6 +426,7 @@ final class AppModel: ObservableObject {
             }
             syncRunning = false
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
+            NotificationCenter.default.post(name: .abgabenCacheAktualisiert, object: nil)
             completion()
             benachrichtigeSync(id: nil, fehler: fehler)
             if fehler == nil {
@@ -490,6 +491,7 @@ final class AppModel: ObservableObject {
             }
             syncRunning = false
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
+            NotificationCenter.default.post(name: .abgabenCacheAktualisiert, object: nil)
             completion(fehler)
             benachrichtigeSync(id: id, fehler: fehler)
             if fehler == nil {
@@ -1024,6 +1026,16 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: - ILIAS Übungsblatt-Abgabe
+
+    /// Liefert die sofortigen, lokal im Cache liegenden Abgabedaten (< 1 ms), ohne Netzwerk-Aufruf.
+    func gecachteIliasAbgaben(fuer fach: Fach, gruppeId: Int? = nil) -> IliasCourseAbgabeResponse? {
+        engine.gecachteIliasAbgabenDirekt(kursId: fach.id, gruppeId: gruppeId)
+    }
+
+    /// Prüft, ob der Cache abgelaufen ist (unter Berücksichtigung der Benutzereinstellung und Semesterpause).
+    func istIliasAbgabeCacheStale(fuer fach: Fach) -> Bool {
+        engine.istIliasAbgabeCacheStale(kursId: fach.id, maxAlterStunden: AppEinstellungen.abgabeCacheStunden)
+    }
 
     func ladeIliasAbgaben(fuer fach: Fach, gruppeId: Int? = nil, refresh: Bool = false) async -> IliasCourseAbgabeResponse? {
         do {

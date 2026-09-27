@@ -7,6 +7,7 @@ struct IliasAbgabePanel: View {
 
     @State private var abgabeDaten: IliasCourseAbgabeResponse?
     @State private var istAmLaden = false
+    @State private var istAmHintergrundLaden = false
     @State private var uploadLaeuft = false
     @State private var ausgewaehlteGruppe: IliasGroupEntry?
     @State private var uploadLogs: [String] = []
@@ -21,7 +22,7 @@ struct IliasAbgabePanel: View {
             if let daten = abgabeDaten {
                 gruppenAuswahlLeiste(daten: daten)
 
-                if istAmLaden {
+                if istAmLaden && abgabeDaten == nil {
                     ladeIndikator
                 } else if !daten.assignments.isEmpty {
                     assignmentsListe(assignments: daten.assignments)
@@ -39,7 +40,12 @@ struct IliasAbgabePanel: View {
             }
         }
         .task(id: fach.id) {
-            await ladeUebersicht(refresh: false)
+            initialisiereUndPruefeCache()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .abgabenCacheAktualisiert)) { _ in
+            if let neu = model.gecachteIliasAbgaben(fuer: fach, gruppeId: ausgewaehlteGruppe?.refId) {
+                self.abgabeDaten = neu
+            }
         }
     }
 
@@ -62,9 +68,23 @@ struct IliasAbgabePanel: View {
                 }
 
                 if let daten = abgabeDaten {
-                    Text("\(daten.assignments.count) Übungseinheiten erfasst")
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text("\(daten.assignments.count) Übungseinheiten erfasst")
+                            .font(.system(size: 11, design: .rounded))
+                            .foregroundStyle(.secondary)
+
+                        if let zeit = daten.formatierteCacheZeit {
+                            Text("• \(zeit)")
+                                .font(.system(size: 10, design: .rounded))
+                                .foregroundStyle(.secondary.opacity(0.8))
+                        }
+
+                        if istAmHintergrundLaden {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .help("Prüfe im Hintergrund auf neue Abgaben …")
+                        }
+                    }
                 } else {
                     Text("ILIAS-Übungsblätter & Abgabestatus")
                         .font(.system(size: 11, design: .rounded))
@@ -78,12 +98,12 @@ struct IliasAbgabePanel: View {
                 Task { await ladeUebersicht(refresh: true) }
             } label: {
                 HStack(spacing: 5) {
-                    if istAmLaden {
+                    if istAmLaden || istAmHintergrundLaden {
                         ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: "arrow.clockwise")
                     }
-                    Text(istAmLaden ? "Wird geladen …" : "Neu von ILIAS laden")
+                    Text(istAmLaden ? "Wird geladen …" : (istAmHintergrundLaden ? "Aktualisiere …" : "Neu von ILIAS laden"))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                 }
                 .padding(.horizontal, 8)
@@ -91,8 +111,8 @@ struct IliasAbgabePanel: View {
                 .background(Color.primary.opacity(0.06), in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(istAmLaden || uploadLaeuft)
-            .help("Ignoriert den Cache und lädt Gruppen und Fristen frisch von ILIAS")
+            .disabled(istAmLaden || istAmHintergrundLaden || uploadLaeuft)
+            .help("Erzwingt einen vollständigen Live-Abgleich mit ILIAS via Browser")
         }
     }
 
@@ -113,8 +133,8 @@ struct IliasAbgabePanel: View {
                     ForEach(daten.groups) { g in
                         Button {
                             ausgewaehlteGruppe = g
-                            Task {
-                                await ladeUebersicht(gruppeId: g.refId, refresh: false)
+                            if let gecacht = model.gecachteIliasAbgaben(fuer: fach, gruppeId: g.refId) {
+                                self.abgabeDaten = gecacht
                             }
                         } label: {
                             HStack {
@@ -426,6 +446,43 @@ struct IliasAbgabePanel: View {
     }
 
     // MARK: - Aktionen
+
+    private func initialisiereUndPruefeCache() {
+        // 1. Sofort synchron aus dem lokalen Disk-Cache anzeigen (< 1 ms, kein Ladebalken)
+        if let gecacht = model.gecachteIliasAbgaben(fuer: fach, gruppeId: ausgewaehlteGruppe?.refId) {
+            self.abgabeDaten = gecacht
+            if ausgewaehlteGruppe == nil {
+                self.ausgewaehlteGruppe = gecacht.selectedGroup
+            }
+        }
+
+        // 2. Prüfen, ob Revalidierung nötig ist
+        if abgabeDaten == nil {
+            // Noch nie abgefragt: initialer Abruf mit Spinner
+            Task { await ladeUebersicht(refresh: false) }
+        } else if model.istIliasAbgabeCacheStale(fuer: fach) {
+            // Cache veraltet: stiller Hintergrund-Refresh ohne UI-Blockade!
+            Task { await ladeUebersichtImHintergrund() }
+        }
+    }
+
+    private func ladeUebersichtImHintergrund() async {
+        guard !istAmHintergrundLaden && !istAmLaden && !uploadLaeuft else { return }
+        istAmHintergrundLaden = true
+        let gid = ausgewaehlteGruppe?.refId
+        let res = await model.ladeIliasAbgaben(fuer: fach, gruppeId: gid, refresh: false)
+        await MainActor.run {
+            if let res {
+                self.abgabeDaten = res
+                if let target = res.groups.first(where: { $0.refId == (gid ?? res.selectedGroup?.refId) }) {
+                    self.ausgewaehlteGruppe = target
+                } else if self.ausgewaehlteGruppe == nil {
+                    self.ausgewaehlteGruppe = res.selectedGroup
+                }
+            }
+            self.istAmHintergrundLaden = false
+        }
+    }
 
     private func ladeUebersicht(gruppeId: Int? = nil, refresh: Bool = false) async {
         istAmLaden = true
