@@ -495,6 +495,18 @@ def submit_assignment(
             target_url = f"{BASE_URL}/ilias.php?baseClass=ilRepositoryGUI&cmd=view&ref_id={target_ref}"
             log(f"[*] Navigiere zum Abgabe-Ziel ({target_url})...")
             page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+            expand_all_collapsibles(page)
+
+            # In ILIAS standardmäßig auf den Tab 'Übungseinheiten' wechseln
+            overview_tab = page.query_selector("a[href*='showOverview'], a[href*='cmdClass=ilexercisegui'], a:has-text('Übungseinheiten'), a:has-text('Assignments')")
+            if overview_tab:
+                try:
+                    overview_tab.click()
+                    page.wait_for_load_state("domcontentloaded", timeout=15000)
+                    expand_all_collapsibles(page)
+                except Exception:
+                    pass
+
             receipt_dir = file_path.parent
             timestamp_str = time.strftime("%Y%m%d_%H%M%S")
             screenshot_path = receipt_dir / f"quittung_trockenlauf_semesterpause_{timestamp_str}.png"
