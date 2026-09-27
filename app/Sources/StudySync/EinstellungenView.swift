@@ -100,10 +100,12 @@ struct EinstellungenView: View {
                                 Text("Im Finder öffnen")
                             }
                         }
+                        .help("Öffnet deinen aktuellen Uni-Downloadordner direkt im macOS Finder.")
 
                         Button("Ändern…") {
                             waehleDownloadOrdner()
                         }
+                        .help("Wählt einen neuen Zielordner auf deinem Mac für alle synchronisierten Uni-Dateien aus.")
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -115,6 +117,7 @@ struct EinstellungenView: View {
                             .truncationMode(.middle)
                     }
                 }
+                .help("Der Basispfad auf deiner Festplatte, unter dem Vorlesungsfolien, Übungsblätter und Altklausuren abgelegt werden.")
             } header: {
                 Text("Speicherort")
             } footer: {
@@ -124,18 +127,26 @@ struct EinstellungenView: View {
             Section {
                 Toggle("Automatischer Sync (Vortags-Plan)", isOn: $autoSyncAktiv)
                     .onChange(of: autoSyncAktiv) { _, neu in AppEinstellungen.autoSyncAktiv = neu }
+                    .help("Lädt Vorlesungsfolien und Übungsblätter automatisch am Vortag deiner Termine im Hintergrund herunter, ohne dass du die App öffnen musst.")
+
                 Toggle("Ton bei Hinweisen abspielen", isOn: $benachrichtigungsTon)
                     .onChange(of: benachrichtigungsTon) { _, neu in AppEinstellungen.benachrichtigungsTon = neu }
+                    .help("Spielt einen kurzen Systemton ab, wenn wichtige Benachrichtigungen oder Fristvorschläge eingehen.")
+
                 Toggle("Drop & Ask (Drag & Drop auf Menüleisten-Icon)", isOn: $dropAndAskAktiv)
                     .onChange(of: dropAndAskAktiv) { _, neu in
                         AppEinstellungen.dropAndAskAktiv = neu
                         NotificationCenter.default.post(name: .dropAndAskEinstellungGeaendert, object: nil)
                     }
+                    .help("Ermöglicht es, beliebige PDF-Dateien direkt auf das StudySync-Icon in der Menüleiste zu ziehen, um sie blitzschnell einem Fach zuzuordnen.")
+
                 Toggle("Semester-Zeitstrahl in Fächern anzeigen", isOn: $timelineAnzeigen)
                     .onChange(of: timelineAnzeigen) { _, neu in
                         AppEinstellungen.timelineAnzeigen = neu
                         NotificationCenter.default.post(name: .timelineAnzeigenGeaendert, object: nil)
                     }
+                    .help("Blendet in den Fachdetails eine visuelle Zeitleiste des Semesters mit dem aktuellen Vorlesungsfortschritt und Meilensteinen ein.")
+
                 LabeledContent("Seitenleisten-Breite") {
                     HStack {
                         Slider(value: $seitenleistenBreite, in: 160...400, step: 8)
@@ -144,11 +155,13 @@ struct EinstellungenView: View {
                                 AppEinstellungen.seitenleistenBreite = neu
                                 NotificationCenter.default.post(name: .seitenleistenBreiteGeaendert, object: nil)
                             }
+                            .help("Schieberegler zur Anpassung der Standardbreite der Fächer-Seitenleiste.")
                         Text("\(Int(seitenleistenBreite)) pt")
                             .monospacedDigit()
                             .frame(width: 44, alignment: .trailing)
                     }
                 }
+                .help("Legt fest, mit welcher Breite (160–400 pt) die linke Fächerliste beim Öffnen des Hauptfensters startet.")
             } header: {
                 Text("Synchronisation & Ansicht")
             }
@@ -156,12 +169,19 @@ struct EinstellungenView: View {
             Section {
                 Toggle("Karte „Letzter Sync“", isOn: $dashboardSyncKarte)
                     .onChange(of: dashboardSyncKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardSyncKarte = neu) }
+                    .help("Zeigt auf der Startseite an, wann der letzte erfolgreiche Abgleich für deine Fächer durchgeführt wurde.")
+
                 Toggle("Karte „Nächster Auto-Sync“", isOn: $dashboardAutoSyncKarte)
                     .onChange(of: dashboardAutoSyncKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardAutoSyncKarte = neu) }
+                    .help("Zeigt auf der Startseite den nächsten geplanten automatischen Synchronisations-Zeitpunkt an.")
+
                 Toggle("Karte „Statistik“", isOn: $dashboardStatistikKarte)
                     .onChange(of: dashboardStatistikKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardStatistikKarte = neu) }
+                    .help("Blendet auf der Startseite eine Übersicht über die Anzahl synchronisierter Fächer, Dokumente und Speicherplatz ein.")
+
                 Toggle("Karte „Nächste Abgabefristen“", isOn: $dashboardAbgabenKarte)
                     .onChange(of: dashboardAbgabenKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardAbgabenKarte = neu) }
+                    .help("Listet auf der Startseite die demnächst fälligen Übungsblätter über alle deine Fächer hinweg übersichtlich auf.")
             } header: {
                 Text("Dashboard-Karten")
             } footer: {
@@ -178,6 +198,7 @@ struct EinstellungenView: View {
             Section {
                 Toggle("Abgabetermine vorschlagen", isOn: $abgabenVorschlaege)
                     .onChange(of: abgabenVorschlaege) { _, neu in AppEinstellungen.abgabenVorschlaege = neu }
+                    .help("Durchsucht heruntergeladene Übungsblätter nach Fristen und zeigt Benachrichtigungen mit Terminvorschlägen an.")
 
                 if abgabenVorschlaege {
                     Picker("Vorwarnzeit für Erinnerungen", selection: $abgabeVorwarnzeitTage) {
@@ -188,12 +209,16 @@ struct EinstellungenView: View {
                     .onChange(of: abgabeVorwarnzeitTage) { _, neu in
                         AppEinstellungen.abgabeVorwarnzeitTage = neu
                     }
+                    .help("Gibt an, wie viele Tage vor Ablauf der Abgabefrist der Vorschlag bzw. die Erinnerung in deiner Aufgabenliste fällig sein soll.")
                 }
 
                 Toggle("Sync fehlerfrei abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
                     .onChange(of: benachrichtigeSyncAbgeschlossen) { _, neu in AppEinstellungen.benachrichtigeSyncAbgeschlossen = neu }
+                    .help("Informiert dich per macOS-Mitteilung, sobald ein manueller oder automatischer Synchronisationslauf erfolgreich beendet wurde.")
+
                 Toggle("Blatt wurde aktualisiert (Silent Update)", isOn: $benachrichtigeBlattAktualisiert)
                     .onChange(of: benachrichtigeBlattAktualisiert) { _, neu in AppEinstellungen.benachrichtigeBlattAktualisiert = neu }
+                    .help("Warnt dich sofort, wenn Dozenten eine Datei auf ILIAS ausgetauscht oder eine korrigierte Version eines Übungsblatts hochgeladen haben.")
             } header: {
                 Text("Benachrichtigungen")
             } footer: {
@@ -202,9 +227,11 @@ struct EinstellungenView: View {
 
             Section {
                 LabeledContent("Hinweisstil", value: hinweisStil)
+                    .help("Zeigt an, ob Benachrichtigungen von macOS als vorübergehende Banner oder dauerhafte Hinweise dargestellt werden.")
                 Button("Systemeinstellungen öffnen (Hinweisstil)") {
                     oeffneHinweisStilEinstellungen()
                 }
+                .help("Öffnet die macOS-Mitteilungseinstellungen für StudySync, wo du den Hinweisstil auf „Dauerhaft“ umstellen kannst.")
             } header: {
                 Text("System-Hinweise")
             } footer: {
@@ -221,6 +248,7 @@ struct EinstellungenView: View {
                 .onChange(of: erinnerungsListeId) { _, neu in
                     AppEinstellungen.erinnerungenListeId = neu.isEmpty ? nil : neu
                 }
+                .help("Wählt die Zielliste in der macOS-Erinnerungen-App aus, in der bestätigte Abgabetermine automatisch angelegt werden.")
             } header: {
                 Text("Apple Erinnerungen")
             } footer: {
@@ -249,6 +277,7 @@ struct EinstellungenView: View {
                             pruefePasswortStatus()
                         }
                     }
+                    .help("Aktiviert die automatische Anmeldung bei abgelaufener ILIAS-Sitzung und für zugriffsgeschützte Altklausuren via Janus SSO.")
 
                 if autoLoginAktiv {
                     TextField("Benutzername (z. B. df209)", text: $benutzer)
@@ -258,14 +287,17 @@ struct EinstellungenView: View {
                             testLoginErgebnis = nil
                         }
                         .onSubmit { pruefePasswortStatus() }
+                        .help("Deine zentrale Uni-Rechenzentrum-Benutzerkennung (z. B. df209).")
 
                     SecureField("Passwort (Apple Schlüsselbund)", text: $passwort)
+                        .help("Dein Passwort für das Uni-Konto. Es wird niemals im Klartext gespeichert, sondern sicher im macOS Schlüsselbund verwahrt.")
 
                     HStack(spacing: 10) {
                         Button("Passwort speichern") {
                             speichereZugangsdaten()
                         }
                         .disabled(passwort.isEmpty || benutzer.isEmpty)
+                        .help("Speichert dein eingegebenes Passwort verschlüsselt im Apple Schlüsselbund.")
 
                         if let belegt = belegterBenutzer, !belegt.isEmpty {
                             Button("Entfernen") {
@@ -274,6 +306,7 @@ struct EinstellungenView: View {
                                 passwortStatus = .nichtGespeichert
                                 testLoginErgebnis = nil
                             }
+                            .help("Löscht das hinterlegte Passwort vollständig aus dem Apple Schlüsselbund.")
                         }
 
                         Spacer()
@@ -291,7 +324,7 @@ struct EinstellungenView: View {
                             }
                         }
                         .disabled(testLoginLaeuft || !AppEinstellungen.autoLoginVerfuegbar && passwort.isEmpty)
-                        .help("Prüft den Shibboleth/myLogin-Zugang im Hintergrund")
+                        .help("Startet im Hintergrund eine echte Anmeldung an Shibboleth/myLogin, um zu verifizieren, dass Benutzername und Passwort stimmen.")
                     }
 
                     statusAnzeige
@@ -317,6 +350,7 @@ struct EinstellungenView: View {
                     .onChange(of: abgabeSicherheitsabfrage) { _, neu in
                         AppEinstellungen.abgabeSicherheitsabfrage = neu
                     }
+                    .help("Öffnet vor jedem echten Upload auf ILIAS einen Bestätigungsdialog, um versehentliche Abgaben zu verhindern.")
 
                 Picker("Abgabe-Cache automatisch erneuern", selection: $abgabeCacheStunden) {
                     Text("Alle 12 Stunden (empfohlen)").tag(12)
@@ -326,6 +360,7 @@ struct EinstellungenView: View {
                 .onChange(of: abgabeCacheStunden) { _, neu in
                     AppEinstellungen.abgabeCacheStunden = neu
                 }
+                .help("Legt fest, nach welchem Zeitraum die Übungseinheiten frisch von ILIAS geladen werden, damit neue Semesterblätter automatisch erscheinen.")
             } header: {
                 Text("Übungsblatt-Abgabe (ILIAS)")
             } footer: {
@@ -344,11 +379,13 @@ struct EinstellungenView: View {
                     .onChange(of: beimAnmeldenStarten) { _, neu in
                         AppEinstellungen.beimAnmeldenStarten = neu
                     }
+                    .help("Startet StudySync beim Hochfahren oder Anmelden an deinem Mac automatisch lautlos im Hintergrund.")
 
                 if beimAnmeldenStarten && SMAppService.mainApp.status == .requiresApproval {
                     Button("Systemeinstellungen öffnen") {
                         AppEinstellungen.oeffneAnmeldeobjekteEinstellungen()
                     }
+                    .help("Öffnet die macOS-Einstellungen unter „Anmeldeobjekte“, um StudySync für den Autostart zu berechtigen.")
                 }
             } header: {
                 Text("Hintergrund & Autostart")
@@ -368,6 +405,7 @@ struct EinstellungenView: View {
                     } label: {
                         Label("Abgabe- & Sitzungs-Cache leeren", systemImage: "trash")
                     }
+                    .help("Löscht gespeicherte Browser-Sitzungen (session.json) und gecachte Übungsblatt-Listen. Ideal zur Fehlerbehebung, wenn ILIAS eine veraltete Ansicht zeigt.")
 
                     Spacer()
 
@@ -390,11 +428,14 @@ struct EinstellungenView: View {
                     } label: {
                         Label("Config exportieren", systemImage: "square.and.arrow.up")
                     }
+                    .help("Exportiert deine aktuelle Kursliste, Ordnerregeln und Synchronisations-Einstellungen als ilias-config.json in deinen Downloads-Ordner.")
+
                     Button {
                         importiereConfig()
                     } label: {
                         Label("Config importieren…", systemImage: "square.and.arrow.down")
                     }
+                    .help("Importiert eine zuvor exportierte ilias-config.json, um deine Fächer und Einstellungen auf diesem oder einem anderen Mac wiederherzustellen.")
                 }
                 .alert(item: $configHinweis) { hinweis in
                     Alert(
@@ -416,6 +457,7 @@ struct EinstellungenView: View {
                     Label("App beenden", systemImage: "power")
                 }
                 .buttonStyle(.borderedProminent)
+                .help("Beendet StudySync vollständig. Im normalen Betrieb läuft die App dauerhaft im Hintergrund weiter (⌘Q wird abgefangen).")
                 .alert("App wirklich beenden?", isPresented: $zeigeBeendenWarnung) {
                     Button("Beenden", role: .destructive) {
                         AppQuit.erlaubt = true
