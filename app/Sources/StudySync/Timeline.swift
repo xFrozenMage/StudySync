@@ -361,6 +361,7 @@ struct TimelinePanel: View {
                 TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText)
                     .padding(.top, 4)
             }
+            .scrollClipDisabled()
         }
     }
 
@@ -493,7 +494,7 @@ struct TimelineBaum: View {
                 }
             }
         }
-        .padding(.top, 8)
+        .padding(.top, 70)
         .padding(.bottom, 8)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -581,7 +582,7 @@ private struct TimelineZeile: View {
     @State private var isHovered = false
 
     var isExpanded: Bool {
-        expandedKnoten != nil
+        expandedKnoten?.woche == woche.id
     }
 
     var body: some View {
@@ -621,7 +622,7 @@ private struct TimelineZeile: View {
                 }
             }
             .opacity(treffer ? 1.0 : 0.2)
-            .zIndex(isExpanded ? 1000 : (isHovered ? 100 : 0))
+            .zIndex(isExpanded ? 2000 : (isHovered ? 100 : 0))
         }
     }
 
