@@ -28,6 +28,30 @@ final class FachEditiertState: ObservableObject {
     @Published var uebernehmeGerade = false
 }
 
+// MARK: - Fach-Tabs (Apple Native Tab-Navigation)
+
+enum FachTab: String, CaseIterable, Identifiable {
+    case uebersicht = "Übersicht"
+    case dateien = "Dateien"
+    case abgaben = "Abgaben"
+    case altklausuren = "Altklausuren"
+    case regeln = "Regeln & Sync"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .uebersicht: return "square.grid.2x2"
+        case .dateien: return "folder"
+        case .abgaben: return "tray.and.arrow.up"
+        case .altklausuren: return "graduationcap"
+        case .regeln: return "slider.horizontal.3"
+        }
+    }
+}
+
+// MARK: - Hauptansicht
+
 struct FachDetailView: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
@@ -36,10 +60,10 @@ struct FachDetailView: View {
                                    "freitag", "samstag", "sonntag"]
 
     @StateObject private var edit = FachEditiertState()
+    @State private var ausgewaehlterTab: FachTab = .uebersicht
     @State private var syncEintraege: [SyncEintrag] = []
     @State private var zeigeOrdnerPicker = false
     @State private var sucheText = ""
-    @State private var sucheBegonnen = false
     @State private var suchTreffer: [SuchTreffer] = []
     @State private var suchSuche: String?
     @State private var suchtLaeuft = false
@@ -47,211 +71,74 @@ struct FachDetailView: View {
     @State private var planSpeicherTimer: Timer?
     @State private var timelineWochen: [TimelineWoche] = []
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
+    @State private var cacheUpdateTrigger = UUID()
+
+    // MARK: Berechnete Werte
+
+    private var verfuegbareTabs: [FachTab] {
+        if fach.quelle == "ilias" {
+            return [.uebersicht, .dateien, .abgaben, .altklausuren, .regeln]
+        } else {
+            return [.uebersicht, .dateien, .altklausuren, .regeln]
+        }
+    }
+
+    private var dateienAnzahl: Int {
+        timelineWochen.reduce(0) { sum, woche in
+            sum + woche.uebungen.count + woche.folien.count + woche.sonstiges.count
+        }
+    }
+
+    private var offeneAbgaben: [IliasAssignmentEntry] {
+        _ = cacheUpdateTrigger
+        guard fach.quelle == "ilias",
+              let daten = model.gecachteIliasAbgaben(fuer: fach) else { return [] }
+        return daten.assignments.filter { $0.isOpen && !$0.isAbgegeben }
+    }
+
+    private var naechsteAbgabe: IliasAssignmentEntry? {
+        offeneAbgaben.first
+    }
+
+    private var zielText: String {
+        fachOrdner().path
+    }
+
+    // MARK: - Body
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(fach.name)
-                            .font(.system(size: 24, weight: .bold, design: .rounded))
-                        Text("ID \(fach.id)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+        VStack(alignment: .leading, spacing: 0) {
+            // 1. Hero Header & Actions
+            kopfBereich
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
 
-                        if fach.quelle == "daphne" {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text("DaphneTF")
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            }
-                            .foregroundStyle(.purple)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.purple.opacity(0.12), in: Capsule())
-                            .overlay(Capsule().stroke(Color.purple.opacity(0.2), lineWidth: 0.5))
-                        } else if fach.quelle == "web" || fach.quelle == "html" {
-                            HStack(spacing: 4) {
-                                Image(systemName: "globe")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text("Website")
-                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            }
-                            .foregroundStyle(.teal)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.teal.opacity(0.12), in: Capsule())
-                            .overlay(Capsule().stroke(Color.teal.opacity(0.2), lineWidth: 0.5))
-                        }
-                    }
+            // 2. Liquid Glass Tab Bar
+            tabLeiste
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
 
-                    if (fach.quelle == "web" || fach.quelle == "html" || fach.quelle == "daphne"), let link = fach.link {
-                        HStack(spacing: 6) {
-                            Text(link)
-                                .font(.system(size: 12, design: .rounded))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                            if let url = URL(string: link) {
-                                Link(destination: url) {
-                                    Image(systemName: "arrow.up.right.square")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Im Browser öffnen")
-                            }
-                        }
-                    }
-                }
+            Divider()
+                .opacity(0.4)
 
-                Spacer()
-
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    TextField("Dateien & PDFs durchsuchen …", text: $sucheText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12, design: .rounded))
-                        .frame(width: 170)
-                        .onSubmit { starteSuche() }
-                    if suchtLaeuft {
-                        ProgressView().controlSize(.mini)
-                    } else if !sucheText.isEmpty {
-                        Button {
-                            sucheText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
-                .help("Suche startet mit Enter; durchsucht Dateinamen und PDF-Inhalte des Faches")
-                .popover(isPresented: $zeigeSuchPopover, arrowEdge: .bottom) {
-                    if let suchbegriff = suchSuche {
-                        FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
-                    }
+            // 3. Aktiver Tab-Inhalt
+            Group {
+                switch ausgewaehlterTab {
+                case .uebersicht:
+                    uebersichtTab
+                case .dateien:
+                    dateienTab
+                case .abgaben:
+                    abgabenTab
+                case .altklausuren:
+                    altklausurenTab
+                case .regeln:
+                    regelnTab
                 }
             }
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        abschnitt("Stichworte für Folien", icon: "doc.text") {
-                            RegelChips(woerter: $edit.folieWoerter)
-                        }
-                        abschnitt("Stichworte für Übungen", icon: "pencil.and.outline") {
-                            RegelChips(woerter: $edit.uebungWoerter)
-                        }
-                        abschnitt("Ausschluss (kommen nach Sonstiges/)", icon: "nosign") {
-                            RegelChips(woerter: $edit.ausschlussWoerter)
-                        }
-                        abschnitt("Stichworte für das Abgabedatum", icon: "calendar.badge.clock") {
-                            RegelChips(woerter: $edit.abgabeWoerter)
-                            Text("Worte, nach denen das Abgabedatum steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt; die 5 Wörter davor und danach gehen an die Extraktion.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        abschnitt("Sync-Zeitplan", icon: "clock.arrow.2.circlepath") {
-                            PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
-                            Text(model.autoSyncInfo)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        abschnitt("Zielordner", icon: "folder") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(zielText)
-                                    .font(.system(.body, design: .monospaced))
-                                    .textSelection(.enabled)
-                                HStack(spacing: 8) {
-                                    Button("Auswählen …") {
-                                        zeigeOrdnerPicker = true
-                                    }
-                                    Button {
-                                        model.oeffneImFinder(fach: fach)
-                                    } label: {
-                                        Label("Im Finder anzeigen", systemImage: "folder")
-                                    }
-                                    if fach.pfad != nil {
-                                        Button("Zurücksetzen") {
-                                            model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
-                                        }
-                                    }
-                                }
-                                Text("Dieses Fach speichert dann direkt in dem gewählten Ordner – Folien/, Uebungen/ und Sonstiges/ entstehen dort.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        abschnitt("Synchronisation", icon: "arrow.triangle.2.circlepath") {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack(spacing: 12) {
-                                    Button {
-                                        sync()
-                                    } label: {
-                                        if model.syncRunning {
-                                            ProgressView().controlSize(.small)
-                                        } else {
-                                            Label("Jetzt synchronisieren", systemImage: "arrow.clockwise")
-                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                        }
-                                    }
-                                    .disabled(model.syncRunning)
-                                    .buttonStyle(.borderedProminent)
-                                    Text("Lädt das Fach herunter und sortiert es nach den Regeln.")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                if !syncEintraege.isEmpty {
-                                    syncKacheln
-                                    syncVerlauf
-                                }
-                            }
-                        }
-                        abschnitt("Altklausuren & Prüfungsmaterial (KlaDaBa)", icon: "graduationcap") {
-                            AltklausurenPanel(fach: fach)
-                        }
-                        if fach.quelle == "ilias" {
-                            abschnitt("Übungsblatt-Abgabe (ILIAS)", icon: "tray.and.arrow.up") {
-                                IliasAbgabePanel(fach: fach)
-                            }
-                        }
-                        if timelineSichtbar {
-                            abschnitt("Semester-Historie", icon: "chart.bar.doc.horizontal") {
-                                TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
-                            }
-                            .id("semester-historie")
-                        }
-                    }
-                    .padding(20)
-                }
-                .onChange(of: sucheText) { _, neu in
-                    let leer = neu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    if leer {
-                        sucheBegonnen = false
-                    } else if sucheBegonnen == false {
-                        sucheBegonnen = true
-                        withAnimation(.easeInOut(duration: 0.4)) {
-                            proxy.scrollTo("semester-historie", anchor: .top)
-                        }
-                    }
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.top, 0)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 20)
         .background {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea(edges: .top)
@@ -293,11 +180,586 @@ struct FachDetailView: View {
                 ladeTimeline()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .abgabenCacheAktualisiert)) { _ in
+            cacheUpdateTrigger = UUID()
+        }
+    }
+
+    // MARK: - 1. Kopfbereich (Apple Native Hero Header)
+
+    private var kopfBereich: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(fach.name)
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+
+                    Text("ID \(fach.id)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+
+                    quelleBadge
+                }
+
+                if (fach.quelle == "web" || fach.quelle == "html" || fach.quelle == "daphne" || fach.quelle == "ilias"),
+                   let link = fach.link, let url = URL(string: link) {
+                    Link(destination: url) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.system(size: 10))
+                            Text(url.host ?? link)
+                                .font(.system(size: 11, design: .rounded))
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Im Browser öffnen")
+                }
+            }
+
+            Spacer()
+
+            // Aktionen rechts
+            HStack(spacing: 8) {
+                // Suchfeld
+                suchFeld
+
+                // Finder Button
+                Button {
+                    model.oeffneImFinder(fach: fach)
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 14, height: 14)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .help("Im Finder öffnen")
+
+                // Primary Sync Button
+                Button {
+                    sync()
+                } label: {
+                    if model.syncRunning {
+                        ProgressView().controlSize(.small)
+                            .frame(width: 50)
+                    } else {
+                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    }
+                }
+                .disabled(model.syncRunning)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .help("Fach synchronisieren und neu sortieren")
+            }
+        }
+    }
+
+    private var quelleBadge: some View {
+        Group {
+            if fach.quelle == "daphne" {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("DaphneTF")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.purple)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.purple.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(Color.purple.opacity(0.25), lineWidth: 0.5))
+            } else if fach.quelle == "web" || fach.quelle == "html" {
+                HStack(spacing: 4) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("Website")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.teal)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.teal.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(Color.teal.opacity(0.25), lineWidth: 0.5))
+            } else if fach.quelle == "ilias" {
+                HStack(spacing: 4) {
+                    Image(systemName: "books.vertical.fill")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("ILIAS")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.blue)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.blue.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(Color.blue.opacity(0.25), lineWidth: 0.5))
+            }
+        }
+    }
+
+    private var suchFeld: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("Dateien & PDFs suchen …", text: $sucheText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11, design: .rounded))
+                .frame(width: 150)
+                .onSubmit { starteSuche() }
+
+            if suchtLaeuft {
+                ProgressView().controlSize(.mini)
+            } else if !sucheText.isEmpty {
+                Button {
+                    sucheText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.8))
+        .help("Enter startet Volltextsuche in PDFs & Dateinamen")
+        .popover(isPresented: $zeigeSuchPopover, arrowEdge: .bottom) {
+            if let suchbegriff = suchSuche {
+                FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
+            }
+        }
+    }
+
+    // MARK: - 2. Liquid Glass Tab Bar
+
+    private var tabLeiste: some View {
+        HStack(spacing: 3) {
+            ForEach(verfuegbareTabs) { tab in
+                let aktiv = ausgewaehlterTab == tab
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                        ausgewaehlterTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 11, weight: aktiv ? .semibold : .regular))
+
+                        Text(tab.rawValue)
+                            .font(.system(size: 12, weight: aktiv ? .semibold : .medium, design: .rounded))
+
+                        // Dynamischer Abgaben-Badge
+                        if tab == .abgaben && !offeneAbgaben.isEmpty {
+                            Text("\(offeneAbgaben.count)")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.orange, in: Capsule())
+                        }
+                    }
+                    .foregroundStyle(aktiv ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
+                    .background {
+                        if aktiv {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(.regularMaterial)
+                                .shadow(color: Color.black.opacity(0.08), radius: 3, y: 1)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                )
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
+    }
+
+    // MARK: - Tab 1: Übersicht (Glanceable Apple Dashboard)
+
+    private var uebersichtTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // 3 Liquid Glass Metric-Kacheln
+                HStack(spacing: 12) {
+                    // Kachel 1: Abgabe-Status
+                    if fach.quelle == "ilias" {
+                        QuickMetricCard(
+                            icon: "tray.and.arrow.up.fill",
+                            iconColor: offeneAbgaben.isEmpty ? .green : .orange,
+                            title: "Nächste Frist",
+                            value: naechsteAbgabe?.title ?? "Keine offenen",
+                            subtitle: naechsteAbgabe?.deadlineStr ?? "Alle Blätter abgegeben ✓",
+                            badgeText: offeneAbgaben.isEmpty ? "Erledigt" : "Offen (\(offeneAbgaben.count))",
+                            badgeColor: offeneAbgaben.isEmpty ? .green : .orange
+                        ) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                ausgewaehlterTab = .abgaben
+                            }
+                        }
+                    } else {
+                        QuickMetricCard(
+                            icon: "slider.horizontal.3",
+                            iconColor: .teal,
+                            title: "Sortier-Status",
+                            value: "Aktiv",
+                            subtitle: "\(fach.regeln.folie.count) Folien- / \(fach.regeln.uebung.count) Übungs-Regeln",
+                            badgeText: "Bereit",
+                            badgeColor: .teal
+                        ) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                ausgewaehlterTab = .regeln
+                            }
+                        }
+                    }
+
+                    // Kachel 2: Vorlesungsmaterial
+                    QuickMetricCard(
+                        icon: "folder.fill",
+                        iconColor: .blue,
+                        title: "Materialien",
+                        value: "\(dateienAnzahl) Dateien",
+                        subtitle: "\(timelineWochen.count) Semester-Wochen",
+                        badgeText: "Lokal",
+                        badgeColor: .blue
+                    ) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            ausgewaehlterTab = .dateien
+                        }
+                    }
+
+                    // Kachel 3: Altklausuren
+                    QuickMetricCard(
+                        icon: "graduationcap.fill",
+                        iconColor: .purple,
+                        title: "Prüfungen",
+                        value: "KlaDaBa",
+                        subtitle: "Klausuren & Protokolle",
+                        badgeText: "Verfügbar",
+                        badgeColor: .purple
+                    ) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            ausgewaehlterTab = .altklausuren
+                        }
+                    }
+                }
+
+                // Synchronisations-Statuskarte (Liquid Glass)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(model.syncRunning ? Color.orange : Color.green)
+                                .frame(width: 8, height: 8)
+                            Text(model.syncRunning ? "Synchronisation läuft …" : "Synchronisation bereit")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        }
+
+                        Spacer()
+
+                        Button {
+                            sync()
+                        } label: {
+                            if model.syncRunning {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label("Jetzt synchronisieren", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            }
+                        }
+                        .disabled(model.syncRunning)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                    }
+
+                    if !syncEintraege.isEmpty {
+                        Divider()
+                            .opacity(0.3)
+                        syncKacheln
+                        syncVerlauf
+                    } else {
+                        HStack(spacing: 12) {
+                            Label {
+                                Text(aktiveTagePlanText)
+                                    .font(.system(size: 12, design: .rounded))
+                                    .foregroundStyle(.secondary)
+                            } icon: {
+                                Image(systemName: "clock.arrow.2.circlepath")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            Button {
+                                withAnimation { ausgewaehlterTab = .regeln }
+                            } label: {
+                                Text("Zeitplan anpassen")
+                                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                            }
+                            .buttonStyle(.link)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .liquidGlassCard(cornerRadius: 14, padding: 16)
+
+                // Speicherort & Schnellzugriff (Liquid Glass)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "externaldrive.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("Lokaler Speicherort")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        Spacer()
+                    }
+
+                    HStack(spacing: 12) {
+                        Text(zielText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        Spacer()
+
+                        Button {
+                            model.oeffneImFinder(fach: fach)
+                        } label: {
+                            Label("Im Finder öffnen", systemImage: "folder")
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button("Ändern …") {
+                            zeigeOrdnerPicker = true
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .liquidGlassCard(cornerRadius: 14, padding: 14)
+            }
+            .padding(24)
+        }
+    }
+
+    private var aktiveTagePlanText: String {
+        let tage = WOCHENTAGE_KEYS.filter { !(edit.plan[$0] ?? []).isEmpty }
+        if tage.isEmpty { return "Kein automatischer Sync-Zeitplan konfiguriert" }
+        return "Automatischer Sync: " + tage.map { $0.prefix(2).capitalized }.joined(separator: ", ")
+    }
+
+    // MARK: - Tab 2: Dateien & Historie (Timeline in voller Höhe)
+
+    private var dateienTab: some View {
+        Group {
+            if timelineSichtbar {
+                TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
+                    .padding(20)
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "chart.bar.doc.horizontal")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.secondary)
+                    Text("Semester-Historie ist deaktiviert")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    Text("Du kannst die Historie in den Einstellungen aktivieren.")
+                        .font(.system(size: 12, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    // MARK: - Tab 3: Abgaben (ILIAS)
+
+    private var abgabenTab: some View {
+        IliasAbgabePanel(fach: fach)
+            .padding(20)
+    }
+
+    // MARK: - Tab 4: Altklausuren (KlaDaBa)
+
+    private var altklausurenTab: some View {
+        AltklausurenPanel(fach: fach)
+            .padding(20)
+    }
+
+    // MARK: - Tab 5: Regeln & Einstellungen (macOS Grouped Form)
+
+    private var regelnTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // 1. Automatische Dateisortierung
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tray.full.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.blue)
+                        Text("Automatische Dateisortierung")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        Spacer()
+                    }
+
+                    Text("Dateien mit diesen Stichworten werden beim Download automatisch in die entsprechenden Unterordner verschoben.")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Stichworte für Folien", systemImage: "doc.text")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            RegelChips(woerter: $edit.folieWoerter)
+                        }
+
+                        Divider().opacity(0.3)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Stichworte für Übungen", systemImage: "pencil.and.outline")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            RegelChips(woerter: $edit.uebungWoerter)
+                        }
+
+                        Divider().opacity(0.3)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Ausschluss (kommen nach Sonstiges/)", systemImage: "nosign")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            RegelChips(woerter: $edit.ausschlussWoerter)
+                        }
+                    }
+                }
+                .liquidGlassCard(cornerRadius: 14, padding: 18)
+
+                // 2. Abgabe- und Fristenerkennung
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.orange)
+                        Text("Abgabe- und Fristenerkennung")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        Spacer()
+                    }
+
+                    Text("Worte, nach denen das Abgabedatum im PDF steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt.")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+
+                    RegelChips(woerter: $edit.abgabeWoerter)
+                }
+                .liquidGlassCard(cornerRadius: 14, padding: 18)
+
+                // 3. Automatischer Sync-Zeitplan
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "clock.arrow.2.circlepath")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.green)
+                        Text("Sync-Zeitplan")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        Spacer()
+                    }
+
+                    Text(model.autoSyncInfo)
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+
+                    PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
+                }
+                .liquidGlassCard(cornerRadius: 14, padding: 18)
+
+                // 4. Zielordner
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.teal)
+                        Text("Zielordner auf der Festplatte")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        Spacer()
+                    }
+
+                    Text("Folien/, Uebungen/ und Sonstiges/ entstehen direkt in diesem Verzeichnis.")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(zielText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        HStack(spacing: 8) {
+                            Button("Auswählen …") {
+                                zeigeOrdnerPicker = true
+                            }
+                            .controlSize(.small)
+
+                            Button {
+                                model.oeffneImFinder(fach: fach)
+                            } label: {
+                                Label("Im Finder anzeigen", systemImage: "folder")
+                            }
+                            .controlSize(.small)
+
+                            if fach.pfad != nil {
+                                Button("Zurücksetzen") {
+                                    model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+                .liquidGlassCard(cornerRadius: 14, padding: 18)
+            }
+            .padding(24)
+        }
     }
 
     // MARK: - Grafischer Sync-Verlauf
 
-    /// Ein Eintrag im grafischen Sync-Verlauf („Was wird gerade getan“).
     private struct SyncEintrag: Identifiable {
         let id = UUID()
         let status: SyncStatus
@@ -369,7 +831,7 @@ struct FachDetailView: View {
                 ForEach(syncEintraege.reversed()) { eintrag in
                     HStack(spacing: 8) {
                         Image(systemName: eintrag.status.symbol)
-                            .font(.system(size: 12))
+                            .font(.system(size: 11))
                             .foregroundStyle(eintrag.status.farbe)
                         Text(eintrag.name)
                             .font(.system(size: 11, design: .monospaced))
@@ -383,24 +845,20 @@ struct FachDetailView: View {
                             .padding(.vertical, 2)
                             .background(eintrag.status.farbe.opacity(0.12), in: Capsule())
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 2.5)
                     .padding(.horizontal, 6)
                 }
             }
             .padding(10)
         }
-        .frame(maxHeight: 200)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(maxHeight: 180)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
         )
     }
 
-    /// Wandelt eine Sync-Zeile des Python-Cores in einen grafischen Eintrag um.
-    /// Nur eingerückte Datei-Marker (zwei Leerzeichen) werden ausgewertet –
-    /// "[ok] Auto-Login …" (Spalte 0) ist kein Download. Alles andere wird
-    /// ignoriert: minimale, aufgeräumte Anzeige ohne Roh-Text.
     private func parseSyncZeile(_ zeile: String) -> SyncEintrag? {
         guard zeile.hasPrefix("  [") else { return nil }
         let inhalt = String(zeile.dropFirst(3))
@@ -426,7 +884,6 @@ struct FachDetailView: View {
         }
     }
 
-    /// Dateiname aus "[ok] name (via …)" bzw. "[neu] name -> ziel".
     private func syncDateiname(aus rest: String, marker: String) -> String {
         var name = rest
         if let pfeil = rest.range(of: " ->"), marker == "neu" {
@@ -437,16 +894,11 @@ struct FachDetailView: View {
         return name
     }
 
-    /// Dateiname aus "[version] datei=<Name> pfad=<Pfad>".
     private func syncVersionDatei(aus rest: String) -> String? {
         for teil in rest.split(separator: " ") where teil.hasPrefix("datei=") {
             return String(teil.dropFirst("datei=".count))
         }
         return nil
-    }
-
-    private var zielText: String {
-        fachOrdner().path
     }
 
     private func fachOrdner() -> URL {
@@ -490,44 +942,12 @@ struct FachDetailView: View {
         }
     }
 
-    private func abschnitt<Content: View>(
-        _ titel: String,
-        icon: String? = nil,
-        @ViewBuilder inhalt: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if let icon {
-                    Image(systemName: icon)
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                Text(titel)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                Spacer()
-            }
-            inhalt()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 0.8)
-        )
-    }
-
-    /// Ein Nutzer hat in einem Editierfeld etwas geändert → ab jetzt nicht mehr
-    /// von `.onChange(of: fach)` überschreiben lassen (bis zum nächsten Speichern).
     private func markiereDirty() {
         guard !edit.uebernehmeGerade else { return }
         edit.editZaehler += 1
         edit.ungespeichert = true
     }
 
-    /// Übernimmt Modellwerte in die Editierfelder, ohne Dirty zu markieren
-    /// (uebernehmeGerade unterdrückt die Feld-onChange-Handler).
     private func uebernehmeNeu(_ neuerFach: Fach) {
         edit.uebernehmeGerade = true
         edit.folieWoerter = neuerFach.regeln.folie
@@ -540,10 +960,6 @@ struct FachDetailView: View {
     }
 
     private func speichern(kette: (() -> Void)? = nil) {
-        // Ein kombinierter Python-Aufruf statt drei getrennten (set-regeln →
-        // set-extraktion → set-plan): Die Fachansicht schreibt alles in einem
-        // Schreibvorgang (run.py fach set-all), das macht Speichern spürbar
-        // flüssiger und vermeidet drei reloadAll()-Zyklen.
         var args = [
             "fach", "set-all", "--id", "\(fach.id)",
             "--folie", edit.folieWoerter.joined(separator: ", "),
@@ -551,16 +967,11 @@ struct FachDetailView: View {
             "--ausschluss", edit.ausschlussWoerter.joined(separator: ", "),
             "--woerter", edit.abgabeWoerter.joined(separator: ", "),
         ]
-        // Alle 7 Tage explizit übergeben – deaktivierte (leere) Tage erhalten
-        // ein leeres "" und werden so in der config.json entfernt.
         for tag in WOCHENTAGE_KEYS {
             args += ["--\(tag)", (edit.plan[tag] ?? []).joined(separator: ", ")]
         }
         let zaehlerBeimStart = edit.editZaehler
         model.runFach(args) {
-            // Save abgeschlossen (reloadAll lief bereits). Doch nur zurücksetzen,
-            // wenn der Nutzer während des Speichervorgangs NICHTS weiter editiert
-            // hat – sonst bleibt ungespeichert aktiv und schützt den neuen Stand.
             if edit.editZaehler == zaehlerBeimStart {
                 edit.ungespeichert = false
             }
@@ -568,21 +979,8 @@ struct FachDetailView: View {
         }
     }
 
-    /// Speichert den Plan sofort (debounced), damit ein schnelles Fach-Wechseln
-    /// den Zustand nicht verliert – nicht erst im onDisappear warten.
-    ///
-    /// Wichtig: Dabei werden auch die Stichworte (folieWoerter/uebungWoerter/
-    /// ausschlussWoerter) mitgespeichert. runFach ruft nach jedem Schreiben
-    /// reloadAll() auf, und `.onChange(of: fach)` überschreibt die @State-Felder
-    /// mit dem Stand von der Platte – ein reines set-plan würde also die noch
-    /// NICHT gespeicherten Stichwort-Änderungen des Nutzers verwerfen.
     private func speicherePlanSofort() {
         planSpeicherTimer?.invalidate()
-        // Die Timer-Closure hält zwar eine struct-Kopie von self, aber alle
-        // Editierwerte sind Referenzen (edit: FachEditiertState, model):
-        // Kopien teilen exakt dasselbe Objekt → speichern() liest und schreibt
-        // IMMER den aktuellen Stand, auch wenn der Nutzer in den 0,6 s noch
-        // weitere Felder ändert (kein veralteter Captured State).
         planSpeicherTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { _ in
             Task { @MainActor in
                 self.speichern()
@@ -591,8 +989,6 @@ struct FachDetailView: View {
     }
 
     private func sync() {
-        // Erst Regeln/Plan gespeichert abwarten, dann dieses Fach über die ID synchronisieren -
-        // sonst kann der Sync mit den alten Regeln starten.
         let id = fach.id
         syncEintraege = []
         speichern {
@@ -604,7 +1000,6 @@ struct FachDetailView: View {
         }
     }
 
-    /// Baut die Semester-Historie aus dem Fach-Zielordner neu auf (Hintergrund-Scan).
     private func ladeTimeline() {
         let fach = self.fach
         let engine = self.model.engine
@@ -617,6 +1012,99 @@ struct FachDetailView: View {
     }
 }
 
+// MARK: - UI Bausteine (Liquid Glass & Apple Native)
+
+private struct LiquidGlassCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = 14
+    var padding: CGFloat = 16
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.18),
+                                Color.primary.opacity(0.06)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            )
+            .shadow(color: Color.black.opacity(0.04), radius: 6, y: 2)
+    }
+}
+
+private extension View {
+    func liquidGlassCard(cornerRadius: CGFloat = 14, padding: CGFloat = 16) -> some View {
+        modifier(LiquidGlassCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+}
+
+private struct QuickMetricCard: View {
+    let icon: String
+    let iconColor: Color
+    let title: String
+    let value: String
+    let subtitle: String?
+    let badgeText: String?
+    let badgeColor: Color?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center) {
+                    ZStack {
+                        Circle()
+                            .fill(iconColor.opacity(0.12))
+                            .frame(width: 28, height: 28)
+                        Image(systemName: icon)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(iconColor)
+                    }
+
+                    Spacer()
+
+                    if let badgeText, let badgeColor {
+                        Text(badgeText)
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(badgeColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(badgeColor.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().stroke(badgeColor.opacity(0.2), lineWidth: 0.5))
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    Text(value)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlassCard(cornerRadius: 12, padding: 12)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct SyncKachel: View {
     let icon: String
     let farbe: Color
@@ -624,22 +1112,22 @@ private struct SyncKachel: View {
     let label: String
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(farbe)
             Text("\(zahl)")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .font(.system(size: 14, weight: .bold, design: .rounded))
                 .monospacedDigit()
             Text(label)
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 9)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(farbe.opacity(0.2), lineWidth: 0.8)
         )
     }
