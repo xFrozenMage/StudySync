@@ -41,6 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         UNUserNotificationCenter.current().delegate = self
         baueHauptfenster()
         baueStatusItem()
+        DispatchQueue.main.async { [weak self] in
+            self?.konfiguriereHauptmenue()
+        }
         NotificationCenter.default.addObserver(forName: .statistikFensterOeffnen, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.zeigeStatistikFenster()
@@ -148,6 +151,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
     @objc private func zeigeTutorial() {
         zeigeWillkommensfenster()
+    }
+
+    /// Fügt den Menüpunkt „Einführung & Tutorial ansehen…“ in das Haupt-App-Menü (StudySync) oben links ein.
+    func konfiguriereHauptmenue() {
+        guard let mainMenu = NSApp.mainMenu,
+              let appMenuItem = mainMenu.items.first,
+              let appSubmenu = appMenuItem.submenu else { return }
+
+        if appSubmenu.items.contains(where: { $0.title.contains("Tutorial") || $0.title.contains("Einführung") }) {
+            return
+        }
+
+        let tutorialItem = NSMenuItem(
+            title: "Einführung & Tutorial ansehen…",
+            action: #selector(zeigeTutorial),
+            keyEquivalent: ""
+        )
+        tutorialItem.target = self
+
+        if appSubmenu.items.count > 1 {
+            appSubmenu.insertItem(tutorialItem, at: 1)
+        } else {
+            appSubmenu.addItem(tutorialItem)
+        }
     }
 
     /// Öffnet den interaktiven Willkommens- und Setup-Assistenten.
@@ -301,7 +328,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
         menue.addItem(.separator())
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
-        menue.addItem(menueEintrag(#selector(zeigeTutorial), titel: "Einführung & Tutorial ansehen…", taste: ""))
 
         menue.delegate = self
         item.menu = menue
@@ -569,6 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
     @objc private func appOeffnen() {
         NSApp.setActivationPolicy(.regular)
+        konfiguriereHauptmenue()
         wendeSeitenleistenBreiteAn()
         hauptFenster?.makeKeyAndOrderFront(nil)
         NSRunningApplication.current.activate(options: [.activateAllWindows])
@@ -677,6 +704,13 @@ struct StudySyncApp: App {
     var body: some Scene {
         Settings {
             EinstellungenView()
+        }
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Einführung & Tutorial ansehen…") {
+                    NotificationCenter.default.post(name: .tutorialOeffnen, object: nil)
+                }
+            }
         }
     }
 }

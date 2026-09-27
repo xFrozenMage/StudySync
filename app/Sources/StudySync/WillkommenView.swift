@@ -15,9 +15,16 @@ struct WillkommenView: View {
     // State für Schritt 2 (Uni-Account)
     @State private var benutzer = AppEinstellungen.autoLoginBenutzer
     @State private var passwort = ""
-    @State private var accountGespeichert = AppEinstellungen.autoLoginVerfuegbar
+    @State private var schluesselbundAktualisierung = 0
     @State private var testLaeuft = false
     @State private var testFeedback: (erfolg: Bool, text: String)?
+
+    private var istPasswortImSchluesselbund: Bool {
+        _ = schluesselbundAktualisierung
+        let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !b.isEmpty else { return false }
+        return Schluesselbund.holePassword(fuer: b) != nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -142,8 +149,43 @@ struct WillkommenView: View {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Rechenzentrum-Benutzername (z. B. df209)", text: $benutzer)
                     .textFieldStyle(.roundedBorder)
+                    .onChange(of: benutzer) { _, _ in
+                        testFeedback = nil
+                    }
 
-                SecureField("Passwort (wird im Apple Schlüsselbund gespeichert)", text: $passwort)
+                if istPasswortImSchluesselbund {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Passwort im Schlüsselbund hinterlegt")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.primary)
+                            Text("Für „\(benutzer.trimmingCharacters(in: .whitespacesAndNewlines))“ ist bereits ein Passwort sicher im Schlüsselbund gespeichert.")
+                                .font(.system(size: 11, design: .rounded))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Entfernen") {
+                            let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Schluesselbund.loesche(benutzer: b)
+                            passwort = ""
+                            testFeedback = nil
+                            schluesselbundAktualisierung += 1
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(9)
+                    .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(Color.green.opacity(0.2), lineWidth: 0.8)
+                    )
+                }
+
+                SecureField(istPasswortImSchluesselbund ? "Neues Passwort (optional zum Ändern)" : "Passwort (wird im Apple Schlüsselbund gespeichert)", text: $passwort)
                     .textFieldStyle(.roundedBorder)
 
                 HStack(spacing: 10) {
@@ -158,12 +200,12 @@ struct WillkommenView: View {
                         } else {
                             HStack(spacing: 6) {
                                 Image(systemName: "bolt.badge.checkmark.fill")
-                                Text("Speichern & Verbindung testen")
+                                Text(passwort.isEmpty && istPasswortImSchluesselbund ? "Verbindung testen" : "Speichern & Verbindung testen")
                             }
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(benutzer.isEmpty || (passwort.isEmpty && !accountGespeichert) || testLaeuft)
+                    .disabled(benutzer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (passwort.isEmpty && !istPasswortImSchluesselbund) || testLaeuft)
 
                     if let fb = testFeedback {
                         HStack(spacing: 4) {
@@ -189,9 +231,11 @@ struct WillkommenView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("(Du kannst diesen Schritt auch überspringen und Zugangsdaten später in den Einstellungen eintragen.)")
-                .font(.system(size: 11, design: .rounded))
-                .foregroundStyle(.secondary.opacity(0.7))
+            if !istPasswortImSchluesselbund {
+                Text("(Du kannst diesen Schritt auch überspringen und Zugangsdaten später in den Einstellungen eintragen.)")
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(.secondary.opacity(0.7))
+            }
         }
     }
 
@@ -366,7 +410,7 @@ struct WillkommenView: View {
                     aktuellerSchritt += 1
                 } label: {
                     HStack(spacing: 4) {
-                        Text(aktuellerSchritt == 2 && passwort.isEmpty ? "Überspringen" : "Weiter")
+                        Text(aktuellerSchritt == 2 && passwort.isEmpty && !istPasswortImSchluesselbund ? "Überspringen" : "Weiter")
                         Image(systemName: "arrow.right")
                     }
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -432,14 +476,19 @@ struct WillkommenView: View {
         let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !b.isEmpty else { return }
 
-        let pw = !passwort.isEmpty ? passwort : (Schluesselbund.holePassword(fuer: b) ?? "")
-        guard !pw.isEmpty else { return }
+        let pw: String
+        if !passwort.isEmpty {
+            pw = passwort
+            _ = Schluesselbund.speichere(password: pw, fuer: b)
+            schluesselbundAktualisierung += 1
+        } else if let vorhanden = Schluesselbund.holePassword(fuer: b), !vorhanden.isEmpty {
+            pw = vorhanden
+        } else {
+            return
+        }
 
         AppEinstellungen.autoLoginBenutzer = b
         AppEinstellungen.autoLoginAktiv = true
-        _ = Schluesselbund.speichere(password: pw, fuer: b)
-        accountGespeichert = true
-
         testLaeuft = true
         testFeedback = nil
 
