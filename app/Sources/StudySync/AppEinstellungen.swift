@@ -280,4 +280,8 @@ extension Notification.Name {
     static let timelineAnzeigenGeaendert = Notification.Name("de.studysync.timelineAnzeigenGeaendert")
     /// Dashboard-Karten wurden umgeschaltet → Dashboard neu aufbauen.
     static let dashboardEinstellungGeaendert = Notification.Name("de.studysync.dashboardEinstellungGeaendert")
+    /// Tutorial / Willkommens-Assistent öffnen.
+    static let tutorialOeffnen = Notification.Name("de.studysync.tutorialOeffnen")
+    /// Aus dem Tutorial heraus das „Fach hinzufügen“-Sheet öffnen.
+    static let fachHinzufuegenOeffnen = Notification.Name("de.studysync.fachHinzufuegenOeffnen")
 }

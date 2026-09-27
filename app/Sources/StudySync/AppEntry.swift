@@ -46,6 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 self?.zeigeStatistikFenster()
             }
         }
+        NotificationCenter.default.addObserver(forName: .tutorialOeffnen, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.zeigeWillkommensfenster()
+            }
+        }
         NotificationCenter.default.addObserver(forName: .syncStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.aktualisiereStatus()
@@ -141,24 +146,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         }
     }
 
-    /// Einmaliges Willkommensfenster beim ersten Start: erklärt den einmalig
-    /// von Hand einzustellenden Benachrichtigungsstil und den optionalen Auto-
-    /// Login. Nach „Alles klar“ oder Schließen ist es für immer weg.
+    @objc private func zeigeTutorial() {
+        zeigeWillkommensfenster()
+    }
+
+    /// Öffnet den interaktiven Willkommens- und Setup-Assistenten.
     private func zeigeWillkommensfenster() {
+        if let willkommenFenster {
+            NSApp.setActivationPolicy(.regular)
+            willkommenFenster.makeKeyAndOrderFront(nil)
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         let fenster = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 550),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
-        fenster.title = "Willkommen"
+        fenster.title = "Willkommen bei StudySync"
         fenster.center()
         fenster.isReleasedWhenClosed = false
         fenster.delegate = self
-        let host = NSHostingController(rootView: WillkommenView { [weak self] in
-            self?.willkommenFenster?.close()
-            self?.appOeffnen()
-        })
+        let host = NSHostingController(rootView: WillkommenView(
+            beiBestaetigung: { [weak self] in
+                self?.willkommenFenster?.close()
+                self?.appOeffnen()
+            },
+            beiErstesFachHinzufuegen: { [weak self] in
+                self?.willkommenFenster?.close()
+                self?.appOeffnen()
+                NotificationCenter.default.post(name: .fachHinzufuegenOeffnen, object: nil)
+            }
+        ))
         fenster.contentViewController = host
         willkommenFenster = fenster
         NSApp.setActivationPolicy(.regular)
@@ -280,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
         menue.addItem(.separator())
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
+        menue.addItem(menueEintrag(#selector(zeigeTutorial), titel: "Einführung & Tutorial ansehen…", taste: ""))
 
         menue.delegate = self
         item.menu = menue

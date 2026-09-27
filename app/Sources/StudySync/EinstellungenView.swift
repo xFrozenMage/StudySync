@@ -538,6 +538,20 @@ struct EinstellungenView: View {
             }
 
             Section {
+                Button {
+                    NotificationCenter.default.post(name: .tutorialOeffnen, object: nil)
+                } label: {
+                    Label("Einführung & Tutorial ansehen…", systemImage: "sparkles")
+                }
+                .help("Öffnet den Einrichtungsassistenten, der alle Kernfunktionen von StudySync vorstellt.")
+                .onHover { zeigeHilfe(fuer: "Einführung & Tutorial: Öffnet den Einrichtungs-Assistenten mit Erklärungen zu allen Features von StudySync.", wenn: $0) }
+            } header: {
+                Text("Einführung")
+            } footer: {
+                Text("Möchtest du dir die Funktionen und Möglichkeiten von StudySync noch einmal in Ruhe ansehen?")
+            }
+
+            Section {
                 HStack(spacing: 8) {
                     Button {
                         exportiereConfig()

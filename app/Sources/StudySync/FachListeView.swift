@@ -140,6 +140,9 @@ struct FachListeView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .fachHinzufuegenOeffnen)) { _ in
+            showHinzufuegen = true
+        }
         .alert("Fehler", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
