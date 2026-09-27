@@ -1724,7 +1724,8 @@ def cmd_abgabe(args):
 
     # 1. Schneller Cache-Check: Falls bereits gecached und kein --refresh angefordert
     if args.abgabe_cmd == "list" and not getattr(args, "refresh", False):
-        cached = ilias_abgabe.load_cached_abgabe_info(int(args.course), group_id=args.group)
+        max_age = getattr(args, "max_age", None)
+        cached = ilias_abgabe.load_cached_abgabe_info(int(args.course), group_id=args.group, max_age_seconds=max_age)
         if cached:
             if args.json:
                 print(json.dumps(cached.to_dict(), ensure_ascii=False, indent=2))
@@ -1856,6 +1857,7 @@ def main():
     p_abg_list.add_argument("--course", "-c", required=True, help="Kurs-ID (z. B. 4165011)")
     p_abg_list.add_argument("--group", "-g", help="Optionale Tutoratsgruppen-ID oder Name")
     p_abg_list.add_argument("--refresh", action="store_true", help="Cache ignorieren und frisch von ILIAS laden")
+    p_abg_list.add_argument("--max-age", type=float, default=None, help="Maximales Cache-Alter in Sekunden (z. B. 43200)")
     p_abg_list.add_argument("--auto-login", action="store_true", help="Auto-Login via stdin")
     p_abg_list.add_argument("--no-browser", action="store_true", help="Kein sichtbares Fenster")
     p_abg_list.add_argument("--json", action="store_true", help="JSON-Ausgabe")

@@ -460,6 +460,18 @@ struct IliasAbgabePanel: View {
 
     private func starteUpload(fuer assignment: IliasAssignmentEntry, lokaleDatei: URL?, dryRun: Bool) {
         guard !uploadLaeuft, let datei = lokaleDatei else { return }
+
+        if !dryRun && AppEinstellungen.abgabeSicherheitsabfrage {
+            let alert = NSAlert()
+            alert.messageText = "Übungsblatt verbindlich auf ILIAS einreichen?"
+            alert.informativeText = "Datei: \(datei.lastPathComponent)\nZiel: \(fach.name) – \(assignment.title)\n\nDie Datei wird direkt in deinem ILIAS-Account eingereicht."
+            alert.addButton(withTitle: "Jetzt verbindlich abgeben")
+            alert.addButton(withTitle: "Abbrechen")
+            if alert.runModal() != .alertFirstButtonReturn {
+                return
+            }
+        }
+
         uploadLaeuft = true
         uploadLogs.removeAll()
         letzteQuittungPfad = nil

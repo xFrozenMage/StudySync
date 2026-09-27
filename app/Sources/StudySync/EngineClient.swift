@@ -245,8 +245,10 @@ struct EngineClient {
         if let gruppeId {
             args += ["--group", String(gruppeId)]
         }
-        if refresh {
+        if refresh || AppEinstellungen.abgabeCacheStunden == 0 {
             args += ["--refresh"]
+        } else if AppEinstellungen.abgabeCacheStunden > 0 {
+            args += ["--max-age", String(AppEinstellungen.abgabeCacheStunden * 3600)]
         }
         if stdinText != nil {
             args += ["--auto-login"]
@@ -302,6 +304,56 @@ struct EngineClient {
             return res
         }
         return nil
+    }
+
+    // MARK: - Einstellungen & Wartungs-Hilfen
+
+    func leseDownloadOrdner() -> URL {
+        guard let data = try? Data(contentsOf: configUrl),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dir = obj["download_dir"] as? String else {
+            return projectDir.appendingPathComponent("downloads")
+        }
+        return URL(fileURLWithPath: dir)
+    }
+
+    func setzeDownloadOrdner(_ url: URL) throws {
+        guard let data = try? Data(contentsOf: configUrl),
+              var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "de.studysync", code: 1, userInfo: [NSLocalizedDescriptionKey: "config.json konnte nicht gelesen werden."])
+        }
+        obj["download_dir"] = url.path
+        let neu = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
+        try neu.write(to: configUrl, options: .atomic)
+    }
+
+    func testeLogin(benutzer: String, passwort: String) async throws -> (erfolg: Bool, nachricht: String) {
+        let stdinText = "\(benutzer)\n\(passwort)\n"
+        var log = ""
+        do {
+            try await runAsync(["kurse", "--auto-login", "--no-browser"], stdinText: stdinText) { zeile in
+                log += zeile + "\n"
+            }
+            return (true, "Verbindung erfolgreich! Zugangsdaten für „\(benutzer)“ sind gültig.")
+        } catch {
+            return (false, "Login fehlgeschlagen: Bitte prüfe Benutzername und Passwort.")
+        }
+    }
+
+    func loescheCaches() -> [String] {
+        var geloescht: [String] = []
+        let sessionFile = projectDir.appendingPathComponent("session.json")
+        let abgabenFile = projectDir.appendingPathComponent("ilias_abgaben_cache.json")
+        let kurseFile = projectDir.appendingPathComponent("kurse.json")
+
+        for f in [sessionFile, abgabenFile, kurseFile] {
+            if FileManager.default.fileExists(atPath: f.path) {
+                if (try? FileManager.default.removeItem(at: f)) != nil {
+                    geloescht.append(f.lastPathComponent)
+                }
+            }
+        }
+        return geloescht
     }
 }
 

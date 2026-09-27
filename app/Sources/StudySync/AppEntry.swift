@@ -195,10 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
-            appOeffnen()
-        }
-        return true
+        appOeffnen()
+        // Rückgabe von false verhindert, dass Cocoa/SwiftUI bei Reopen automatisch
+        // die 'Settings'-Scene öffnet (da es keine WindowGroup gibt).
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {

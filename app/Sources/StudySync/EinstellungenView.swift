@@ -18,31 +18,46 @@ private struct ConfigHinweis: Identifiable {
     let fehler: Bool
 }
 
-/// Einstellungen-Fenster (erreichbar über „StudySync → Einstellungen…“).
+/// Einstellungen-Fenster (erreichbar über „StudySync → Einstellungen…“ bzw. ⌘,).
 struct EinstellungenView: View {
-    @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
-    @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
-    @State private var benachrichtigeSyncAbgeschlossen = AppEinstellungen.benachrichtigeSyncAbgeschlossen
-    @State private var benachrichtigeBlattAktualisiert = AppEinstellungen.benachrichtigeBlattAktualisiert
+    private let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
+
+    // Allgemein & Sync
+    @State private var downloadOrdnerUrl: URL = EngineClient(projectDir: EngineClient.defaultProjectDir).leseDownloadOrdner()
     @State private var autoSyncAktiv = AppEinstellungen.autoSyncAktiv
-    @State private var beimAnmeldenStarten = AppEinstellungen.beimAnmeldenStarten
-    @State private var autoLoginAktiv = AppEinstellungen.autoLoginAktiv
-    @State private var benutzer = AppEinstellungen.autoLoginBenutzer
-    @State private var passwort = ""
-    @State private var hinweisStil: String = "…"
-    @State private var stilBanner = true
-    @State private var passwortStatus: PasswortStatus = .unbekannt
-    @State private var zeigeBeendenWarnung = false
-    @State private var configHinweis: ConfigHinweis?
-    @State private var erinnerungsListen: [(id: String, titel: String)] = []
-    @State private var erinnerungsListeId = AppEinstellungen.erinnerungenListeId ?? ""
-    @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
+    @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
     @State private var dropAndAskAktiv = AppEinstellungen.dropAndAskAktiv
     @State private var timelineAnzeigen = AppEinstellungen.timelineAnzeigen
+    @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
     @State private var dashboardSyncKarte = AppEinstellungen.dashboardSyncKarte
     @State private var dashboardAutoSyncKarte = AppEinstellungen.dashboardAutoSyncKarte
     @State private var dashboardStatistikKarte = AppEinstellungen.dashboardStatistikKarte
     @State private var dashboardAbgabenKarte = AppEinstellungen.dashboardAbgabenKarte
+
+    // Benachrichtigungen
+    @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
+    @State private var abgabeVorwarnzeitTage = AppEinstellungen.abgabeVorwarnzeitTage
+    @State private var benachrichtigeSyncAbgeschlossen = AppEinstellungen.benachrichtigeSyncAbgeschlossen
+    @State private var benachrichtigeBlattAktualisiert = AppEinstellungen.benachrichtigeBlattAktualisiert
+    @State private var hinweisStil: String = "…"
+    @State private var erinnerungsListen: [(id: String, titel: String)] = []
+    @State private var erinnerungsListeId = AppEinstellungen.erinnerungenListeId ?? ""
+
+    // Uni-Account & Abgabe
+    @State private var autoLoginAktiv = AppEinstellungen.autoLoginAktiv
+    @State private var benutzer = AppEinstellungen.autoLoginBenutzer
+    @State private var passwort = ""
+    @State private var passwortStatus: PasswortStatus = .unbekannt
+    @State private var testLoginLaeuft = false
+    @State private var testLoginErgebnis: (erfolg: Bool, nachricht: String)?
+    @State private var abgabeSicherheitsabfrage = AppEinstellungen.abgabeSicherheitsabfrage
+    @State private var abgabeCacheStunden = AppEinstellungen.abgabeCacheStunden
+
+    // Erweitert & Wartung
+    @State private var beimAnmeldenStarten = AppEinstellungen.beimAnmeldenStarten
+    @State private var cacheGeloeschtHinweis: String?
+    @State private var configHinweis: ConfigHinweis?
+    @State private var zeigeBeendenWarnung = false
 
     var body: some View {
         TabView {
@@ -52,43 +67,81 @@ struct EinstellungenView: View {
             benachrichtigungenTab
                 .tabItem { Label("Benachrichtigungen", systemImage: "bell") }
                 .tag(2)
-            hintergrundTab
-                .tabItem { Label("Hintergrund", systemImage: "play.circle") }
+            accountTab
+                .tabItem { Label("Uni-Account", systemImage: "person.badge.key") }
                 .tag(3)
-            konfigurationTab
-                .tabItem { Label("Konfiguration", systemImage: "slider.horizontal.3") }
+            wartungTab
+                .tabItem { Label("Wartung", systemImage: "wrench.and.screwdriver") }
                 .tag(4)
         }
-        .frame(width: 460, height: 500)
+        .frame(width: 500, height: 560)
         .onAppear {
             aktualisiereStil()
             ladeErinnerungsListen()
+            downloadOrdnerUrl = engine.leseDownloadOrdner()
             if autoLoginAktiv {
                 pruefePasswortStatus()
             }
         }
     }
 
-    // MARK: - Tabs
+    // MARK: - Tab 1: Allgemein & Sync
 
-    /// Tab „Allgemein“: Benachrichtigungs-Grundeinstellungen + Auto-Sync-Schalter.
     private var allgemeinTab: some View {
         Form {
             Section {
-                Toggle("Ton abspielen", isOn: $benachrichtigungsTon)
-                    .onChange(of: benachrichtigungsTon) { AppEinstellungen.benachrichtigungsTon = $0 }
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Button {
+                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: downloadOrdnerUrl.path)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "folder")
+                                Text("Im Finder öffnen")
+                            }
+                        }
+
+                        Button("Ändern…") {
+                            waehleDownloadOrdner()
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Download-Ordner")
+                        Text(downloadOrdnerUrl.path)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+            } header: {
+                Text("Speicherort")
+            } footer: {
+                Text("Hier speichert StudySync deine synchronisierten Vorlesungsfolien, Übungsblätter und Altklausuren.")
+            }
+
+            Section {
                 Toggle("Automatischer Sync (Vortags-Plan)", isOn: $autoSyncAktiv)
-                    .onChange(of: autoSyncAktiv) { AppEinstellungen.autoSyncAktiv = $0 }
+                    .onChange(of: autoSyncAktiv) { _, neu in AppEinstellungen.autoSyncAktiv = neu }
+                Toggle("Ton bei Hinweisen abspielen", isOn: $benachrichtigungsTon)
+                    .onChange(of: benachrichtigungsTon) { _, neu in AppEinstellungen.benachrichtigungsTon = neu }
                 Toggle("Drop & Ask (Drag & Drop auf Menüleisten-Icon)", isOn: $dropAndAskAktiv)
-                    .onChange(of: dropAndAskAktiv) { AppEinstellungen.dropAndAskAktiv = $0; NotificationCenter.default.post(name: .dropAndAskEinstellungGeaendert, object: nil) }
+                    .onChange(of: dropAndAskAktiv) { _, neu in
+                        AppEinstellungen.dropAndAskAktiv = neu
+                        NotificationCenter.default.post(name: .dropAndAskEinstellungGeaendert, object: nil)
+                    }
                 Toggle("Semester-Zeitstrahl in Fächern anzeigen", isOn: $timelineAnzeigen)
-                    .onChange(of: timelineAnzeigen) { AppEinstellungen.timelineAnzeigen = $0; NotificationCenter.default.post(name: .timelineAnzeigenGeaendert, object: nil) }
-                LabeledContent("Fenster-Seitenleiste") {
+                    .onChange(of: timelineAnzeigen) { _, neu in
+                        AppEinstellungen.timelineAnzeigen = neu
+                        NotificationCenter.default.post(name: .timelineAnzeigenGeaendert, object: nil)
+                    }
+                LabeledContent("Seitenleisten-Breite") {
                     HStack {
                         Slider(value: $seitenleistenBreite, in: 160...400, step: 8)
-                            .frame(maxWidth: 200)
-                            .onChange(of: seitenleistenBreite) {
-                                AppEinstellungen.seitenleistenBreite = $0
+                            .frame(maxWidth: 180)
+                            .onChange(of: seitenleistenBreite) { _, neu in
+                                AppEinstellungen.seitenleistenBreite = neu
                                 NotificationCenter.default.post(name: .seitenleistenBreiteGeaendert, object: nil)
                             }
                         Text("\(Int(seitenleistenBreite)) pt")
@@ -97,50 +150,54 @@ struct EinstellungenView: View {
                     }
                 }
             } header: {
-                Text("Allgemein")
-            } footer: {
-                Text("Die Fenster-Seitenleiste öffnet standardmäßig in dieser Breite (160–400 pt); du kannst sie im Fenster trotzdem weiterhin frei ziehen.")
+                Text("Synchronisation & Ansicht")
             }
 
             Section {
                 Toggle("Karte „Letzter Sync“", isOn: $dashboardSyncKarte)
-                    .onChange(of: dashboardSyncKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardSyncKarte = $0) }
+                    .onChange(of: dashboardSyncKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardSyncKarte = neu) }
                 Toggle("Karte „Nächster Auto-Sync“", isOn: $dashboardAutoSyncKarte)
-                    .onChange(of: dashboardAutoSyncKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardAutoSyncKarte = $0) }
+                    .onChange(of: dashboardAutoSyncKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardAutoSyncKarte = neu) }
                 Toggle("Karte „Statistik“", isOn: $dashboardStatistikKarte)
-                    .onChange(of: dashboardStatistikKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardStatistikKarte = $0) }
+                    .onChange(of: dashboardStatistikKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardStatistikKarte = neu) }
                 Toggle("Karte „Nächste Abgabefristen“", isOn: $dashboardAbgabenKarte)
-                    .onChange(of: dashboardAbgabenKarte) { posteDashboardEinstellung(AppEinstellungen.dashboardAbgabenKarte = $0) }
+                    .onChange(of: dashboardAbgabenKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardAbgabenKarte = neu) }
             } header: {
-                Text("Dashboard")
+                Text("Dashboard-Karten")
             } footer: {
-                Text("Bestimmt, welche Karten auf der Startseite („Übersicht“) angezeigt werden. Die Abgabefristen-Karte listet die nächsten fälligen Übungsblätter über alle Fächer.")
+                Text("Bestimmt, welche Info-Karten auf der Startseite („Übersicht“) eingeblendet werden.")
             }
         }
         .formStyle(.grouped)
     }
 
-    /// Schreibt die Einstellung und benachrichtigt das offene Dashboard.
-    private func posteDashboardEinstellung(_ schreibe: @autoclosure () -> Void) {
-        schreibe()
-        NotificationCenter.default.post(name: .dashboardEinstellungGeaendert, object: nil)
-    }
+    // MARK: - Tab 2: Benachrichtigungen
 
-    /// Tab „Benachrichtigungen“: Art der Benachrichtigungen + Hinweisstil +
-    /// Ziel-Liste für Erinnerungen.
     private var benachrichtigungenTab: some View {
         Form {
             Section {
                 Toggle("Abgabetermine vorschlagen", isOn: $abgabenVorschlaege)
-                    .onChange(of: abgabenVorschlaege) { AppEinstellungen.abgabenVorschlaege = $0 }
-                Toggle("Sync abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
-                    .onChange(of: benachrichtigeSyncAbgeschlossen) { AppEinstellungen.benachrichtigeSyncAbgeschlossen = $0 }
-                Toggle("Blatt wurde aktualisiert", isOn: $benachrichtigeBlattAktualisiert)
-                    .onChange(of: benachrichtigeBlattAktualisiert) { AppEinstellungen.benachrichtigeBlattAktualisiert = $0 }
+                    .onChange(of: abgabenVorschlaege) { _, neu in AppEinstellungen.abgabenVorschlaege = neu }
+
+                if abgabenVorschlaege {
+                    Picker("Vorwarnzeit für Erinnerungen", selection: $abgabeVorwarnzeitTage) {
+                        Text("1 Tag vorher (am Vortag)").tag(1)
+                        Text("2 Tage vor Fristende").tag(2)
+                        Text("3 Tage vor Fristende").tag(3)
+                    }
+                    .onChange(of: abgabeVorwarnzeitTage) { _, neu in
+                        AppEinstellungen.abgabeVorwarnzeitTage = neu
+                    }
+                }
+
+                Toggle("Sync fehlerfrei abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
+                    .onChange(of: benachrichtigeSyncAbgeschlossen) { _, neu in AppEinstellungen.benachrichtigeSyncAbgeschlossen = neu }
+                Toggle("Blatt wurde aktualisiert (Silent Update)", isOn: $benachrichtigeBlattAktualisiert)
+                    .onChange(of: benachrichtigeBlattAktualisiert) { _, neu in AppEinstellungen.benachrichtigeBlattAktualisiert = neu }
             } header: {
-                Text("Benachrichtigt werden")
+                Text("Benachrichtigungen")
             } footer: {
-                Text("„Blatt wurde aktualisiert“ meldet ersetzte Übungsblätter (Silent Updates). „Sync fehlgeschlagen“ und „App-Update-Meldungen“ sind bewusst immer an, damit du Fehler und Update-Status nie verpasst.")
+                Text("Kritische Meldungen wie „Sync fehlgeschlagen“ sind aus Sicherheitsgründen immer aktiv.")
             }
 
             Section {
@@ -149,9 +206,9 @@ struct EinstellungenView: View {
                     oeffneHinweisStilEinstellungen()
                 }
             } header: {
-                Text("Benachrichtigungen")
+                Text("System-Hinweise")
             } footer: {
-                Text("„Dauerhaft“ hält den Vorschlag stehen, bis du reagierst – wie beim Wecker. Das lässt sich nur in den macOS-Systemeinstellungen umstellen; unsere App nimmt den Rest automatisch vor.")
+                Text("„Dauerhaft“ hält die Vorschläge stehen, bis du reagierst. Das lässt sich in den macOS-Systemeinstellungen umstellen.")
             }
 
             Section {
@@ -161,91 +218,171 @@ struct EinstellungenView: View {
                         Text(liste.titel).tag(liste.id)
                     }
                 }
-                .onChange(of: erinnerungsListeId) { neue in
-                    AppEinstellungen.erinnerungenListeId = neue.isEmpty ? nil : neue
+                .onChange(of: erinnerungsListeId) { _, neu in
+                    AppEinstellungen.erinnerungenListeId = neu.isEmpty ? nil : neu
                 }
-                .onAppear { ladeErinnerungsListen() }
             } header: {
-                Text("Erinnerungs-Liste")
+                Text("Apple Erinnerungen")
             } footer: {
                 Text(erinnerungsListen.isEmpty
-                     ? "Keine Listen gefunden – bitte den „Erinnerungen“-Zugriff unter Systemeinstellungen → Datenschutz & Sicherheit → Erinnerungen erlauben."
-                     : "Bestätigte Abgabe-Termine werden in dieser Liste der Erinnerungen-App angelegt. „Standard“ nutzt weiterhin „Uni Aufgaben“, falls vorhanden – sonst die Standardliste des Systems.")
+                     ? "Keine Listen gefunden – bitte den Zugriff unter Systemeinstellungen → Datenschutz & Sicherheit → Erinnerungen erlauben."
+                     : "Bestätigte Termine werden in dieser Liste der macOS-Erinnerungen-App eingetragen.")
             }
         }
         .formStyle(.grouped)
     }
 
-    /// Tab „Hintergrund“: Login-Item + Auto-Login für abgelaufene Sessions.
-    private var hintergrundTab: some View {
+    // MARK: - Tab 3: Uni-Account & Abgabe
+
+    private var accountTab: some View {
+        Form {
+            Section {
+                Toggle("Auto-Login mit RZ-Account", isOn: $autoLoginAktiv)
+                    .onChange(of: autoLoginAktiv) { _, neu in
+                        AppEinstellungen.autoLoginAktiv = neu
+                        if !neu {
+                            Schluesselbund.loesche(benutzer: benutzer)
+                            passwort = ""
+                            passwortStatus = .nichtGespeichert
+                            testLoginErgebnis = nil
+                        } else {
+                            pruefePasswortStatus()
+                        }
+                    }
+
+                if autoLoginAktiv {
+                    TextField("Benutzername (z. B. df209)", text: $benutzer)
+                        .onChange(of: benutzer) { _, neu in
+                            AppEinstellungen.autoLoginBenutzer = neu
+                            passwortStatus = .unbekannt
+                            testLoginErgebnis = nil
+                        }
+                        .onSubmit { pruefePasswortStatus() }
+
+                    SecureField("Passwort (Apple Schlüsselbund)", text: $passwort)
+
+                    HStack(spacing: 10) {
+                        Button("Passwort speichern") {
+                            speichereZugangsdaten()
+                        }
+                        .disabled(passwort.isEmpty || benutzer.isEmpty)
+
+                        if let belegt = belegterBenutzer, !belegt.isEmpty {
+                            Button("Entfernen") {
+                                Schluesselbund.loesche(benutzer: belegt)
+                                passwort = ""
+                                passwortStatus = .nichtGespeichert
+                                testLoginErgebnis = nil
+                            }
+                        }
+
+                        Spacer()
+
+                        Button {
+                            starteLoginTest()
+                        } label: {
+                            if testLoginLaeuft {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "bolt.badge.checkmark.fill")
+                                    Text("Verbindung testen")
+                                }
+                            }
+                        }
+                        .disabled(testLoginLaeuft || !AppEinstellungen.autoLoginVerfuegbar && passwort.isEmpty)
+                        .help("Prüft den Shibboleth/myLogin-Zugang im Hintergrund")
+                    }
+
+                    statusAnzeige
+
+                    if let res = testLoginErgebnis {
+                        HStack(spacing: 6) {
+                            Image(systemName: res.erfolg ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(res.erfolg ? .green : .red)
+                            Text(res.nachricht)
+                                .font(.caption)
+                                .foregroundStyle(res.erfolg ? .green : .red)
+                        }
+                    }
+                }
+            } header: {
+                Text("Uni-Account (myLogin / Shibboleth & Janus SSO)")
+            } footer: {
+                Text("Dient für automatischen Re-Login in ILIAS sowie für geschützte Altklausuren (Janus SSO). Dein Passwort wird ausschließlich im sicheren Apple Schlüsselbund gespeichert.")
+            }
+
+            Section {
+                Toggle("Vor Abgabe immer Bestätigung anfordern", isOn: $abgabeSicherheitsabfrage)
+                    .onChange(of: abgabeSicherheitsabfrage) { _, neu in
+                        AppEinstellungen.abgabeSicherheitsabfrage = neu
+                    }
+
+                Picker("Abgabe-Cache automatisch erneuern", selection: $abgabeCacheStunden) {
+                    Text("Alle 12 Stunden (empfohlen)").tag(12)
+                    Text("Alle 24 Stunden").tag(24)
+                    Text("Bei jedem App-Start prüfen").tag(0)
+                }
+                .onChange(of: abgabeCacheStunden) { _, neu in
+                    AppEinstellungen.abgabeCacheStunden = neu
+                }
+            } header: {
+                Text("Übungsblatt-Abgabe (ILIAS)")
+            } footer: {
+                Text("Die Sicherheitsabfrage schützt vor unabsichtlichem Absenden. Das Cache-Intervall stellt sicher, dass neue Semesterblätter automatisch erkannt werden.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - Tab 4: Erweitert & Wartung
+
+    private var wartungTab: some View {
         Form {
             Section {
                 Toggle("Beim Anmelden im Hintergrund starten", isOn: $beimAnmeldenStarten)
-                    .onChange(of: beimAnmeldenStarten) { AppEinstellungen.beimAnmeldenStarten = $0 }
+                    .onChange(of: beimAnmeldenStarten) { _, neu in
+                        AppEinstellungen.beimAnmeldenStarten = neu
+                    }
+
                 if beimAnmeldenStarten && SMAppService.mainApp.status == .requiresApproval {
                     Button("Systemeinstellungen öffnen") {
                         AppEinstellungen.oeffneAnmeldeobjekteEinstellungen()
                     }
                 }
             } header: {
-                Text("Hintergrund")
+                Text("Hintergrund & Autostart")
             } footer: {
                 Text(loginItemFooterText)
             }
 
             Section {
-                Toggle("Auto-Login bei abgelaufener Session", isOn: $autoLoginAktiv)
-                    .onChange(of: autoLoginAktiv) {
-                        AppEinstellungen.autoLoginAktiv = $0
-                        if !$0 {
-                            Schluesselbund.loesche(benutzer: benutzer)
-                            passwort = ""
-                            passwortStatus = .nichtGespeichert
+                HStack {
+                    Button {
+                        let geloescht = engine.loescheCaches()
+                        if geloescht.isEmpty {
+                            cacheGeloeschtHinweis = "Caches waren bereits leer."
                         } else {
-                            pruefePasswortStatus()
+                            cacheGeloeschtHinweis = "\(geloescht.count) Cache-Dateien bereinigt (\(geloescht.joined(separator: ", ")))."
                         }
+                    } label: {
+                        Label("Abgabe- & Sitzungs-Cache leeren", systemImage: "trash")
                     }
-                if autoLoginAktiv {
-                    TextField("Benutzername", text: $benutzer)
-                        .onChange(of: benutzer) {
-                            AppEinstellungen.autoLoginBenutzer = $0
-                            passwortStatus = .unbekannt
-                        }
-                        .onSubmit { pruefePasswortStatus() }
-                    SecureField("Passwort (Apple Schlüsselbund)", text: $passwort)
-                    HStack(spacing: 8) {
-                        Button("Passwort speichern") {
-                            AppEinstellungen.autoLoginBenutzer = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if Schluesselbund.speichere(password: passwort, fuer: benutzer.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                                passwort = ""
-                                passwortStatus = .gespeichert(benutzer: benutzer.trimmingCharacters(in: .whitespacesAndNewlines))
-                            } else {
-                                passwortStatus = .fehler
-                            }
-                        }
-                        .disabled(passwort.isEmpty || benutzer.isEmpty)
-                        if let belegt = belegterBenutzer, belegt.isEmpty == false {
-                            Button("Entfernen") {
-                                Schluesselbund.loesche(benutzer: belegt)
-                                passwort = ""
-                                passwortStatus = .nichtGespeichert
-                            }
-                        }
+
+                    Spacer()
+
+                    if let hinweis = cacheGeloeschtHinweis {
+                        Text(hinweis)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    statusAnzeige
                 }
             } header: {
-                Text("Auto-Login (ILIAS)")
+                Text("Wartung & Cache")
             } footer: {
-                Text("Wenn die Session im ILIAS abläuft, meldet sich die App automatisch mit deinen gespeicherten Zugangsdaten an – ohne Browser zu öffnen. Das Passwort liegt nur im Apple Schlüsselbund und wird beim Reparieren nie im Klartext geloggt.")
+                Text("Bereinigt temporäre Sitzungs-Cookies und den Abgabe-Cache. Hilft sofort, wenn ILIAS eine falsche oder veraltete Ansicht anzeigt.")
             }
-        }
-        .formStyle(.grouped)
-    }
 
-    /// Tab „Konfiguration“: Config-Transfer, Statistik und Beenden.
-    private var konfigurationTab: some View {
-        Form {
             Section {
                 HStack(spacing: 8) {
                     Button {
@@ -267,21 +404,9 @@ struct EinstellungenView: View {
                     )
                 }
             } header: {
-                Text("Konfiguration")
+                Text("Konfiguration (Backup)")
             } footer: {
-                Text("Export speichert deine config.json (Fächer, Stichworte, Sync-Zeitplan) als „ilias-config.json“ in den Downloads-Ordner. Import übernimmt eine solche Datei wieder – ungültige Dateien werden abgelehnt.")
-            }
-
-            Section {
-                Button {
-                    NotificationCenter.default.post(name: .statistikFensterOeffnen, object: nil)
-                } label: {
-                    Label("Statistik…", systemImage: "chart.bar")
-                }
-            } header: {
-                Text("Statistik")
-            } footer: {
-                Text("Zeigt die bisherigen Download- und Sync-Zahlen in einem eigenen Fenster.")
+                Text("Exportiert deine config.json in den Downloads-Ordner oder importiert eine vorhandene Datei.")
             }
 
             Section {
@@ -298,20 +423,79 @@ struct EinstellungenView: View {
                     }
                     Button("Abbrechen", role: .cancel) {}
                 } message: {
-                    Text("Die App wird vollständig beendet – danach funktioniert sie nicht mehr: kein Auto-Sync, keine automatischen Aktualisierungen, keine Abgabe-Erinnerungen. Um sie wieder zu nutzen, musst du sie manuell öffnen.")
+                    Text("Die App wird vollständig beendet – danach laufen kein Auto-Sync und keine Abgabe-Erinnerungen mehr.")
                 }
             } header: {
-                Text("Beenden")
+                Text("App beenden")
             } footer: {
-                Text("Die App ist als Hintergrund-Dienst gedacht (auch ⌘Q wird abgefangen). Mit diesem Knopf kannst du sie bewusst beenden – etwa vor einer Neuinstallation. Anschließend erscheint kein Menüleisten-Symbol mehr.")
+                Text("Da StudySync für den Dauerbetrieb konzipiert ist (⌘Q wird abgefangen), kannst du sie hier explizit schließen.")
             }
         }
         .formStyle(.grouped)
     }
 
-    /// Erklärtext zum Login-Item – orientiert sich am SCHALTER-Zustand, damit
-    /// der Text nie dem Toggle widerspricht (z. B. nach fehlgeschlagenem
-    /// Unregister meldet das System sonst noch "Aktiv", während der Schalter aus ist).
+    // MARK: - Hilfsfunktionen
+
+    private func posteDashboardEinstellung(_ schreibe: @autoclosure () -> Void) {
+        schreibe()
+        NotificationCenter.default.post(name: .dashboardEinstellungGeaendert, object: nil)
+    }
+
+    private func waehleDownloadOrdner() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Als Speicherort wählen"
+        panel.message = "Wähle den Ordner für deine Uni-Dateien:"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try engine.setzeDownloadOrdner(url)
+                downloadOrdnerUrl = url
+                NotificationCenter.default.post(name: .configImportiert, object: nil)
+            } catch {
+                configHinweis = ConfigHinweis(text: "Ordner konnte nicht gespeichert werden: \(error.localizedDescription)", fehler: true)
+            }
+        }
+    }
+
+    private func speichereZugangsdaten() {
+        let sauberBenutzer = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
+        AppEinstellungen.autoLoginBenutzer = sauberBenutzer
+        if Schluesselbund.speichere(password: passwort, fuer: sauberBenutzer) {
+            passwort = ""
+            passwortStatus = .gespeichert(benutzer: sauberBenutzer)
+            testLoginErgebnis = nil
+        } else {
+            passwortStatus = .fehler
+        }
+    }
+
+    private func starteLoginTest() {
+        let sauberBenutzer = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pw = !passwort.isEmpty ? passwort : (Schluesselbund.holePassword(fuer: sauberBenutzer) ?? "")
+        guard !sauberBenutzer.isEmpty, !pw.isEmpty else { return }
+
+        testLoginLaeuft = true
+        testLoginErgebnis = nil
+
+        Task {
+            do {
+                let res = try await engine.testeLogin(benutzer: sauberBenutzer, passwort: pw)
+                await MainActor.run {
+                    self.testLoginErgebnis = res
+                    self.testLoginLaeuft = false
+                }
+            } catch {
+                await MainActor.run {
+                    self.testLoginErgebnis = (false, error.localizedDescription)
+                    self.testLoginLaeuft = false
+                }
+            }
+        }
+    }
+
     private var loginItemFooterText: String {
         if !beimAnmeldenStarten {
             return "Aus – die App startet beim Anmelden nicht automatisch."
@@ -326,14 +510,12 @@ struct EinstellungenView: View {
         }
     }
 
-    /// Benutzer, für den aktuell ein Passwort im Schlüsselbund liegt (falls einer).
     private var belegterBenutzer: String? {
         guard autoLoginAktiv, !benutzer.isEmpty,
               Schluesselbund.holePassword(fuer: benutzer) != nil else { return nil }
         return benutzer
     }
 
-    /// Anzeige des Auto-Login-Status (gespeichert / nicht gespeichert / Fehler).
     @ViewBuilder
     private var statusAnzeige: some View {
         switch passwortStatus {
@@ -366,7 +548,6 @@ struct EinstellungenView: View {
         }
     }
 
-    /// Prüft beim Öffnen / Benutzerwechsel, ob ein Passwort hinterlegt ist.
     private func pruefePasswortStatus() {
         let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !b.isEmpty else {
@@ -383,8 +564,9 @@ struct EinstellungenView: View {
     private func aktualisiereStil() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             let banner = settings.alertStyle == .banner
-            stilBanner = banner
-            hinweisStil = banner ? "Vorübergehend (Banner) – verschwindet" : "Dauerhaft – bleibt stehen"
+            DispatchQueue.main.async {
+                hinweisStil = banner ? "Vorübergehend (Banner) – verschwindet" : "Dauerhaft – bleibt stehen"
+            }
         }
     }
 
@@ -392,8 +574,6 @@ struct EinstellungenView: View {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
     }
 
-    /// Lädt die verfügbaren Erinnerungs-Listen; eine gewählte Liste, die in der
-    /// Zwischenzeit gelöscht wurde, wird dabei still auf „Standard“ zurückgesetzt.
     private func ladeErinnerungsListen() {
         erinnerungsListen = ErinnerungenStore.shared.verfuegbareListen()
         if !erinnerungsListeId.isEmpty,
@@ -403,9 +583,7 @@ struct EinstellungenView: View {
         }
     }
 
-    /// Kopiert config.json als „ilias-config.json“ in den Downloads-Ordner.
     private func exportiereConfig() {
-        let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
         guard FileManager.default.fileExists(atPath: engine.configUrl.path) else {
             configHinweis = ConfigHinweis(
                 text: "Keine config.json gefunden (unter „\(engine.configUrl.path)“).",
@@ -432,7 +610,6 @@ struct EinstellungenView: View {
         }
     }
 
-    /// Lässt eine Config-Datei auswählen, prüft sie und übernimmt sie als config.json.
     private func importiereConfig() {
         let panel = NSOpenPanel()
         panel.title = "Config-Datei auswählen"
@@ -443,13 +620,9 @@ struct EinstellungenView: View {
         NSApp.activate(ignoringOtherApps: true)
         panel.runModal()
 
-        guard panel.url != nil else { return } // Abgebrochen
         guard let url = panel.url else { return }
-        let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
         do {
             let data = try Data(contentsOf: url)
-            // Validierung: Muss gültiges JSON UND eine vollständige Konfiguration
-            // sein (alle Pflichtfelder des Konfig-Schemas) – sonst ablehnen.
             _ = try JSONDecoder().decode(Konfig.self, from: data)
             try data.write(to: engine.configUrl, options: .atomic)
             NotificationCenter.default.post(name: .configImportiert, object: nil)

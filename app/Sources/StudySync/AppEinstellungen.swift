@@ -137,6 +137,24 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "autoLoginBenutzer") }
     }
 
+    /// Vorwarnzeit für Abgabe-Erinnerungen in Tagen (1 = Vortag, 2 = 2 Tage vorher, 3 = 3 Tage vorher).
+    static var abgabeVorwarnzeitTage: Int {
+        get { defaults.object(forKey: "abgabeVorwarnzeitTage") == nil ? 1 : defaults.integer(forKey: "abgabeVorwarnzeitTage") }
+        set { defaults.set(newValue, forKey: "abgabeVorwarnzeitTage") }
+    }
+
+    /// Vor endgültiger Abgabe in ILIAS eine Bestätigungsabfrage einblenden.
+    static var abgabeSicherheitsabfrage: Bool {
+        get { defaults.object(forKey: "abgabeSicherheitsabfrage") == nil ? true : defaults.bool(forKey: "abgabeSicherheitsabfrage") }
+        set { defaults.set(newValue, forKey: "abgabeSicherheitsabfrage") }
+    }
+
+    /// Gültigkeitsdauer des Abgabe-Caches in Stunden (0 = immer frisch abgleichen).
+    static var abgabeCacheStunden: Int {
+        get { defaults.object(forKey: "abgabeCacheStunden") == nil ? 12 : defaults.integer(forKey: "abgabeCacheStunden") }
+        set { defaults.set(newValue, forKey: "abgabeCacheStunden") }
+    }
+
     /// Kalender-ID der Erinnerungen-Liste, in der bestätigte Abgabe-Termine
     /// angelegt werden. nil = Systemstandard (bzw. bisheriges Verhalten:
     /// „Uni Aufgaben“ falls vorhanden).

@@ -82,7 +82,7 @@ HERE = Path(__file__).resolve().parent.parent
 ABGABE_CACHE_FILE = HERE / "ilias_abgaben_cache.json"
 
 
-def load_cached_abgabe_info(course_id: int, group_id: int | str | None = None) -> IliasCourseAbgabeInfo | None:
+def load_cached_abgabe_info(course_id: int, group_id: int | str | None = None, max_age_seconds: float | None = None) -> IliasCourseAbgabeInfo | None:
     """Lädt zwischengespeicherte Abgabe-Informationen (Gruppen & Einheiten) aus ilias_abgaben_cache.json."""
     if not ABGABE_CACHE_FILE.exists():
         return None
@@ -92,6 +92,10 @@ def load_cached_abgabe_info(course_id: int, group_id: int | str | None = None) -
         if course_key not in data:
             return None
         cdata = data[course_key]
+        cached_at = float(cdata.get("cached_at", 0.0))
+        if max_age_seconds is not None and max_age_seconds > 0:
+            if time.time() - cached_at > max_age_seconds:
+                return None
         groups = [IliasGroup(**g) for g in cdata.get("groups", [])]
         sel_g = IliasGroup(**cdata["selected_group"]) if cdata.get("selected_group") else None
         if group_id and groups:
