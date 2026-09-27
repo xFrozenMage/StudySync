@@ -38,10 +38,10 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "benachrichtigeBlattAktualisiert") }
     }
 
-    /// Automatischer Sync (Vortag-Plan) verwenden.
+    /// Automatischer Sync richtet sich direkt nach den Zeitplänen der einzelnen Fächer.
     static var autoSyncAktiv: Bool {
-        get { defaults.object(forKey: "autoSyncAktiv") == nil ? true : defaults.bool(forKey: "autoSyncAktiv") }
-        set { defaults.set(newValue, forKey: "autoSyncAktiv") }
+        get { true }
+        set { }
     }
 
     /// „Drop & Ask“: Dateien aufs Menüleisten-Icon ziehen, um sie einem Fach

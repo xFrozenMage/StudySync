@@ -27,7 +27,6 @@ struct EinstellungenView: View {
 
     // Allgemein & Sync
     @State private var downloadOrdnerUrl: URL = EngineClient(projectDir: EngineClient.defaultProjectDir).leseDownloadOrdner()
-    @State private var autoSyncAktiv = AppEinstellungen.autoSyncAktiv
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
     @State private var dropAndAskAktiv = AppEinstellungen.dropAndAskAktiv
     @State private var timelineAnzeigen = AppEinstellungen.timelineAnzeigen
@@ -179,13 +178,6 @@ struct EinstellungenView: View {
             }
 
             Section {
-                Toggle(isOn: $autoSyncAktiv) {
-                    infoLabel("Automatischer Sync (Vortags-Plan)", hilfe: "Lädt Vorlesungsfolien und Übungsblätter automatisch am Vortag deiner Termine im Hintergrund herunter, ohne dass du die App öffnen musst.")
-                }
-                .onChange(of: autoSyncAktiv) { _, neu in AppEinstellungen.autoSyncAktiv = neu }
-                .help("Lädt Vorlesungsfolien und Übungsblätter automatisch am Vortag deiner Termine im Hintergrund herunter, ohne dass du die App öffnen musst.")
-                .onHover { zeigeHilfe(fuer: "Automatischer Sync: Die App lädt Vorlesungsfolien und Übungsblätter automatisch am Vortag deiner Termine im Hintergrund herunter – du musst nichts manuell anklicken.", wenn: $0) }
-
                 Toggle(isOn: $benachrichtigungsTon) {
                     infoLabel("Ton bei Hinweisen abspielen", hilfe: "Spielt einen kurzen Systemton ab, wenn wichtige Benachrichtigungen oder Fristvorschläge eingehen.")
                 }
