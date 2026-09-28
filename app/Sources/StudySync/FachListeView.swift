@@ -7,6 +7,7 @@ struct FachListeView: View {
     @State private var fachContextMenu: Fach?
     @State private var zeigeEntfernenDialog = false
     @State private var vorlageFeedback: String?
+    @StateObject private var faecherStore = KartenFaecherStore()
     private static let dashboardID = "__dashboard__"
 
     private var ausgewaehlt: Fach? {
@@ -106,6 +107,8 @@ struct FachListeView: View {
         }
         .navigationTitle("StudySync")
         .toolbarBackground(.hidden, for: .windowToolbar)
+        .environmentObject(faecherStore)
+        .coordinateSpace(name: TimelineKoordinaten.fenster)
         .sheet(isPresented: $showHinzufuegen) {
             FachHinzufuegenView()
         }
@@ -139,6 +142,35 @@ struct FachListeView: View {
                     .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+        }
+        // Der Karten-Fächer hängt hier am Split-View-Root statt im Detail-Pane:
+        // nur so ragt er über die Seitenleiste statt an ihr abgeschnitten zu werden.
+        .overlay {
+            if let inhalt = faecherStore.inhalt, let anker = faecherStore.anker {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .overlay(alignment: .bottom) {
+                        KartenFaecher(
+                            dateien: inhalt.dateien,
+                            farbe: inhalt.farbe,
+                            sucheText: inhalt.sucheText,
+                            inhaltsIndex: inhalt.inhaltsIndex,
+                            onDateiDiff: { faecherStore.diffAnfrage = $0 },
+                            isExpanded: Binding(
+                                get: { faecherStore.istOffen },
+                                set: { if $0 == false { faecherStore.schliesse() } }
+                            )
+                        )
+                        .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
+                    }
+                    .position(anker)
+                    .zIndex(10_000)
+            }
+        }
+        .onPreferenceChange(KnotenAnkerKey.self) { positionen in
+            guard let inhalt = faecherStore.inhalt, let punkt = positionen[inhalt.id] else { return }
+            // Identische Punkte vermeiden, damit die Animation nicht neu anläuft.
+            if faecherStore.anker != punkt { faecherStore.anker = punkt }
         }
         .onReceive(NotificationCenter.default.publisher(for: .fachHinzufuegenOeffnen)) { _ in
             showHinzufuegen = true

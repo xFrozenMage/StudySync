@@ -88,6 +88,57 @@ struct TimelineKnotenID: Hashable {
     let kategorie: TimelineKategorie
 }
 
+/// Koordinatenraum der Split-View-Wurzel. Die Knoten messen ihre Position in
+/// diesem Raum, damit der Fächer im Fenster-Overlay exakt am Knoten andockt.
+enum TimelineKoordinaten {
+    static let fenster = "TimelineFenster"
+}
+
+extension CGRect {
+    var mittelpunkt: CGPoint { CGPoint(x: midX, y: midY) }
+}
+
+/// Sammelt die Fenster-Position der Knoten. Published wird nur vom geöffneten
+/// Knoten, damit nicht für jede Zeile ein GeometryReader nötig wird.
+struct KnotenAnkerKey: PreferenceKey {
+    static var defaultValue: [TimelineKnotenID: CGPoint] = [:]
+    static func reduce(value: inout [TimelineKnotenID: CGPoint], nextValue: () -> [TimelineKnotenID: CGPoint]) {
+        value.merge(nextValue()) { _, neu in neu }
+    }
+}
+
+/// Zustand des Karten-Fächers.
+///
+/// Der Fächer wird nicht mehr im Knoten selbst gezeichnet: dort liegt er im
+/// Detail-Pane der NavigationSplitView und würde an der Seitenleiste
+/// abgeschnitten. Stattdessen hängt er im Overlay der Split-View-Wurzel und
+/// wird über `anker` (Fenster-Koordinaten des Knotens) positioniert.
+@MainActor
+final class KartenFaecherStore: ObservableObject {
+    struct Inhalt {
+        var id: TimelineKnotenID
+        var dateien: [TimelineDatei]
+        var farbe: Color
+        var inhaltsIndex: [String: String]
+        var sucheText: String
+    }
+
+    @Published private(set) var inhalt: Inhalt? = nil
+    @Published var anker: CGPoint? = nil
+    @Published var diffAnfrage: TimelineDatei? = nil
+
+    var istOffen: Bool { inhalt != nil }
+
+    func oeffne(_ neuerInhalt: Inhalt) { inhalt = neuerInhalt }
+
+    func schliesse() {
+        inhalt = nil
+        anker = nil
+    }
+
+    func istOffen(_ id: TimelineKnotenID) -> Bool { inhalt?.id == id }
+}
+
 /// Baut aus dem Fach-Zielordner die Wochen-Struktur der Semester-Historie.
 enum TimelineScanner {
     /// Scannt den Zielordner eines Faches und gruppiert alle einsortierten
@@ -280,6 +331,7 @@ struct TimelinePanel: View {
     let wochen: [TimelineWoche]
     var sucheText: String = ""
     @State private var filter: TimelineFilter = .alle
+    @EnvironmentObject private var store: KartenFaecherStore
 
     private var gefilterteWochen: [TimelineWoche] {
         switch filter {
@@ -321,7 +373,6 @@ struct TimelinePanel: View {
         }
     }
 
-    @State private var expandedKnoten: TimelineKnotenID? = nil
     @State private var klickMonitor: Any? = nil
 
     var body: some View {
@@ -366,7 +417,7 @@ struct TimelinePanel: View {
 
                 // Scrollable Timeline tree starting directly at top
                 ScrollView {
-                    TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText, expandedKnoten: $expandedKnoten)
+                    TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText)
                         .padding(.top, 4)
                 }
                 .scrollClipDisabled()
@@ -374,9 +425,9 @@ struct TimelinePanel: View {
                 // ohne Scroll-Events zu blockieren
                 .simultaneousGesture(
                     TapGesture().onEnded {
-                        if expandedKnoten != nil {
+                        if store.istOffen {
                             withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                                expandedKnoten = nil
+                                store.schliesse()
                             }
                         }
                     }
@@ -394,14 +445,14 @@ struct TimelinePanel: View {
     private func starteKlickMonitor() {
         stoppeKlickMonitor()
         klickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
-            guard self.expandedKnoten != nil else { return event }
+            guard self.store.istOffen else { return event }
             let clickX = event.locationInWindow.x
             // Wenn in Sidebar (<240px) oder ganz oben geklickt wird: Fächer schließen
             if clickX < 240 {
                 Task { @MainActor in
-                    if self.expandedKnoten != nil {
+                    if self.store.istOffen {
                         withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                            self.expandedKnoten = nil
+                            self.store.schliesse()
                         }
                     }
                 }
@@ -421,13 +472,11 @@ struct TimelinePanel: View {
 struct TimelineBaum: View {
     let wochen: [TimelineWoche]
     let sucheText: String
-    @Binding var expandedKnoten: TimelineKnotenID?
+    @EnvironmentObject private var store: KartenFaecherStore
 
     /// Cache für PDF-Volltexte (URL-Pfad -> kleingeschriebener Text), damit die
     /// Such-Dimmung auch Dateien erkennt, die den Begriff nur im Inhalt haben.
     @State private var inhaltsIndex: [String: String] = [:]
-    /// Die Datei, deren „Änderungen anzeigen“ gerade geöffnet ist (Sheet am stabilen Baum).
-    @State private var diffDatei: TimelineDatei? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -494,7 +543,7 @@ struct TimelineBaum: View {
                     .padding(.vertical, 16)
             } else {
                 ForEach(wochen) { woche in
-                    TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: { diffDatei = $0 }, expandedKnoten: $expandedKnoten)
+                    TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: { store.diffAnfrage = $0 })
                 }
                 HStack(spacing: 0) {
                     Spacer().frame(width: 90)
@@ -506,9 +555,9 @@ struct TimelineBaum: View {
         .padding(.bottom, 8)
         .contentShape(Rectangle())
         .onTapGesture {
-            if expandedKnoten != nil {
+            if store.istOffen {
                 withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                    expandedKnoten = nil
+                    store.schliesse()
                 }
             }
         }
@@ -517,7 +566,10 @@ struct TimelineBaum: View {
                 ladeInhaltsIndex()
             }
         }
-        .sheet(item: $diffDatei) { datei in
+        .sheet(item: Binding(
+            get: { store.diffAnfrage },
+            set: { if $0 == nil { store.diffAnfrage = nil } }
+        )) { datei in
             TimelineDiffView(datei: datei)
         }
     }
@@ -585,13 +637,10 @@ private struct TimelineZeile: View {
     let inhaltsIndex: [String: String]
     let onDateiDiff: (TimelineDatei) -> Void
 
-    @Binding var expandedKnoten: TimelineKnotenID?
-
+    @EnvironmentObject private var store: KartenFaecherStore
     @State private var isHovered = false
 
-    var isExpanded: Bool {
-        expandedKnoten?.woche == woche.id
-    }
+    private var isOffen: Bool { store.inhalt?.id.woche == woche.id }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -612,11 +661,11 @@ private struct TimelineZeile: View {
                     .frame(width: 80, alignment: .trailing)
                     .padding(.trailing, 10)
 
-                TimelineKnoten(dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: knotenBinding(.uebung))
+                TimelineKnoten(id: TimelineKnotenID(woche: woche.id, kategorie: .uebung), dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: knotenBinding(.folie))
+                TimelineKnoten(id: TimelineKnotenID(woche: woche.id, kategorie: .folie), dateien: woche.folien, farbe: .blue, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff)
                     .frame(maxWidth: .infinity)
-                TimelineKnoten(dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: knotenBinding(.sonstiges))
+                TimelineKnoten(id: TimelineKnotenID(woche: woche.id, kategorie: .sonstiges), dateien: woche.sonstiges, farbe: .indigo, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff)
                     .frame(maxWidth: .infinity)
             }
             .frame(height: 48)
@@ -630,22 +679,8 @@ private struct TimelineZeile: View {
                 }
             }
             .opacity(treffer ? 1.0 : 0.2)
-            .zIndex(isExpanded ? 2000 : (isHovered ? 100 : 0))
+            .zIndex(isOffen ? 2000 : (isHovered ? 100 : 0))
         }
-    }
-
-    private func knotenBinding(_ kategorie: TimelineKategorie) -> Binding<Bool> {
-        let id = TimelineKnotenID(woche: woche.id, kategorie: kategorie)
-        return Binding(
-            get: { expandedKnoten == id },
-            set: { neu in
-                if neu {
-                    expandedKnoten = id
-                } else if expandedKnoten == id {
-                    expandedKnoten = nil
-                }
-            }
-        )
     }
 
     private var wocheDatumText: String {
@@ -654,6 +689,7 @@ private struct TimelineZeile: View {
 }
 
 private struct TimelineKnoten: View {
+    let id: TimelineKnotenID
     let dateien: [TimelineDatei]
     let farbe: Color
     let abstand: Int
@@ -661,8 +697,10 @@ private struct TimelineKnoten: View {
     let inhaltsIndex: [String: String]
     let onDateiDiff: (TimelineDatei) -> Void
 
-    @Binding var isExpanded: Bool
+    @EnvironmentObject private var store: KartenFaecherStore
     @State private var isHovered = false
+
+    private var isOffen: Bool { store.istOffen(id) }
 
     private var hatUpdate: Bool { dateien.contains { $0.aktualisiert } }
 
@@ -718,11 +756,17 @@ private struct TimelineKnoten: View {
                                 .foregroundStyle(.white)
                         }
                     }
-                    .overlay(alignment: .bottom) {
-                        if isExpanded {
-                            KartenFaecher(dateien: dateien, farbe: farbe, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff, isExpanded: $isExpanded)
-                                .alignmentGuide(.bottom) { d in d[.bottom] + 15 }
-                                .zIndex(100)
+                    .overlay {
+                        // Position im Fenster melden; der Fächer selbst hängt im
+                        // Overlay der Split-View-Wurzel (darf über die Sidebar).
+                        if isOffen {
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: KnotenAnkerKey.self,
+                                    value: [id: proxy.frame(in: .named(TimelineKoordinaten.fenster)).mittelpunkt]
+                                )
+                            }
+                            .allowsHitTesting(false)
                         }
                     }
                     .onHover { hover in
@@ -733,16 +777,28 @@ private struct TimelineKnoten: View {
                     .onTapGesture {
                         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                         withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                            isExpanded.toggle()
+                            if isOffen {
+                                store.schliesse()
+                            } else {
+                                store.oeffne(.init(
+                                    id: id,
+                                    dateien: dateien,
+                                    farbe: farbe,
+                                    inhaltsIndex: inhaltsIndex,
+                                    sucheText: sucheText
+                                ))
+                            }
                         }
                     }
             }
         }
-        .zIndex((isHovered || isExpanded) ? 100 : 0)
+        .zIndex((isHovered || isOffen) ? 100 : 0)
     }
 }
 
-private struct KartenFaecher: View {
+/// Der aufgefächerte Kartenstapel. Wird im Overlay der Split-View-Wurzel
+/// gerendert, damit er über die Seitenleiste hinausragen kann.
+struct KartenFaecher: View {
     let dateien: [TimelineDatei]
     let farbe: Color
     let sucheText: String
