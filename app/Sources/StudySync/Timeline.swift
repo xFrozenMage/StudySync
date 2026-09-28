@@ -370,20 +370,17 @@ struct TimelinePanel: View {
                         .padding(.top, 4)
                 }
                 .scrollClipDisabled()
-            }
-
-            // Klick-Barriere: Schließt geöffnete Karten bei Klick irgendwo außerhalb
-            if expandedKnoten != nil {
-                Color.black.opacity(0.0001)
-                    .ignoresSafeArea()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
-                            expandedKnoten = nil
+                // Tippen auf ScrollView (nicht auf Karten) schließt aufgeklappte Fächer,
+                // ohne Scroll-Events zu blockieren
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        if expandedKnoten != nil {
+                            withAnimation(.interpolatingSpring(stiffness: 300, damping: 20)) {
+                                expandedKnoten = nil
+                            }
                         }
                     }
-                    .zIndex(1500)
+                )
             }
         }
         .onAppear {
