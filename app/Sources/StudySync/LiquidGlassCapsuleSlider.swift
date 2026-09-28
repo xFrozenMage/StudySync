@@ -1,82 +1,66 @@
 import SwiftUI
 
-/// Ein nativer macOS/visionOS Liquid-Glass-Schieberegler (Capsule-Track mit gleitender Capsule-Pill).
+/// Segmentierte Auswahl mit echtem Systemverhalten.
+///
+/// Umsetzung ist bewusst ein `Picker` mit `.pickerStyle(.segmented)` und
+/// nicht ein eigener Nachbau: nur so kommen Drag-Verhalten der Auswahl,
+/// interaktives Glas, Hover/Pressed, Fokusring und die Darstellung bei
+/// „Reduce Transparency“ bzw. Dark Mode vom System selbst. Auf macOS 26 ist
+/// das Segment-Control dadurch automatisch ein echtes Liquid-Glas-Control –
+/// außerhalb der Toolbar muss dafür nichts extra gesetzt werden. Ältere
+/// Systeme zeigen automatisch die jeweilige Systemdarstellung, eine
+/// `#available`-Verzweigung ist hier also nicht nötig.
+///
+/// Was das System-Control nicht kann, sind Icons und Zähler pro Segment.
+/// Beides wird deshalb per Overlay darübergelegt; die Segmente selbst sind
+/// exakt gleich breit, sodass die Positionen berechenbar sind.
 struct LiquidGlassCapsuleSlider<T: Hashable>: View {
     let items: [T]
     @Binding var selection: T
     let title: (T) -> String
     var icon: ((T) -> String)? = nil
     var badge: ((T) -> Int)? = nil
-    @Namespace private var sliderNamespace
 
     var body: some View {
-        HStack(spacing: 2) {
+        Picker("", selection: $selection) {
             ForEach(items, id: \.self) { item in
-                let aktiv = selection == item
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                        selection = item
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        if let icon = icon?(item) {
-                            Image(systemName: icon)
-                                .font(.system(size: 11, weight: aktiv ? .semibold : .medium))
-                        }
-                        Text(title(item))
-                            .font(.system(size: 12, weight: aktiv ? .semibold : .medium, design: .rounded))
-
-                        if let b = badge?(item), b > 0 {
-                            Text("\(b)")
-                                .font(.system(size: 9, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.orange, in: Capsule())
-                        }
-                    }
-                    .foregroundStyle(aktiv ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background {
-                        if aktiv {
-                            Capsule()
-                                .fill(Color.white.opacity(0.18))
-                                .overlay(
-                                    Capsule()
-                                        .stroke(Color.white.opacity(0.24), lineWidth: 0.6)
-                                )
-                                .shadow(color: Color.black.opacity(0.16), radius: 3, y: 1)
-                                .matchedGeometryEffect(id: "liquidPill", in: sliderNamespace)
-                        }
-                    }
+                if let icon = icon?(item) {
+                    Label(title(item), systemImage: icon).tag(item)
+                } else {
+                    Text(title(item)).tag(item)
                 }
-                .buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .background(
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    Capsule()
-                        .fill(Color.white.opacity(0.06))
-                )
-        )
-        .overlay(
-            Capsule()
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.24),
-                            Color.white.opacity(0.08)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.8
-                )
-        )
-        .shadow(color: Color.black.opacity(0.08), radius: 5, y: 2)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .overlay(alignment: .topLeading) {
+            if badge != nil { badgeOverlay }
+        }
+    }
+
+    /// Zähler oben rechts in das jeweilige Segment legen. Ohne
+    /// `allowsHitTesting(false)` würden die Badges die Klicks des Pickers
+    /// abfangen.
+    @ViewBuilder
+    private var badgeOverlay: some View {
+        GeometryReader { geo in
+            let segBreite = geo.size.width / CGFloat(max(items.count, 1))
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                if let b = badge?(item), b > 0 {
+                    Text("\(b)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.orange, in: Capsule())
+                        .position(
+                            x: segBreite * CGFloat(index) + segBreite - 9,
+                            y: 4
+                        )
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

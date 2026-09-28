@@ -302,19 +302,7 @@ private struct DashboardKarte<Inhalt: View>: View {
             }
             inhalt()
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(KarteHintergrund())
-    }
-}
-
-private struct KarteHintergrund: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(.ultraThinMaterial)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.8)
-            )
+        .liquidGlassCard(cornerRadius: 14, padding: 16)
     }
 }

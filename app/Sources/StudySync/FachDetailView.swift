@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 
 /// Alle noch nicht gespeicherten Editierwerte der Fachansicht.
@@ -72,6 +73,7 @@ struct FachDetailView: View {
     @State private var timelineWochen: [TimelineWoche] = []
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
     @State private var cacheUpdateTrigger = UUID()
+    @State private var idKopiert = false
 
     // MARK: Berechnete Werte
 
@@ -101,7 +103,7 @@ struct FachDetailView: View {
     }
 
     private var zielText: String {
-        fachOrdner().path
+        model.fachOrdner(fuer: fach).path
     }
 
     // MARK: - Body
@@ -194,51 +196,48 @@ struct FachDetailView: View {
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .lineLimit(1)
 
-                    Text("ID \(fach.id)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    if idKopiert {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("ID kopiert")
+                        }
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.green)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                        .background(Color.green.opacity(0.12), in: Capsule())
+                        .overlay(Capsule().stroke(Color.green.opacity(0.25), lineWidth: 0.5))
+                        .transition(.opacity)
+                    } else {
+                        Text("ID \(fach.id)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    }
 
                     quelleBadge
                 }
 
-                if (fach.quelle == "web" || fach.quelle == "html" || fach.quelle == "daphne" || fach.quelle == "ilias"),
-                   let link = fach.link, let url = URL(string: link) {
-                    Link(destination: url) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.system(size: 10))
-                            Text(url.host ?? link)
-                                .font(.system(size: 11, design: .rounded))
-                        }
+                if let browserURL {
+                    Text(browserURL.host ?? browserURL.absoluteString)
+                        .font(.system(size: 11, design: .rounded))
                         .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Im Browser öffnen")
+                        .lineLimit(1)
+                        .help("Fachseite – öffnen über das Menü „···“ neben der Suche")
                 }
             }
 
             Spacer()
 
-            // Aktionen rechts
+            // Aktionen rechts: Suche, Überlauf-Menü, primäre Sync-Aktion
             HStack(spacing: 8) {
-                // Suchfeld
                 suchFeld
 
-                // Finder Button
-                Button {
-                    model.oeffneImFinder(fach: fach)
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(width: 14, height: 14)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .help("Im Finder öffnen")
+                aktionsMenue
 
                 // Primary Sync Button
                 Button {
@@ -257,6 +256,85 @@ struct FachDetailView: View {
                 .controlSize(.regular)
                 .help("Fach synchronisieren und neu sortieren")
             }
+        }
+    }
+
+    /// Zulässige Browserseite des Faches (Daphne/Website/ILIAS) – Quelle des
+    /// Hinweistexts im Kopf und des Menüeintrags.
+    private var browserURL: URL? {
+        guard fach.quelle == "web" || fach.quelle == "html"
+                || fach.quelle == "daphne" || fach.quelle == "ilias",
+              let link = fach.link, !link.isEmpty else { return nil }
+        return URL(string: link)
+    }
+
+    /// Sammelmenü für alle sekundären Fach-Aktionen. Der Sync-Button bleibt als
+    /// einzige hervorgehobene Aktion im Kopf, der Rest ist hier gebündelt –
+    /// gleiches Rezept wie die Gruppenauswahl in IliasAbgabePanel.
+    private var aktionsMenue: some View {
+        Menu {
+            Button {
+                model.oeffneImFinder(fach: fach)
+            } label: {
+                Label("Im Finder anzeigen", systemImage: "folder")
+            }
+
+            if let browserURL {
+                Link(destination: browserURL) {
+                    Label("Im Browser öffnen", systemImage: "arrow.up.right.square")
+                }
+            }
+
+            Divider()
+
+            Button {
+                zeigeOrdnerPicker = true
+            } label: {
+                Label("Zielordner wählen …", systemImage: "folder.badge.gearshape")
+            }
+
+            if fach.pfad != nil {
+                Button {
+                    model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
+                } label: {
+                    Label("Zielordner zurücksetzen", systemImage: "arrow.uturn.backward")
+                }
+            }
+
+            Button {
+                model.runFach(["fach", "set-vorlage", "--id", "\(fach.id)"])
+            } label: {
+                Label("Als Vorlage speichern", systemImage: "square.and.arrow.down")
+            }
+
+            Divider()
+
+            Button {
+                kopiereID()
+            } label: {
+                Label("ID kopieren", systemImage: "doc.on.doc")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 22)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.8))
+                .contentShape(Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Weitere Aktionen")
+    }
+
+    private func kopiereID() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("\(fach.id)", forType: .string)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { idKopiert = true }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            withAnimation(.easeInOut(duration: 0.2)) { idKopiert = false }
         }
     }
 
@@ -333,12 +411,12 @@ struct FachDetailView: View {
         .help("Enter startet Volltextsuche in PDFs & Dateinamen")
         .popover(isPresented: $zeigeSuchPopover, arrowEdge: .bottom) {
             if let suchbegriff = suchSuche {
-                FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: fachOrdner())
+                FachSucheErgebnisView(suchbegriff: suchbegriff, treffer: suchTreffer, ordner: model.fachOrdner(fuer: fach))
             }
         }
     }
 
-    // MARK: - 2. Liquid Glass Tab Bar
+    // MARK: - 2. Segment-Leiste
 
     private var tabLeiste: some View {
         LiquidGlassCapsuleSlider(
@@ -421,107 +499,69 @@ struct FachDetailView: View {
                     }
                 }
 
-                // Synchronisations-Statuskarte (Liquid Glass)
+                // Statuskarte: Synchronisation + lokaler Speicherort.
+                // Bewusst ohne Buttons – die Aktionen liegen im Kopf-Menü und
+                // im Regeln-Tab. Hier steht nur der Zustand zum Ablesen.
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center) {
+                    HStack(alignment: .center, spacing: 12) {
                         HStack(spacing: 8) {
                             Circle()
                                 .fill(model.syncRunning ? Color.orange : Color.green)
                                 .frame(width: 8, height: 8)
                             Text(model.syncRunning ? "Synchronisation läuft …" : "Synchronisation bereit")
                                 .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                                .fixedSize()
                         }
 
-                        Spacer()
+                        Spacer(minLength: 12)
 
-                        Button {
-                            sync()
-                        } label: {
-                            if model.syncRunning {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Label("Jetzt synchronisieren", systemImage: "arrow.clockwise")
-                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            }
+                        Label {
+                            Text(aktiveTagePlanText)
+                                .font(.system(size: 11, design: .rounded))
+                                .foregroundStyle(.secondary)
+                        } icon: {
+                            Image(systemName: "clock.arrow.2.circlepath")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
                         }
-                        .disabled(model.syncRunning)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.regular)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help("Automatischer Sync-Zeitplan – anpassen im Tab „Regeln & Sync“")
                     }
+
+                    Divider()
+                        .opacity(0.3)
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "externaldrive.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("Lokaler Speicherort")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+
+                    Text(zielText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                     if !syncEintraege.isEmpty {
                         Divider()
                             .opacity(0.3)
                         syncKacheln
                         syncVerlauf
-                    } else {
-                        HStack(spacing: 12) {
-                            Label {
-                                Text(aktiveTagePlanText)
-                                    .font(.system(size: 12, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                            } icon: {
-                                Image(systemName: "clock.arrow.2.circlepath")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer()
-
-                            Button {
-                                withAnimation { ausgewaehlterTab = .regeln }
-                            } label: {
-                                Text("Zeitplan anpassen")
-                                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                            }
-                            .buttonStyle(.link)
-                        }
-                        .padding(.top, 2)
                     }
                 }
                 .liquidGlassCard(cornerRadius: 14, padding: 16)
-
-                // Speicherort & Schnellzugriff (Liquid Glass)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "externaldrive.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Text("Lokaler Speicherort")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        Spacer()
-                    }
-
-                    HStack(spacing: 12) {
-                        Text(zielText)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        Spacer()
-
-                        Button {
-                            model.oeffneImFinder(fach: fach)
-                        } label: {
-                            Label("Im Finder öffnen", systemImage: "folder")
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("Ändern …") {
-                            zeigeOrdnerPicker = true
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                }
-                .liquidGlassCard(cornerRadius: 14, padding: 14)
             }
             .padding(24)
         }
@@ -582,79 +622,57 @@ struct FachDetailView: View {
     private var regelnTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // 1. Automatische Dateisortierung
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "tray.full.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.blue)
-                        Text("Automatische Dateisortierung")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        Spacer()
-                    }
+                // 1. Sortier- und Erkennungsregeln (früher zwei separate Karten)
+                VStack(alignment: .leading, spacing: 12) {
+                    KartenKopf(systemImage: "tray.full.fill",
+                               tint: .blue,
+                               titel: "Sortier- & Erkennungsregeln")
 
-                    Text("Dateien mit diesen Stichworten werden beim Download automatisch in die entsprechenden Unterordner verschoben.")
+                    Text("Dateien mit diesen Stichworten werden beim Download automatisch in Folien/ oder Übungen/ verschoben, alles andere nach Sonstiges/.")
                         .font(.system(size: 11, design: .rounded))
                         .foregroundStyle(.secondary)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("Stichworte für Folien", systemImage: "doc.text")
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(.secondary)
-                            RegelChips(woerter: $edit.folieWoerter)
-                        }
+                    VStack(spacing: 0) {
+                        RegelChipsZeile(
+                            icon: "doc.text",
+                            titel: "Stichworte für Folien",
+                            hinweis: "Treffer wandern nach Folien/ – z. B. Folie, Folien, Skript, Slide.",
+                            woerter: $edit.folieWoerter
+                        )
+                        Divider().opacity(0.3).padding(.leading, 8)
 
-                        Divider().opacity(0.3)
+                        RegelChipsZeile(
+                            icon: "pencil.and.outline",
+                            titel: "Stichworte für Übungen",
+                            hinweis: "Treffer wandern nach Uebungen/ – z. B. Übung, Blatt, Aufgabe.",
+                            woerter: $edit.uebungWoerter
+                        )
+                        Divider().opacity(0.3).padding(.leading, 8)
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("Stichworte für Übungen", systemImage: "pencil.and.outline")
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(.secondary)
-                            RegelChips(woerter: $edit.uebungWoerter)
-                        }
+                        RegelChipsZeile(
+                            icon: "nosign",
+                            titel: "Ausschluss (nach Sonstiges/)",
+                            hinweis: "Diese Begriffe überschreiben die beiden Regeln darüber und landen immer in Sonstiges/.",
+                            woerter: $edit.ausschlussWoerter
+                        )
+                        Divider().opacity(0.3).padding(.leading, 8)
 
-                        Divider().opacity(0.3)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("Ausschluss (kommen nach Sonstiges/)", systemImage: "nosign")
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(.secondary)
-                            RegelChips(woerter: $edit.ausschlussWoerter)
-                        }
+                        RegelChipsZeile(
+                            icon: "calendar.badge.clock",
+                            titel: "Abgabe- & Fristenerkennung",
+                            hinweis: "Worte, nach denen das Abgabedatum im PDF steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt.",
+                            woerter: $edit.abgabeWoerter
+                        )
                     }
+                    .liquidGlassGruppe()
                 }
                 .liquidGlassCard(cornerRadius: 14, padding: 18)
 
-                // 2. Abgabe- und Fristenerkennung
+                // 2. Automatischer Sync-Zeitplan
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar.badge.clock")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.orange)
-                        Text("Abgabe- und Fristenerkennung")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        Spacer()
-                    }
-
-                    Text("Worte, nach denen das Abgabedatum im PDF steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt.")
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(.secondary)
-
-                    RegelChips(woerter: $edit.abgabeWoerter)
-                }
-                .liquidGlassCard(cornerRadius: 14, padding: 18)
-
-                // 3. Automatischer Sync-Zeitplan
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "clock.arrow.2.circlepath")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.green)
-                        Text("Sync-Zeitplan")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        Spacer()
-                    }
+                    KartenKopf(systemImage: "clock.arrow.2.circlepath",
+                               tint: .green,
+                               titel: "Sync-Zeitplan")
 
                     Text(model.autoSyncInfo)
                         .font(.system(size: 11, design: .rounded))
@@ -664,16 +682,11 @@ struct FachDetailView: View {
                 }
                 .liquidGlassCard(cornerRadius: 14, padding: 18)
 
-                // 4. Zielordner
+                // 3. Zielordner – kanonischer Ort für die Ablage-Einstellung
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.teal)
-                        Text("Zielordner auf der Festplatte")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        Spacer()
-                    }
+                    KartenKopf(systemImage: "folder.fill",
+                               tint: .teal,
+                               titel: "Zielordner auf der Festplatte")
 
                     Text("Folien/, Uebungen/ und Sonstiges/ entstehen direkt in diesem Verzeichnis.")
                         .font(.system(size: 11, design: .rounded))
@@ -694,20 +707,17 @@ struct FachDetailView: View {
                                 zeigeOrdnerPicker = true
                             }
                             .controlSize(.small)
-
-                            Button {
-                                model.oeffneImFinder(fach: fach)
-                            } label: {
-                                Label("Im Finder anzeigen", systemImage: "folder")
-                            }
-                            .controlSize(.small)
+                            .help("Anderen Zielordner wählen")
 
                             if fach.pfad != nil {
                                 Button("Zurücksetzen") {
                                     model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
                                 }
                                 .controlSize(.small)
+                                .help("Auf den Standardpfad aus den Einstellungen zurücksetzen")
                             }
+
+                            Spacer()
                         }
                     }
                 }
@@ -860,28 +870,6 @@ struct FachDetailView: View {
         return nil
     }
 
-    private func fachOrdner() -> URL {
-        if let pfad = fach.pfad, !pfad.isEmpty {
-            return URL(fileURLWithPath: pfad)
-        }
-        let base: URL
-        if let cfg = try? model.engine.loadConfig() {
-            base = URL(fileURLWithPath: cfg.download_dir)
-        } else {
-            base = model.engine.projectDir.appendingPathComponent("downloads")
-        }
-        return base.appendingPathComponent(sanitize(fach.name))
-    }
-
-    private func sanitize(_ name: String) -> String {
-        var s = name
-        for ch in "\\/:*?\"<>|" {
-            s = s.replacingOccurrences(of: String(ch), with: "_")
-        }
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? "kurs" : t
-    }
-
     private func starteSuche(_ text: String? = nil) {
         let begriff = (text ?? sucheText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !begriff.isEmpty else {
@@ -891,7 +879,7 @@ struct FachDetailView: View {
         suchSuche = begriff
         suchtLaeuft = true
         zeigeSuchPopover = true
-        let ordner = fachOrdner()
+        let ordner = model.fachOrdner(fuer: fach)
         Task {
             let ergebnisse = await Task.detached(priority: .userInitiated) {
                 SuchService().begriffeSuche(in: ordner, begriff: begriff)
@@ -973,38 +961,6 @@ struct FachDetailView: View {
 
 // MARK: - UI Bausteine (Liquid Glass & Apple Native)
 
-private struct LiquidGlassCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 14
-    var padding: CGFloat = 16
-
-    func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.18),
-                                Color.primary.opacity(0.06)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
-                    )
-            )
-            .shadow(color: Color.black.opacity(0.04), radius: 6, y: 2)
-    }
-}
-
-private extension View {
-    func liquidGlassCard(cornerRadius: CGFloat = 14, padding: CGFloat = 16) -> some View {
-        modifier(LiquidGlassCardModifier(cornerRadius: cornerRadius, padding: padding))
-    }
-}
-
 private struct QuickMetricCard: View {
     let icon: String
     let iconColor: Color
@@ -1058,7 +1014,7 @@ private struct QuickMetricCard: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlassCard(cornerRadius: 12, padding: 12)
+            .liquidGlassCard(cornerRadius: 12, padding: 12, interaktiv: true)
         }
         .buttonStyle(.plain)
     }

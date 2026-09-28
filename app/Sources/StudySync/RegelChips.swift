@@ -1,5 +1,79 @@
 import SwiftUI
 
+/// Einklappbare Zeile für eine Stichwort-Liste: im Ruhezustand nur Titel und
+/// Trefferzahl, aufgeklappt der Hinweistext plus die Chips. Ersetzt die zuvor
+/// viermal kopierte Label-und-Chips-Blöcke im Regeln-Tab.
+struct RegelChipsZeile: View {
+    let icon: String
+    let titel: String
+    var hinweis: String? = nil
+    @Binding var woerter: [String]
+
+    @State private var offen = false
+    @State private var hovered = false
+
+    private var zusammenfassung: String {
+        guard !woerter.isEmpty else { return "keine" }
+        return woerter.count == 1 ? "1 Stichwort" : "\(woerter.count) Stichworte"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    offen.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: icon)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(offen ? Color.accentColor : Color.secondary)
+                        .frame(width: 16)
+
+                    Text(titel)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+
+                    Spacer()
+
+                    LiquidGlassPill(text: zusammenfassung, tint: .accentColor, aktiv: offen)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(offen ? 90 : 0))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(hovered ? Color.primary.opacity(0.05) : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .animation(.easeInOut(duration: 0.15), value: hovered)
+            .help(offen ? "Stichworte einklappen" : "Stichworte bearbeiten")
+
+            if offen {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let hinweis {
+                        Text(hinweis)
+                            .font(.system(size: 11, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                    }
+                    RegelChips(woerter: $woerter)
+                        .padding(.horizontal, 8)
+                }
+                .padding(.top, 2)
+                .padding(.bottom, 6)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
 struct RegelChips: View {
     @Binding var woerter: [String]
     @State private var eingabe = ""
