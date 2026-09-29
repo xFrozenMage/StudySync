@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from iliascore import daphne
+from iliascore.quellen import daphne
 
 
 def test_is_supported():
@@ -180,7 +180,7 @@ def test_sync_fach_mock(tmp_path):
         ("Folien", "vorlesung01.pdf", "https://ac.informatik.uni-freiburg.de/vorlesung01.pdf"),
     ]
 
-    with patch("iliascore.daphne.collect_files", return_value=mock_files), \
+    with patch("iliascore.quellen.daphne.collect_files", return_value=mock_files), \
          patch.object(session, "download_file", return_value=("neu", tmp_path / "ziel")):
         on_file_calls = []
         daphne.sync_fach(fach, tmp_path, on_file=lambda name, st, p: on_file_calls.append((name, st)), session=session)

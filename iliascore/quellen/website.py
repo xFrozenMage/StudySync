@@ -16,13 +16,31 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import tls
-from . import versions
-from .filetypes import is_supported_file
+from .. import tls
+from .. import versions
+from ..filetypes import is_supported_file
 
 PDF_SUFFIX = ".pdf"
 
 _HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\']', re.IGNORECASE)
+
+QUELLE = {
+    "quelle": "html",
+    "label": "Website",
+    "symbol": "globe",
+    "farbe": "teal",
+    "reihenfolge": 3,
+    "auth": "keine",
+    # Diese Quelle akzeptiert JEDEN http(s)-Link. Sie darf deshalb bei der
+    # Link-Erkennung nur zuletzt drankommen, sonst würde sie jede neue,
+    # spezifischere Quelle (Moodle, Moodle-Link, ...) verschlucken.
+    "fallback": True,
+    "felder": [
+        {"typ": "name", "platzhalter": "z. B. Vorlesungsseite"},
+        {"typ": "link", "platzhalter": "https://beispiel.de/vorlesung"},
+    ],
+    "faehigkeiten": ["download"],
+}
 
 
 def is_supported(link: str) -> bool:
@@ -124,7 +142,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     pw wird nicht benötigt (kein Login/Browser) und nur der API-Konsistenz
     mit weblink.sync_fach wegen zulässig.
     """
-    from .organize import Sorter
+    from ..organize import Sorter
 
     link = fach.get("link")
     if not link:

@@ -2,9 +2,9 @@ import unittest
 import urllib.error
 import urllib.request
 
-from iliascore import htmlpage
+from iliascore.quellen import website as htmlpage
 from iliascore import tls
-from iliascore import weblink
+from iliascore.quellen import nextcloud as weblink
 
 
 class HtmlpageTest(unittest.TestCase):

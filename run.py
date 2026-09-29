@@ -48,6 +48,9 @@ SESSION_FILE = HERE / "session.json"
 CONFIG_FILE = HERE / "config.json"
 
 # Wird auf "positiv eingeloggt" geprüft (Elemente, die NUR im eingeloggten Zustand existieren)
+from iliascore import quellen
+from iliascore.quellen import _support as support
+
 LOGGED_IN_INDICATORS = [
     "a[href*='cmd=logout']",
     "a[href*='logout']",
@@ -148,27 +151,17 @@ def _sieht_aus_wie_login_seite(body: bytes | None) -> bool:
     )) and b"<" in body
 
 
-_CACHED_CREDENTIALS: tuple[str, str] | None = None
+def get_stdin_credentials(quelle: str = "ilias") -> tuple[str, str]:
+    """Zugangsdaten (Benutzername, Passwort) EINMALIG über stdin einlesen.
 
+    Die App schickt einen JSON-Block mit den Zugangsdaten je Quelle
+    (siehe iliascore/quellen/_support.py); ältere Aufrufer, die nur zwei Zeilen
+    schicken, bekommen weiterhin ein Paar – dann für jede Quelle.
 
-def get_stdin_credentials() -> tuple[str, str]:
-    """Liest Zugangsdaten (Benutzername, Passwort) einmalig über stdin ein und puffert sie.
-
-    Verhindert EOF, wenn sowohl ILIAS als auch DaphneTF im selben Sync-Lauf
-    Zugangsdaten benötigen.
+    Verhindert EOF, wenn mehrere Quellen im selben Lauf Zugangsdaten
+    benötigen: der Block wird pro Prozess nur einmal gelesen.
     """
-    global _CACHED_CREDENTIALS
-    if _CACHED_CREDENTIALS is not None:
-        return _CACHED_CREDENTIALS
-    try:
-        user = sys.stdin.readline().rstrip("\r\n")
-        passwort = sys.stdin.readline().rstrip("\r\n")
-        if user and passwort:
-            _CACHED_CREDENTIALS = (user, passwort)
-            return _CACHED_CREDENTIALS
-    except Exception:
-        pass
-    return ("", "")
+    return support.zugangsdaten(quelle)
 
 
 def try_auto_login(pw):
@@ -181,9 +174,9 @@ def try_auto_login(pw):
     NICHT über Kommandozeilen-Argumente → nichts in Prozessliste/Shell-History.
     Gibt (browser, context, page) bei Erfolg zurück, sonst None.
     """
-    user, passwort = get_stdin_credentials()
+    user, passwort = get_stdin_credentials("ilias")
     if not user or not passwort:
-        print("[!] Auto-Login: Keine Zugangsdaten über stdin erhalten – manueller Login nötig.")
+        print("[!] Auto-Login: Keine Zugangsdaten für ILIAS über stdin erhalten – manueller Login nötig.")
         return None
 
     browser, context = get_browser_context(pw, storage_state=None, headless=True)
@@ -986,19 +979,15 @@ def _schreibe_sync_marker(fach_id: int | None = None):
 
 
 def _host_von_fach(fach: dict) -> str:
-    quelle = fach.get("quelle")
-    if quelle == "daphne":
-        return "daphne.tf.uni-freiburg.de"
-    if quelle in ("web", "html") and fach.get("link"):
-        try:
-            from urllib.parse import urlparse
+    """Host eines Faches – kommt jetzt aus dem Quellen-Plugin."""
+    return quellen.host_von(fach)
 
-            host = urlparse(fach["link"]).hostname
-            if host:
-                return host
-        except Exception:  # noqa: BLE001
-            pass
-    return "ilias.uni-freiburg.de"
+
+def _quellen_label(quelle: str) -> str:
+    try:
+        return quellen.plugin(quelle).QUELLE["label"]
+    except Exception:  # noqa: BLE001
+        return quelle
 
 
 def _host_erreichbar(host: str, port: int = 443, timeout: float = 5.0) -> bool:
@@ -1028,92 +1017,53 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                 print(f"[fehler] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
                 return 1
 
-        daphne_faecher = [f for f in faecher if f.get("quelle") == "daphne"]
-        link_faecher = [f for f in faecher if f.get("quelle") in ("web", "html")]
-        ilias_faecher = [f for f in faecher if f.get("quelle") not in ("web", "html", "daphne")]
-
         print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
 
-        if ilias_faecher:
-            if not _host_erreichbar("ilias.uni-freiburg.de"):
-                print("[fehler] ILIAS nicht erreichbar (ilias.uni-freiburg.de) – ILIAS-Sync übersprungen, Link-Fächer laufen weiter.")
-                gescheitert = True
-            else:
-                login_ok = True
-                from playwright.sync_api import sync_playwright
-                with sync_playwright() as pw_ilias:
-                    try:
-                        browser, context, page = ensure_logged_in(pw_ilias, auto_login=auto_login,
-                                                             no_browser_fallback=no_browser_fallback)
-                    except AutoLoginFehler as e:
-                        # Login ok schlägt fehl, aber Link-Fächer (WebDAV/HTML) brauchen
-                        # keinen Login – also nur den ILIAS-Teil überspringen, nicht alles.
-                        print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
-                        login_ok = False
-                        # Trotzdem als Fehler werten (returncode != 0): Die App zeigt
-                        # darüber Menüleiste/Notification an, und der Auto-Sync lässt
-                        # den Slot offen für den nächsten Versuch – sonst bliebe die
-                        # fehlgeschlagene Auto-Anmeldung völlig unbemerkt.
-                        gescheitert = True
-                    if login_ok:
-                        try:
-                            all_courses_list = get_courses(page)
-                            by_id = {c["id"]: c for c in all_courses_list}
-                            for fach in ilias_faecher:
-                                course = by_id.get(int(fach["id"]))
-                                if course is None:
-                                    print(f"[fehler] Kurs {fach.get('name')} [{fach.get('id')}] nicht in deinen Kursen gefunden – übersprungen.")
-                                    gescheitert = True
-                                    continue
-                                try:
-                                    download_course_sorted(page, course, fach, cfg)
-                                except SessionAbgelaufenFehler as e:
-                                    # Session mitten im Download abgelaufen: abbrechen –
-                                    # alle übrigen Fächer nutzen dieselbe Session.
-                                    print(f"[fehler] Session abgelaufen bei '{course.get('name')}': {e}")
-                                    gescheitert = True
-                                    break
-                                except Exception as e:
-                                    print(f"[fehler] Fach {course.get('name')}: {e}")
-                                    gescheitert = True
-                        finally:
-                            context.close()
-                            browser.close()
+        # Quellenweise gruppieren – jede Quelle baut ihre Sitzung einmal auf und
+        # meldet selbst, ob etwas schiefging. Reihenfolge = Registry-Reihenfolge.
+        nach_quelle: dict[str, list[dict]] = {}
+        for fach in faecher:
+            nach_quelle.setdefault(fach.get("quelle") or "ilias", []).append(fach)
+        for quelle in sorted(nach_quelle):
+            if quelle in quellen.plugins():
+                continue
+            print(f"[fehler] Unbekannte Quelle {quelle!r} im Fach "
+                  f"'{nach_quelle[quelle][0].get('name')}' – übersprungen. "
+                  "Lösche das Fach oder lege die Quelle als Plugin in "
+                  "iliascore/quellen/ ab.")
+            gescheitert = True
+            del nach_quelle[quelle]
 
-        if daphne_faecher:
-            from iliascore import daphne
-            if not _host_erreichbar(daphne.DAPHNE_HOST):
-                print(f"[fehler] DaphneTF nicht erreichbar ({daphne.DAPHNE_HOST}) – Daphne-Fächer übersprungen.")
-                gescheitert = True
-            else:
-                daphne_session = daphne.DaphneSession()
-                creds = get_stdin_credentials() if auto_login else ("", "")
-                if creds[0] and creds[1] and not daphne_session.is_authenticated():
-                    daphne_session.login(creds[0], creds[1])
-                for fach in daphne_faecher:
-                    print(f"[i] DaphneTF-Fach: {fach.get('name')} ({fach.get('link')})")
-                    try:
-                        daphne.sync_fach(fach, Path(cfg["download_dir"]), session=daphne_session, credentials=creds)
-                    except Exception as e:
-                        print(f"[fehler] Daphne-Fach {fach.get('name')}: {e}")
-                        gescheitert = True
+        def _reihenfolge(q: str) -> tuple[int, str]:
+            try:
+                return (quellen.plugin(q).QUELLE["reihenfolge"], q)
+            except Exception:  # noqa: BLE001
+                return (999, q)
 
-        from iliascore import htmlpage, weblink
-
-        for fach in link_faecher:
-            print(f"[i] Link-Fach: {fach.get('name')} ({fach.get('link')})")
-            if not _host_erreichbar(_host_von_fach(fach)):
-                print(f"[fehler] Host {_host_von_fach(fach)} nicht erreichbar – '{fach.get('name')}' übersprungen.")
+        for quelle in sorted(nach_quelle, key=_reihenfolge):
+            quelle_faecher = nach_quelle[quelle]
+            try:
+                host = quellen.host_von(quelle_faecher[0])
+            except Exception:  # noqa: BLE001
+                host = ""
+            if host and not _host_erreichbar(host):
+                label = _quellen_label(quelle)
+                print(f"[fehler] {label} nicht erreichbar ({host}) – "
+                      f"{len(quelle_faecher)} Fach/Fächer übersprungen.")
                 gescheitert = True
                 continue
-            try:
-                if fach.get("quelle") == "html":
-                    htmlpage.sync_fach(fach, Path(cfg["download_dir"]))
-                else:
-                    weblink.sync_fach(fach, Path(cfg["download_dir"]))
-            except Exception as e:
-                print(f"[fehler] Link-Fach {fach.get('name')}: {e}")
+            opts = {
+                # Zugangsdaten nur, wenn für DIESE Quelle hinterlegt; sonst
+                # läuft sie mit ihrer vorhandenen Sitzung bzw. anonym. Jede
+                # Quelle bekommt ihr eigenes Passwort – nicht das der Nachbarn.
+                "creds": get_stdin_credentials(quelle) if auto_login else ("", ""),
+                "pw": None,
+                "on_file": None,
+                "no_browser": no_browser_fallback,
+            }
+            if not quellen.sync_quelle(quelle_faecher, cfg, opts):
                 gescheitert = True
+
         # Erfolgs-Marker nur bei einem fehlerfreien Lauf: Der App-/Daemon-Dedup
         # (".autosync_ausgefuehrt.json") verlässt sich auf den Exit-Code 0, und
         # "Letzter Sync" darf bei einem abgebrochenen Lauf nicht als Erfolg gelten.
@@ -1193,6 +1143,102 @@ def cmd_kurse(pw, auto_login=False, no_browser_fallback=False):
         print(f"  - {c['name']}  [{c['id']}]")
 
 
+def cmd_quellen(args) -> int:
+    """Quellen-Plugins anzeigen und einzelne Logins testen.
+
+    ``list --json`` ist die Schnittstelle zur App: sie liefert Label, Symbol,
+    Farbe, Formularfelder und Fähigkeiten jeder Quelle. Neue Quellen tauchen
+    hier automatisch auf, ohne dass die App neu gebaut werden muss.
+    """
+    unterbefehl = getattr(args, "quellen_cmd", None) or "list"
+
+    if unterbefehl == "fehler":
+        fehler = quellen.fehler()
+        if not fehler:
+            print("[ok] Alle Quellen-Plugins erfüllen den Vertrag.")
+            return 0
+        for modul, meldung in sorted(fehler.items()):
+            print(f"[fehler] {modul}: {meldung}")
+        return 1
+
+    if unterbefehl == "test-login":
+        quelle = args.quelle
+        try:
+            mod = quellen.plugin(quelle)
+        except KeyError as e:
+            print(f"[fehler] {e}")
+            return 1
+        pruefer = getattr(mod, "pruefe_login", None)
+        if not callable(pruefer):
+            print(f"[i] {_quellen_label(quelle)} braucht keine Anmeldung.")
+            return 0
+        user, passwort = args.benutzer, args.passwort
+        if not (user and passwort):
+            user, passwort = get_stdin_credentials(quelle)
+        if not (user and passwort):
+            print("[fehler] Keine Zugangsdaten (--benutzer/--passwort oder stdin).")
+            return 1
+        try:
+            ok, meldung = pruefer((user, passwort))
+        except Exception as e:  # noqa: BLE001
+            print(f"[fehler] {_quellen_label(quelle)}: {e}")
+            return 1
+        print(f"[{'ok' if ok else 'fehler'}] {meldung}")
+        return 0 if ok else 1
+
+    # list
+    if getattr(args, "json", False):
+        print(json.dumps({"quellen": quellen.metadaten()}, ensure_ascii=False, indent=2))
+        return 0
+    plugins = quellen.plugins()
+    if not plugins:
+        print("[!] Keine Quellen gefunden.")
+        return 1
+    print(f"[i] {len(plugins)} Quelle(n):")
+    for q, mod in plugins.items():
+        info = mod.QUELLE
+        felder = ", ".join(f["typ"] for f in info["felder"])
+        print(f"  {info['label']:<12} [{q}]  Anmeldung: {info['auth']}")
+        print(f"               Felder: {felder}")
+        print(f"               Fähigkeiten: {', '.join(info['faehigkeiten'])}")
+    return 0
+
+
+def _felder_aus_args(args) -> dict:
+    """--feld key=wert (mehrfach) als Dict; leer, wenn keiner angegeben wurde."""
+    felder: dict = {}
+    for eintrag in getattr(args, "feld", None) or []:
+        key, _, wert = str(eintrag).partition("=")
+        key = key.strip()
+        if key:
+            felder[key] = wert.strip()
+    return felder or None
+
+
+def _loese_kurs_id(mod, angabe: str) -> int | None:
+    """--kurs <ID|Name> -> Fach-ID über die Kursliste der Quelle."""
+    text = str(angabe).strip()
+    if text.isdigit():
+        return int(text)
+    if not hasattr(mod, "list_eintraege"):
+        print(f"[!] {_quellen_label(mod.QUELLE['quelle'])} hat keine Kursliste – "
+              "bitte die numerische ID angeben.")
+        return None
+    treffer = [
+        k for k in mod.list_eintraege()
+        if text.lower() in str(k.get("name", "")).lower()
+    ]
+    if not treffer:
+        print(f"[!] Kein Kurs '{text}' gefunden.")
+        return None
+    if len(treffer) > 1:
+        print(f"[!] Mehrere Kurse passen zu '{text}':")
+        for k in treffer[:15]:
+            print(f"     [{k['id']}] {k.get('name')}")
+        return None
+    return int(treffer[0]["id"])
+
+
 def cmd_fach(args):
     """Fächer verwalten (neues Schema v2 in iliascore.config)."""
     import iliascore.config as cfgmod
@@ -1200,41 +1246,69 @@ def cmd_fach(args):
     cfg = cfgmod.load_config()
 
     if args.fach_cmd == "add":
-        if args.link:
-            from iliascore import daphne, htmlpage, weblink
-            if daphne.is_supported(args.link):
-                quelle = "daphne"
-            elif weblink.is_supported(args.link):
-                quelle = "web"
-            elif htmlpage.is_supported(args.link):
-                quelle = "html"
-            else:
-                print("[!] Dieser Link-Typ wird nicht unterstützt (DaphneTF, Nextcloud-Share oder allgemeine Website).")
-                return
-            if not args.name:
-                print("[!] Bitte --name angeben.")
-                return
-            fach, created = cfgmod.add_fach(cfg, cfgmod.link_id(args.link, name=args.name), args.name, quelle=quelle, link=args.link)
-            cfgmod.save_config(cfg)
-            verb = "hinzugefügt" if created else "aktualisiert"
-            if quelle == "daphne":
-                quelle_text = "DaphneTF"
-            elif quelle == "web":
-                quelle_text = "Nextcloud-Share"
-            else:
-                quelle_text = "Allgemeine Website"
-            print(f"[ok] Link-Fach {verb}: {fach['name']}  [{fach['id']}] ({quelle_text})")
-            print(f"     Link: {fach.get('link')}")
-            print("     Regeln:", cfgmod.regeln_text(fach))
-        elif not args.id or not args.name:
-            print("[!] Bitte --id und --name angeben (id aus 'run.py list').")
+        felder = _felder_aus_args(args)
+
+        if not args.name:
+            print("[!] Bitte --name angeben.")
             return
-        else:
-            fach, created = cfgmod.add_fach(cfg, args.id, args.name)
-            cfgmod.save_config(cfg)
-            verb = "hinzugefügt" if created else "aktualisiert"
-            print(f"[ok] Fach {verb}: {fach['name']}  [{fach['id']}]")
-            print("     Regeln:", cfgmod.regeln_text(fach))
+
+        quelle = args.quelle
+        if args.ohne_erkennung:
+            quelle = None
+
+        # --link: Quelle aus dem Link ableiten, wenn nicht explizit genannt.
+        # Eine explizit genannte Quelle muss den Link aber akzeptieren –
+        # sonst speichert man z. B. einen Nextcloud-Link als "Website".
+        if args.link:
+            erkannt = quellen.erkenn_quelle(args.link)
+            if quelle is None or args.quelle == "auto":
+                if erkannt is None:
+                    print("[!] Dieser Link wird von keiner Quelle unterstützt. "
+                          "Bekannte Quellen: "
+                          + ", ".join(m.QUELLE["label"] for m in quellen.plugins().values()))
+                    return
+                quelle = erkannt.QUELLE["quelle"]
+            elif erkannt is not None and erkannt.QUELLE["quelle"] != quelle:
+                print(f"[!] Der Link gehört zu {erkannt.QUELLE['label']}, "
+                      f"nicht zu {_quellen_label(quelle)}.")
+                return
+        elif quelle is None:
+            # Kein Link: dann braucht die Quelle eine Kurs-ID (--id oder --kurs).
+            quelle = "ilias"
+        elif not args.id and args.kurs is None:
+            print(f"[!] {_quellen_label(quelle)} braucht einen Link (--link) "
+                  "oder eine Kurs-ID (--id/--kurs).")
+            return
+
+        try:
+            mod = quellen.plugin(quelle)
+        except KeyError as e:
+            print(f"[fehler] {e}")
+            return
+
+        # Kurse-ID aus --kurs (Name oder ID) auflösen, wenn die Quelle eine
+        # Kursliste hat; sonst die numerische ID direkt übernehmen.
+        fach_id = args.id
+        if args.kurs is not None:
+            fach_id = _loese_kurs_id(mod, args.kurs)
+            if fach_id is None:
+                return
+        elif fach_id is None and args.link:
+            fach_id = cfgmod.link_id(args.link, name=args.name)
+
+        if fach_id is None:
+            print("[!] Für diese Quelle wird eine Kurs-ID benötigt (--id oder --kurs).")
+            return
+
+        fach, created = cfgmod.add_fach(
+            cfg, fach_id, args.name, quelle=quelle,
+            link=args.link, felder=felder)
+        cfgmod.save_config(cfg)
+        verb = "hinzugefügt" if created else "aktualisiert"
+        print(f"[ok] Fach {verb}: {fach['name']}  [{fach['id']}] ({mod.QUELLE['label']})")
+        if fach.get("link"):
+            print(f"     Link: {fach['link']}")
+        print("     Regeln:", cfgmod.regeln_text(fach))
 
     elif args.fach_cmd == "list":
         faecher = cfg.get("fach", [])
@@ -1545,7 +1619,7 @@ def cmd_sortieren(args):
 
 def cmd_daphne(args):
     """DaphneTF CLI-Befehle (Kurse auflisten, Login)."""
-    from iliascore import daphne
+    from iliascore.quellen import daphne
 
     if args.daphne_cmd == "list":
         courses = daphne.list_courses(period_url_or_slug=args.period)
@@ -1712,11 +1786,18 @@ def cmd_altklausuren(args):
             else:
                 target_dir = root_dl / course_name
 
+        # Altklausuren liegen hinter Janus, das mit demselben RZ-Account läuft
+        # wie ILIAS – deshalb die ILIAS-Zugangsdaten, nicht die der Quelle
+        # "altklausuren" (die es als eigenes Fach nicht gibt).
         auto_creds = None
         if args.auto_login:
-            creds = get_stdin_credentials()
+            creds = get_stdin_credentials("ilias")
             if creds and creds[0] and creds[1]:
                 auto_creds = creds
+            else:
+                print("[i] Keine RZ-Zugangsdaten hinterlegt – geschützte Altklausuren "
+                      "werden übersprungen (in der App unter Einstellungen → Anmeldungen "
+                      "bei ILIAS hinterlegbar).")
 
         sess = fachschaft_db.FachschaftDBSession()
         try:
@@ -1834,6 +1915,16 @@ def main():
     sp_kurse.add_argument("--no-browser", action="store_true",
                           help="Bei fehlgeschlagenem Auto-Login KEIN sichtbares Browserfenster öffnen")
     sub.add_parser("inspect", help="Struktur der Eingeloggt-Seite anzeigen (Diagnose)")
+
+    sp_q = sub.add_parser("quellen", help="Verfügbare Quellen-Plugins anzeigen")
+    qsub = sp_q.add_subparsers(dest="quellen_cmd")
+    p_qlist = qsub.add_parser("list", help="Quellen auflisten (Standard)")
+    p_qlist.add_argument("--json", action="store_true", help="Als JSON für die App ausgeben")
+    qsub.add_parser("fehler", help="Quellen-Plugins anzeigen, die den Vertrag verletzen")
+    p_qtest = qsub.add_parser("test-login", help="Zugangsdaten einer Quelle testen")
+    p_qtest.add_argument("--quelle", required=True, help="Quellen-Kennung (z. B. ilias)")
+    p_qtest.add_argument("--benutzer", help="Benutzername; sonst von stdin")
+    p_qtest.add_argument("--passwort", help="Passwort; sonst von stdin")
     sub.add_parser("select", help="Kurse interaktiv auswählen")
     sp_sync = sub.add_parser("sync", help="Ausgewählte Kurse herunterladen")
     sp_sync.add_argument("--all", action="store_true", help="Alle Kurse laden")
@@ -1893,11 +1984,17 @@ def main():
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
     p_add = fsub.add_parser("add", help="Fach anlegen/aktualisieren")
-    p_add.add_argument("--id", type=int, help="Kurs-ID aus 'run.py list' (bei quelle=ilias)")
+    p_add.add_argument("--id", type=int, help="Kurs-ID der Quelle (z. B. aus 'run.py list')")
+    p_add.add_argument("--kurs", help="Kurs per Name oder ID auflösen (Quellen mit Kursliste)")
     p_add.add_argument("--name", required=True, help="Fachname")
-    p_add.add_argument("--quelle", choices=["ilias", "daphne", "web", "html"], default="ilias",
-                       help="ilias (Standard), daphne (DaphneTF), web (Nextcloud-Share) oder html (allgemeine Website). Bei --link wird automatisch erkannt.")
+    p_add.add_argument("--quelle", default="auto",
+                       help="Quelle; 'auto' (Standard) erkennt sie am Link, "
+                            "sonst die Kennung aus 'run.py quellen' (ilias, daphne, web, html, ...)")
+    p_add.add_argument("--ohne-erkennung", action="store_true",
+                       help="Nicht am Link raten, sondern --quelle erzwingen")
     p_add.add_argument("--link", help="Link zur Website mit PDFs (DaphneTF, Nextcloud-Share oder allgemeine Seite)")
+    p_add.add_argument("--feld", action="append", metavar="KEY=WERT",
+                       help="Zusatzfeld der Quelle (mehrfach), z. B. --feld semester=ws2526")
     fsub.add_parser("list", help="Fächer anzeigen")
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
     p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")
@@ -1950,6 +2047,10 @@ def main():
     asub.add_parser("install", help="LaunchAgent einrichten (prüft jede Minute)")
     asub.add_parser("uninstall", help="LaunchAgent entfernen")
     args = ap.parse_args()
+
+    if args.cmd == "quellen":
+        sys.exit(cmd_quellen(args))
+        return
 
     if args.cmd == "fach":
         cmd_fach(args)

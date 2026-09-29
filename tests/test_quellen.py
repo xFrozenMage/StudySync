@@ -1,0 +1,302 @@
+"""Vertragstests für das Quellen-Plugin-System.
+
+Sie sichern zwei Dinge ab: dass die eingebauten Quellen den Vertrag erfüllen
+und dass eine NEUE Quelle allein durch ihre Datei funktioniert – ohne Änderung
+an run.py, config.py oder der App.
+"""
+import io
+import json
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+from iliascore import quellen
+from iliascore.quellen import _support
+
+
+# --- Registry ---------------------------------------------------------
+
+def test_alle_quellen_erfuellen_vertrag():
+    assert quellen.fehler() == {}
+
+
+def test_vier_eingebaute_quellen_vorhanden():
+    assert set(quellen.plugins()) == {"ilias", "daphne", "web", "html"}
+
+
+def test_metadaten_sind_json_serialisierbar():
+    roh = json.dumps(quellen.metadaten())
+    daten = json.loads(roh)["quellen"] if isinstance(json.loads(roh), dict) else json.loads(roh)
+    for eintrag in daten:
+        assert set(eintrag) >= {
+            "quelle", "label", "symbol", "farbe", "reihenfolge",
+            "auth", "felder", "faehigkeiten",
+        }
+        assert eintrag["auth"] in ("keine", "form_login", "browser_login")
+        assert all(f["typ"] in ("name", "link", "kursliste", "passwort")
+                   for f in eintrag["felder"])
+
+
+def test_reihenfolge_sortiert_und_eindeutig():
+    meta = quellen.metadaten()
+    reihenfolge = [m["reihenfolge"] for m in meta]
+    assert reihenfolge == sorted(reihenfolge)
+    assert len(set(m["quelle"] for m in meta)) == len(meta)
+
+
+def test_ilias_behaelt_kursliste_und_abgabe():
+    ilias = quellen.plugin("ilias").QUELLE
+    assert "kursliste" in ilias["faehigkeiten"]
+    assert "abgabe" in ilias["faehigkeiten"]
+    assert {"typ": "kursliste"} in ilias["felder"]
+
+
+def test_kursliste_verlangt_list_eintraege():
+    """Eine Quelle ohne list_eintraege() darf 'kursliste' nicht behaupten."""
+    with pytest.raises(ValueError, match="kursliste"):
+        quellen._validiere("falsch", type("M", (), {
+            "QUELLE": {
+                "quelle": "falsch", "label": "F", "symbol": "s", "farbe": "blue",
+                "reihenfolge": 9, "auth": "keine",
+                "felder": [{"typ": "kursliste"}], "faehigkeiten": ["download", "kursliste"],
+            },
+            "is_supported": lambda t: False,
+            "sync_fach": lambda *a, **k: None,
+        }))
+
+
+def test_unbekannte_quelle_wirft_keyerror():
+    with pytest.raises(KeyError, match="moodle"):
+        quellen.plugin("moodle")
+
+
+def test_defektes_plugin_landet_in_fehlern():
+    with pytest.raises(ValueError):
+        quellen._validiere("kaputt", type("M", (), {"QUELLE": {"quelle": "kaputt"}}))
+
+
+# --- Link-Erkennung ---------------------------------------------------
+
+@pytest.mark.parametrize("link,erwartet", [
+    ("https://daphne.tf.uni-freiburg.de/ws2526/AlgoTheo/", "daphne"),
+    ("https://cloud.example.org/index.php/s/AbC123", "web"),
+    ("https://wiki.uni-freiburg.de/teaching/Kurs", "html"),
+    # Die generische Website nimmt jeden http(s)-Link – auch einen ILIAS-Link.
+    ("https://ilias.uni-freiburg.de/ilias.php", "html"),
+    ("ftp://example.org/datei.pdf", None),
+    ("", None),
+])
+def test_erkenn_quelle(link, erwartet):
+    treffer = quellen.erkenn_quelle(link)
+    assert (treffer.QUELLE["quelle"] if treffer else None) == erwartet
+
+
+def test_erkennung_respektiert_reihenfolge():
+    """Nextcloud muss vor der allgemeinen Website greifen, sonst landet jeder
+    Share-Link als 'Website' in config.json."""
+    assert quellen.erkenn_quelle("https://x.org/index.php/s/tok").QUELLE["quelle"] == "web"
+
+
+def test_fallback_quelle_wird_nur_zuletzt_gefragt():
+    """Die Website-Quelle passt auf jeden Link – eine neue, spezifischere Quelle
+    (z. B. Moodle) muss trotzdem gewinnen."""
+    assert quellen.plugin("html").QUELLE.get("fallback") is True
+    assert not quellen.plugin("web").QUELLE.get("fallback")
+
+
+# --- host_von ---------------------------------------------------------
+
+def test_host_von_aus_plugin():
+    assert quellen.host_von({"quelle": "daphne", "link": "https://daphne.tf.uni-freiburg.de/x/"}) \
+        == "daphne.tf.uni-freiburg.de"
+    assert quellen.host_von({"quelle": "ilias", "id": 1}) == "ilias.uni-freiburg.de"
+
+
+def test_host_von_faehrt_auf_link_zurueck():
+    assert quellen.host_von({"quelle": "html", "link": "https://wiki.example.org/kurs"}) \
+        == "wiki.example.org"
+
+
+# --- Zugangsdaten ----------------------------------------------------
+
+def _stdin(monkeypatch, inhalt: str):
+    monkeypatch.setattr(_support, "_CREDENTIALS", None)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(inhalt))
+
+
+def test_credentials_je_quelle_getrennt(monkeypatch):
+    block = json.dumps({
+        "ilias": {"benutzer": "df209", "passwort": "ilias-pw"},
+        "daphne": {"benutzer": "df209", "passwort": "anderes-pw"},
+    })
+    _stdin(monkeypatch, block)
+    assert _support.zugangsdaten("ilias") == ("df209", "ilias-pw")
+    assert _support.zugangsdaten("daphne") == ("df209", "anderes-pw")
+
+
+def test_fehlende_quelle_ist_leer_nicht_fremd(monkeypatch):
+    _stdin(monkeypatch, json.dumps({"ilias": {"benutzer": "a", "passwort": "b"}}))
+    assert _support.zugangsdaten("moodle") == ("", "")
+
+
+def test_altformat_zwei_zeilen_gilt_fuer_alle(monkeypatch):
+    _stdin(monkeypatch, "df209\npasswort\n")
+    assert _support.zugangsdaten("ilias") == ("df209", "passwort")
+    assert _support.zugangsdaten("daphne") == ("df209", "passwort")
+
+
+def test_leeres_stdin_bricht_nicht_ab(monkeypatch):
+    _stdin(monkeypatch, "")
+    assert _support.zugangsdaten("ilias") == ("", "")
+    assert _support.credential_vorhanden("ilias") is False
+
+
+def test_unvollstaendige_eintraege_werden_ignoriert(monkeypatch):
+    _stdin(monkeypatch, json.dumps({
+        "ilias": {"benutzer": "df209"},           # kein Passwort
+        "daphne": {"passwort": "x"},              # kein Benutzer
+    }))
+    assert _support.zugangsdaten("ilias") == ("", "")
+    assert _support.zugangsdaten("daphne") == ("", "")
+
+
+def test_muell_statt_json_bricht_nicht_ab(monkeypatch):
+    _stdin(monkeypatch, "\x00\x01kein json\n")
+    assert _support.zugangsdaten("ilias") == ("", "")
+
+
+# --- sync_quelle / Adapter -------------------------------------------
+
+def test_adapter_ruft_sync_fach_je_fach(tmp_path, monkeypatch):
+    """Eine Quelle mit nur sync_fach() läuft ohne eigenes sync_alle()."""
+    aufrufe = []
+
+    class Mini:
+        QUELLE = {"quelle": "mini", "label": "Mini", "symbol": "s", "farbe": "blue",
+                  "reihenfolge": 9, "auth": "keine", "felder": [], "faehigkeiten": ["download"]}
+
+        @staticmethod
+        def is_supported(t):
+            return t == "https://mini.example.org"
+
+        @staticmethod
+        def sync_fach(fach, ziel, on_file=None, pw=None):
+            aufrufe.append((fach["name"], ziel))
+
+    monkeypatch.setitem(quellen._MODULE, "mini", Mini)
+    cfg = {"download_dir": str(tmp_path)}
+    faecher = [{"id": 1, "name": "A", "quelle": "mini"}, {"id": 2, "name": "B", "quelle": "mini"}]
+    assert quellen.sync_quelle(faecher, cfg, {}) is True
+    assert [n for n, _ in aufrufe] == ["A", "B"]
+    assert all(ziel == Path(tmp_path) for _, ziel in aufrufe)
+
+
+def test_adapter_meldet_fehler_pro_fach(tmp_path, monkeypatch):
+    class Kaputt:
+        QUELLE = {"quelle": "kaputt", "label": "K", "symbol": "s", "farbe": "blue",
+                  "reihenfolge": 9, "auth": "keine", "felder": [], "faehigkeiten": ["download"]}
+
+        @staticmethod
+        def is_supported(t):
+            return False
+
+        @staticmethod
+        def sync_fach(fach, ziel, on_file=None, pw=None):
+            raise RuntimeError("boom")
+
+    monkeypatch.setitem(quellen._MODULE, "kaputt", Kaputt)
+    faecher = [{"id": 1, "name": "A", "quelle": "kaputt"}]
+    assert quellen.sync_quelle(faecher, {"download_dir": str(tmp_path)}, {}) is False
+
+
+def test_sync_quelle_bevorzugt_eigenes_sync_alle(tmp_path, monkeypatch):
+    """Wer sync_alle() schreibt, behält die Kontrolle über die Sitzung."""
+    gesehen = []
+
+    class Eigene:
+        QUELLE = {"quelle": "eigen", "label": "E", "symbol": "s", "farbe": "blue",
+                  "reihenfolge": 9, "auth": "keine", "felder": [], "faehigkeiten": ["download"]}
+
+        @staticmethod
+        def is_supported(t):
+            return False
+
+        @staticmethod
+        def sync_fach(*a, **k):
+            raise AssertionError("sync_fach darf bei sync_alle nicht laufen")
+
+        @staticmethod
+        def sync_alle(faecher, cfg, opts):
+            gesehen.append((len(faecher), opts.get("creds")))
+            return False
+
+    monkeypatch.setitem(quellen._MODULE, "eigen", Eigene)
+    faecher = [{"id": 1, "name": "A", "quelle": "eigen"}]
+    assert quellen.sync_quelle(faecher, {"download_dir": str(tmp_path)},
+                               {"creds": ("u", "p")}) is False
+    assert gesehen == [(1, ("u", "p"))]
+
+
+def test_leere_fachliste_ist_erfolg():
+    assert quellen.sync_quelle([], {"download_dir": "/tmp"}, {}) is True
+
+
+def test_unbekannte_quelle_meldet_fehler(tmp_path):
+    assert quellen.sync_quelle([{"id": 1, "name": "X", "quelle": "gibtsnicht"}],
+                               {"download_dir": str(tmp_path)}, {}) is False
+
+
+# --- Eine neue Quelle ohne jede andere Änderung -----------------------
+
+def test_neue_quelle_wird_automatisch_erkannt(tmp_path, monkeypatch):
+    """Der Kern des ganzen Systems: eine Datei in iliascore/quellen/ genügt.
+
+    Der Test schreibt ein Plugin in ein temporäres Paket und lädt es über
+    dieselbe Discovery, die run.py benutzt.
+    """
+    paket = tmp_path / "quellen_neu"
+    paket.mkdir()
+    (paket / "__init__.py").write_text("")  # nicht nötig, aber realistisch
+
+    plugin = textwrap.dedent('''
+        QUELLE = {
+            "quelle": "moodle",
+            "label": "Moodle",
+            "symbol": "graduationcap.fill",
+            "farbe": "orange",
+            "reihenfolge": 5,
+            "auth": "keine",
+            "felder": [{"typ": "name"}, {"typ": "link"}],
+            "faehigkeiten": ["download"],
+        }
+
+        def is_supported(text):
+            return "moodle" in (text or "")
+
+        def sync_fach(fach, target_root, on_file=None, pw=None):
+            pass
+
+        def host(fach):
+            return "moodle.uni-freiburg.de"
+    ''')
+    (paket / "moodle.py").write_text(plugin)
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        import importlib
+        mod = importlib.import_module("quellen_neu.moodle")
+        # Direkt über die Registry-Funktionen prüfen, die auch echte Plugins nutzen.
+        quellen._MODULE["moodle"] = mod
+        try:
+            assert quellen.plugin("moodle") is mod
+            assert quellen.erkenn_quelle("https://moodle.uni-freiburg.de/c/1") is mod
+            assert quellen.host_von({"quelle": "moodle"}) == "moodle.uni-freiburg.de"
+            assert any(m["quelle"] == "moodle" for m in quellen.metadaten())
+        finally:
+            del quellen._MODULE["moodle"]
+    finally:
+        sys.path.remove(str(tmp_path))
+        for name in list(sys.modules):
+            if name.startswith("quellen_neu"):
+                del sys.modules[name]

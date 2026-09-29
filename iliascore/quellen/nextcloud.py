@@ -15,14 +15,28 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import tls
-from . import versions
-from .filetypes import SUPPORTED_EXTENSIONS
+from .. import tls
+from .. import versions
+from ..filetypes import SUPPORTED_EXTENSIONS
 
 NEXTCLOUD_TOKEN_RE = re.compile(r"/s/([A-Za-z0-9_-]+)")
 
 # Nur diese Endungen werden heruntergeladen (kein Video, Audio, etc.)
 KEEP_EXTENSIONS = set(SUPPORTED_EXTENSIONS)
+
+QUELLE = {
+    "quelle": "web",
+    "label": "Nextcloud",
+    "symbol": "arrow.down.doc.fill",
+    "farbe": "blue",
+    "reihenfolge": 2,
+    "auth": "keine",
+    "felder": [
+        {"typ": "name", "platzhalter": "z. B. Übungsblätter"},
+        {"typ": "link", "platzhalter": "https://host/index.php/s/<Token>"},
+    ],
+    "faehigkeiten": ["download"],
+}
 
 
 def is_supported(link: str) -> bool:
@@ -244,8 +258,8 @@ def _open_with(pw, host: str, token: str, link: str) -> WebSession:
 
 
 def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
-    """Lädt alle Dateien eines Web-Fachs sortiert nach Ziel herunter."""
-    from .organize import Sorter
+    """Lädt alle Dateien eines Nextcloud-Fachs sortiert nach Ziel herunter."""
+    from ..organize import Sorter
 
     link = fach.get("link")
     if not link:

@@ -5,10 +5,13 @@ Die alten Keys (download_dir, selected_courses) werden unangetastet
 übernommen - die alte Download-Pipeline (run.py select/sync) bleibt
 dadurch komplett kompatibel.
 
-Fächer können drei Quellen haben:
-  quelle="ilias"  -> Kurs von der ILIAS-Website (id = ILIAS-Kurs-ID)
-  quelle="web"    -> Nextcloud-Public-Share per Link (id = aus Link+Name abgeleitet)
-  quelle="html"   -> allgemeine Website mit PDFs per Link (id = aus Link+Name abgeleitet)
+Welche Quellen es gibt, entscheidet nicht mehr diese Datei, sondern das
+Quellen-Plugin-System in iliascore/quellen/ – eine neue Quelle braucht hier
+keine Änderung. Ein Fach speichert:
+  id       -> von der Quelle vergeben (Kurs-ID bzw. aus Link+Name abgeleitet)
+  quelle   -> Kennung des Quellen-Plugins (ilias, daphne, web, html, ...)
+  link     -> bei Link-Quellen die Adresse
+  felder   -> quellenspezifische Zusatzfelder (optional)
 """
 from __future__ import annotations
 
@@ -126,12 +129,21 @@ def link_id(link: str, name: str | None = None) -> int:
     return int(digest, 16) % (10**10)
 
 
-def add_fach(cfg: dict, fach_id, name: str, quelle: str = "ilias", link: str | None = None) -> tuple[dict, bool]:
+def add_fach(cfg: dict, fach_id, name: str, quelle: str = "ilias",
+             link: str | None = None, felder: dict | None = None) -> tuple[dict, bool]:
+    """Legt ein Fach an oder aktualisiert es.
+
+    ``felder`` sind quellenspezifische Zusatzfelder (siehe QUELLE["felder"]
+    in iliascore/quellen/). Sie werden unter "felder" am Fach gespeichert –
+    Quellen, die keine kennen, bekommen schlicht keinen Eintrag.
+    """
     existing = find_fach(cfg, fach_id=fach_id)
     if existing:
         existing["name"] = name
         if link is not None:
             existing["link"] = link
+        if felder is not None:
+            existing["felder"] = dict(felder)
         existing["quelle"] = quelle
         return existing, False
     fach = {
@@ -145,6 +157,8 @@ def add_fach(cfg: dict, fach_id, name: str, quelle: str = "ilias", link: str | N
     }
     if link:
         fach["link"] = link
+    if felder:
+        fach["felder"] = dict(felder)
     cfg.setdefault("fach", []).append(fach)
     return fach, True
 

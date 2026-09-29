@@ -1,0 +1,154 @@
+"""ILIAS-Plugin.
+
+Die eigentliche ILIAS-Logik (Kursliste, Downloads, Abgabe-Upload) liegt in
+run.py, weil sie seit Projektbeginn dort gewachsen ist. Dieses Modul ist die
+dünne Plugin-Hülle: Registry-Metadaten, Kursliste als ``list_eintraege`` und
+``sync_alle`` für den generischen Sync-Loop in run.py.
+
+Wer ILIAS-Funktionen verschieben will, tut das hier – run.py importiert dieses
+Modul, aber dieses Modul importiert run.py nur verzögert (wegen des
+Zirkelschlusses).
+"""
+from __future__ import annotations
+
+QUELLE = {
+    "quelle": "ilias",
+    "label": "ILIAS",
+    "symbol": "books.vertical.fill",
+    "farbe": "blue",
+    "reihenfolge": 0,
+    "auth": "browser_login",
+    "felder": [{"typ": "name"}, {"typ": "kursliste"}],
+    "faehigkeiten": ["download", "abgabe", "kursliste"],
+}
+
+ILIAS_HOST = "ilias.uni-freiburg.de"
+
+
+def host(fach: dict) -> str:
+    return ILIAS_HOST
+
+
+def is_supported(text: str) -> bool:
+    """ILIAS-Fächer erkennt man nicht am Link, sondern an der Kurs-ID."""
+    return False
+
+
+def _run():
+    """run.py verzögert importieren (Zirkelschluss run.py <-> iliascore.quellen)."""
+    import run as _r
+
+    return _r
+
+
+def list_eintraege(creds: tuple[str, str] | None = None) -> list[dict]:
+    """Kursliste des eingeloggten Nutzers als [{id, name, url}].
+
+    Ohne Credentials wird die vorhandene ILIAS-Session benutzt; schlägt die
+    fehl, kommt die gespeicherte Offline-Liste aus config.json zurück – so
+    bleibt der Kurs-Picker in der App auch offline benutzbar.
+    """
+    r = _run()
+    if not creds:
+        creds = r.get_stdin_credentials("ilias")
+    auto_login = bool(creds[0] and creds[1])
+
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        try:
+            browser, context, page = r.ensure_logged_in(
+                pw, auto_login=auto_login, no_browser_fallback=True)
+        except r.AutoLoginFehler as e:
+            print(f"[fehler] {e}")
+            return _offline_kurse()
+        try:
+            return r.get_courses(page)
+        finally:
+            context.close()
+            browser.close()
+
+
+def _offline_kurse() -> list[dict]:
+    from .. import config as cfgmod
+
+    offline = cfgmod.get_kurse(cfgmod.load_config())
+    if offline:
+        print(f"[i] Offline-Kursliste aus config.json ({len(offline)} Kurse).")
+    return [dict(k) for k in offline]
+
+
+def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
+    """Alle ILIAS-Fächer mit EINER Browser-Sitzung syncen.
+
+    Reihenfolge wie bisher: Login -> Kursliste holen -> je Fach die ID in der
+    Kursliste nachschlagen und sortiert herunterladen. Ein Fehler pro Fach
+    stoppt nur dieses Fach; eine mitten im Download abgelaufene Session bricht
+    den Rest ab, weil alle Fächer dieselbe Sitzung nutzen.
+    """
+    r = _run()
+    creds = (opts or {}).get("creds") or ("", "")
+    no_browser = bool((opts or {}).get("no_browser"))
+    auto_login = bool(creds[0] and creds[1])
+
+    from playwright.sync_api import sync_playwright
+
+    gescheitert = False
+    with sync_playwright() as pw:
+        try:
+            browser, context, page = r.ensure_logged_in(
+                pw, auto_login=auto_login, no_browser_fallback=no_browser)
+        except r.AutoLoginFehler as e:
+            # Nur ILIAS ist betroffen – Link-Fächer brauchen keinen Login und
+            # laufen weiter. Trotzdem als Fehler werten (returncode != 0), damit
+            # die App es anzeigt und der Auto-Sync den Slot offen lässt.
+            print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
+            return False
+        try:
+            by_id = {c["id"]: c for c in r.get_courses(page)}
+            for fach in faecher:
+                kurs = by_id.get(int(fach["id"]))
+                if kurs is None:
+                    print(f"[fehler] Kurs {fach.get('name')} [{fach.get('id')}] nicht "
+                          f"in deinen Kursen gefunden – übersprungen.")
+                    gescheitert = True
+                    continue
+                try:
+                    r.download_course_sorted(page, kurs, fach, cfg)
+                except r.SessionAbgelaufenFehler as e:
+                    # Alle restlichen Fächer nutzen dieselbe Session – also
+                    # abbrechen statt stillschweigend "unverändert" zu melden.
+                    print(f"[fehler] Session abgelaufen bei '{kurs.get('name')}': {e}")
+                    return False
+                except Exception as e:  # noqa: BLE001
+                    print(f"[fehler] Fach {kurs.get('name')}: {e}")
+                    gescheitert = True
+        finally:
+            context.close()
+            browser.close()
+    return not gescheitert
+
+
+def pruefe_login(creds: tuple[str, str]) -> tuple[bool, str]:
+    user, passwort = creds
+    if not user or not passwort:
+        return False, "Kein Benutzername/Passwort angegeben."
+    r = _run()
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        try:
+            browser, context, page = r.ensure_logged_in(
+                pw, auto_login=True, no_browser_fallback=True)
+        except r.AutoLoginFehler as e:
+            return False, str(e)
+        except Exception as e:  # noqa: BLE001
+            return False, f"ILIAS nicht erreichbar ({e})."
+        try:
+            kurse = r.get_courses(page)
+        except Exception as e:  # noqa: BLE001
+            return False, f"Login erkannt, Kursliste nicht lesbar ({e})."
+        finally:
+            context.close()
+            browser.close()
+    return True, f"Angemeldet als {user}, {len(kurse)} Kurse gefunden."

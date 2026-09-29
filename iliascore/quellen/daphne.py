@@ -22,9 +22,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import filetypes, htmlpage, tls, versions
-from .filetypes import is_supported_file
-from .organize import Sorter
+from .. import filetypes, tls, versions
+from . import website as htmlpage
+from ..filetypes import is_supported_file
+from ..organize import Sorter
 
 DAPHNE_HOST = "daphne.tf.uni-freiburg.de"
 DAPHNE_BASE = f"https://{DAPHNE_HOST}"
@@ -32,11 +33,29 @@ LOGIN_PATH = "/login/"
 LOGIN_URL = f"{DAPHNE_BASE}{LOGIN_PATH}?next=/"
 PERIODS_URL = f"{DAPHNE_BASE}/periods/"
 
-HERE = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent.parent.parent
 DEFAULT_SESSION_FILE = HERE / "session_daphne.json"
 
 _HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _CSRF_INPUT_RE = re.compile(r'name=["\']csrfmiddlewaretoken["\']\s+value=["\']([^"\']+)["\']', re.IGNORECASE)
+
+QUELLE = {
+    "quelle": "daphne",
+    "label": "DaphneTF",
+    "symbol": "network",
+    "farbe": "indigo",
+    "reihenfolge": 1,
+    "auth": "form_login",
+    "felder": [
+        {"typ": "name", "platzhalter": "z. B. Algorithmentheorie"},
+        {"typ": "link", "platzhalter": "https://daphne.tf.uni-freiburg.de/ws2526/AlgoTheo/"},
+    ],
+    "faehigkeiten": ["download"],
+}
+
+
+def host(fach: dict) -> str:
+    return DAPHNE_HOST
 
 
 def is_supported(link: str) -> bool:
@@ -140,7 +159,7 @@ class DaphneSession:
         }
         self.session_file.parent.mkdir(parents=True, exist_ok=True)
         raw = json.dumps(data, indent=2)
-        from .config import atomic_write_text
+        from ..config import atomic_write_text
 
         atomic_write_text(self.session_file, raw)
         try:
@@ -502,3 +521,52 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
         time.sleep(0.3)
 
     print(f"[i] Daphne-Sync abgeschlossen: {neu} neu/aktualisiert, {skip} übersprungen.")
+
+
+# --- Plugin-Schnittstelle -------------------------------------------
+
+
+def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
+    """Alle DaphneTF-Fächer mit EINER Sitzung syncen.
+
+    Die Sitzung wird einmal geladen (session_daphne.json) und nur dann neu
+    aufgebaut, wenn sie abgelaufen ist und für diese Quelle Zugangsdaten
+    hinterlegt sind. Fehlt beides, läuft der Sync anonym weiter – öffentliche
+    Kurse sind ohne Login abrufbar.
+    """
+    creds = (opts or {}).get("creds") or ("", "")
+    on_file = (opts or {}).get("on_file")
+    pw = (opts or {}).get("pw")
+    ziel = Path(cfg["download_dir"])
+
+    sess = DaphneSession()
+    if not sess.is_authenticated():
+        if creds[0] and creds[1]:
+            sess.login(creds[0], creds[1])
+        else:
+            print("[i] DaphneTF: keine Zugangsdaten hinterlegt – öffentliche Kurse "
+                  "werden anonym geladen, geschützte Inhalte übersprungen.")
+
+    gescheitert = False
+    for fach in faecher:
+        print(f"[i] DaphneTF-Fach: {fach.get('name')} ({fach.get('link')})")
+        try:
+            sync_fach(fach, ziel, on_file=on_file, pw=pw, session=sess)
+        except Exception as e:
+            print(f"[fehler] Daphne-Fach {fach.get('name')}: {e}")
+            gescheitert = True
+    return not gescheitert
+
+
+def pruefe_login(creds: tuple[str, str]) -> tuple[bool, str]:
+    """Anmeldung testen, ohne die gespeicherte Session zu überschreiben."""
+    user, passwort = creds
+    if not user or not passwort:
+        return False, "Kein Benutzername/Passwort angegeben."
+    try:
+        sess = DaphneSession()
+        if sess.login(user, passwort):
+            return True, f"Angemeldet als {user}."
+        return False, "DaphneTF lehnt die Zugangsdaten ab."
+    except Exception as e:  # noqa: BLE001
+        return False, f"DaphneTF nicht erreichbar ({e})."
