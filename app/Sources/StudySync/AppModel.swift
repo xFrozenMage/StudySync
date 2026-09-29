@@ -224,7 +224,30 @@ final class AppModel: ObservableObject {
             // Timer-Logik (pruefeAutomatik) aushebeln und Fächer aus dem Watching
             // werfen. Die nächste erfolgreiche Ladung spielt die Konfiguration
             // von selbst wieder ein.
-            errorMessage = "config.json konnte nicht gelesen werden: \(error.localizedDescription)"
+            //
+            // Die Meldung nennt den Grund UND den nächsten Schritt. „Konnte nicht
+            // gelesen werden“ allein lässt den Nutzer raten – und er kann es
+            // nicht reparieren, ohne zu wissen, welche Datei gemeint ist.
+            let pfad = engine.configUrl.path
+            let grund: String
+            if case EngineError.configBeschädigt = error {
+                grund = "Die Datei ist unvollständig oder beschädigt."
+            } else {
+                grund = error.localizedDescription
+            }
+            errorMessage = """
+            \(grund)
+
+            Betroffen: \(pfad)
+
+            StudySync startet trotzdem weiter – deine heruntergeladenen Dateien \
+            sind nicht betroffen, nur die Liste der Fächer ist gerade nicht lesbar.
+
+            • Existiert die Datei nicht mehr: Fächer über „Fach hinzufügen“ neu anlegen.
+            • Ist sie beschädigt: In einem Texteditor öffnen und prüfen, ob die \
+            geschweiften Klammern stimmen; notfalls aus einer Sicherung zurückkopieren.
+            • Danach genügt ein Neustart.
+            """
         }
         aktualisiereVorlageFlag()
         erneuereOrdnerWatching()

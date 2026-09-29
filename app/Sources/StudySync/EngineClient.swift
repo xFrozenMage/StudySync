@@ -194,7 +194,30 @@ struct EngineClient {
             )
         }
         let data = try Data(contentsOf: configUrl)
-        return try JSONDecoder().decode(Konfig.self, from: data)
+        do {
+            return try JSONDecoder().decode(Konfig.self, from: data)
+        } catch {
+            // „is missing“ sagt nichts darüber, was fehlt. Für die Meldung in der
+            // App ist aber genau das die entscheidende Frage: fehlt ein Schlüssel
+            // (dann zeigt man ihn) oder ist die Datei Müll?
+            if let key = fehlenderSchluessel(in: data) {
+                throw EngineError.configBeschädigt(
+                    "In der Konfiguration fehlt der Eintrag „\(key)“.")
+            }
+            throw EngineError.configBeschädigt(
+                "Die Datei ist kein gültiges JSON.")
+        }
+    }
+
+    /// Findet den ersten Schlüssel, den `Konfig` erwartet, aber der nicht da ist.
+    /// Bewusst simpel: der DecodingError nennt ihn zwar, aber die Meldung des
+    /// Systems ist englisch und ohne Bezug zur Datei.
+    private func fehlenderSchluessel(in data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let erwartet = ["download_dir", "fach", "kurse"]
+        return erwartet.first { !obj.keys.contains($0) }
     }
 
     /// Sucht Kurse in der KlaDaBa nach einem Suchbegriff und liefert alle Treffer als Array.
@@ -467,11 +490,15 @@ struct EngineClient {
 enum EngineError: LocalizedError {
     case nonZero(String)
     case timeout(String)
+    /// config.json ist kaputt – eigener Fall, damit die App den Grund nennen
+    /// und eine Handlung anbieten kann, statt „is missing“ durchzureichen.
+    case configBeschädigt(String)
 
     var errorDescription: String? {
         switch self {
         case .nonZero(let out): return "run.py beendete mit Fehler:\n\(out)"
         case .timeout(let out): return "run.py brach nach Timeout ab (Sync zu lange ohne Rückkehr):\n\(out)"
+        case .configBeschädigt(let grund): return grund
         }
     }
 }
