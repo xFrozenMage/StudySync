@@ -198,18 +198,33 @@ def set_pfad(cfg: dict, fach: dict, pfad: str | None) -> str | None:
     return fach.get("pfad")
 
 
-def normiere_eigene_ordner(eigene) -> list[dict]:
+def belegte_zielordner(fach: dict) -> set[str]:
+    """Die Zielordnernamen, die dieses Fach schon selbst belegt.
+
+    `build_kind()` in organize.py loest die Namen aus `ziel` auf, deshalb kann
+    ein Fach seinen Folienordner z. B. in "Slides" umbenennen. Eine eigene
+    Regel mit demselben Namen wuerde dann stillschweigend mit dem echten
+    Zielordner kollidieren. Deshalb wird gegen die tatsaechlich belegten
+    Namen geprueft, nicht nur gegen die Standardnamen.
+    """
+    ziel = fach.get("ziel") or {}
+    namen = {str(ziel.get("folie", "Folien")), str(ziel.get("uebung", "Uebungen"))}
+    return {n.strip() for n in namen if str(n).strip()}
+
+
+def normiere_eigene_ordner(eigene, reservierte=None) -> list[dict]:
     """Validiert die selbst benannten Zielordner einer Regel.
 
     Der Ordnername kommt aus einem Freitextfeld. Deshalb wird er hier
-    einmalig bereinigt (Pfadtrennzeichen, Traversal) und geprüft:
-    - leerer Name, Punktnamen und reservierte Zielordner entfallen
-    - Namen doppeln nicht (Groß-/Kleinschreibung egal)
+    einmalig bereinigt (Pfadtrennzeichen, Traversal) und geprueft:
+    - leerer Name, Punktnamen und belegte Zielordner entfallen
+    - Namen doppeln nicht (Gross-/Kleinschreibung egal)
     - Regeln ohne Stichworte oder ohne Ordner entfallen
     Die Listenreihenfolge bleibt erhalten, weil der erste Treffer gewinnt.
     """
     if not isinstance(eigene, list):
         return []
+    gesperrt = set(RESERVIERTE_ORDNER if reservierte is None else reservierte)
     gut: list[dict] = []
     gesehen: set[str] = set()
     for eintrag in eigene:
@@ -224,7 +239,7 @@ def normiere_eigene_ordner(eigene) -> list[dict]:
         name = org_sanitize(name)
         # Punkt-Namen sind nach dem Sanitizing nicht mehr sinnvoll: "..",
         # versteckte Ordner oder eine erkennbar misslingende Eingabe.
-        if not name or name.startswith(".") or name in RESERVIERTE_ORDNER:
+        if not name or name.startswith(".") or name in gesperrt:
             continue
         schluessel = name.casefold()
         if schluessel in gesehen:
@@ -258,7 +273,7 @@ def set_regeln(cfg: dict, fach: dict, folie=None, uebung=None, ausschluss=None,
     if "eigene" not in r:
         r["eigene"] = []
     if eigene is not None:
-        r["eigene"] = normiere_eigene_ordner(eigene)
+        r["eigene"] = normiere_eigene_ordner(eigene, belegte_zielordner(fach))
     return r
 
 

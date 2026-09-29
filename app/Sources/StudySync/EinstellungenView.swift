@@ -478,7 +478,7 @@ struct EinstellungenView: View {
         VStack(alignment: .leading, spacing: 14) {
             // Benutzername - LabeledContent für persistentes Label
             LabeledContent {
-                TextField("z. B. mmustermann", text: bindeBenutzer(quelle))
+                TextField("", text: bindeBenutzer(quelle))
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { speichereZugangsdaten(quelle) }
             } label: {
@@ -490,7 +490,7 @@ struct EinstellungenView: View {
 
             // Passwort - LabeledContent mit Status-Pill
             LabeledContent {
-                SecureField("••••••••", text: bindePasswort(quelle))
+                SecureField("", text: bindePasswort(quelle))
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { speichereZugangsdaten(quelle) }
             } label: {
@@ -506,17 +506,6 @@ struct EinstellungenView: View {
             }
             .help("Dein Passwort für \(quelle.label). Wird NUR im macOS Schlüsselbund gespeichert (nie in UserDefaults/Dateien).")
             .onHover { zeigeHilfe(fuer: "Passwort: Wird von macOS im Schlüsselbund abgesichert und bei jedem Start nur an das Backend auf diesem Rechner gereicht.", wenn: $0) }
-
-            // Hinweiszeile: unverschlüsselt vs. Schlüsselbund
-            HStack(spacing: 8) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Text("Benutzername → unverschlüsselt (UserDefaults)  •  Passwort → Apple Schlüsselbund")
-                    .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.leading, 4)
 
             // Aktionsleiste mit klarer Hierarchie
             HStack(spacing: 10) {

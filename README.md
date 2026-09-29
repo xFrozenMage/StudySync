@@ -63,7 +63,9 @@ Konfiguration (CLI, JSON):
   --folie "folie,skript" \
   --eigene-json '[{"ordner": "Muster & Vorlagen", "stichworte": ["muster", "vorlage"]}, {"ordner": "Prüfungsvorbereitung", "stichworte": ["klausur", "exam", "probeklausur"]}]'
 ```
-*Reservierte Namen* (`Folien`, `Uebungen`, `Sonstiges`, `Altklausuren & Pruefungsmaterial`) und Punkt-Namen (`..`, versteckte Ordner) werden automatisch verworfen. Pfadtrennzeichen und `..` werden zu `_` sanitisiert.
+*Reservierte Namen* werden automatisch verworfen – und zwar die, die das Fach **selbst** belegt. Heißt ein Zielordner z. B. `Slides` statt `Folien`, ist `Slides` als eigener Ordner gesperrt. Ebenso abgelehnt: Punkt-Namen (`..`, versteckte Ordner), Traversal, doppelte Namen und Regeln ohne Stichworte. Die App zeigt einen Grund an, statt still zu schlucken. Pfadtrennzeichen und `..` werden zu `_` sanitisiert.
+
+> Eigene Ordner gelten für **neue** Downloads. Schon abgelegte Dateien rückt die App nicht von allein um – dafür einmalig „Sortieren“ in der Dateien-Ansicht auslösen.
 
 * **Intelligente Versionserkennung:** Wenn ein Dozent ein Übungsblatt korrigiert und neu hochlädt (z. B. `Blatt_03_v2.pdf`), erkennt StudySync die Aktualisierung und informiert dich.
 

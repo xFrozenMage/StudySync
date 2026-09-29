@@ -99,29 +99,40 @@ struct RegelChips: View {
                     }
                 }
             }
-            HStack(spacing: 6) {
-                Image(systemName: "tag.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                TextField("Wort hinzufügen …", text: $eingabe)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, design: .rounded))
-                    .onSubmit { hinzufuegen() }
-                if !eingabe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button(action: hinzufuegen) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
-            .frame(maxWidth: 240)
+            RegelEingabefeld(eingabe: $eingabe, onSubmit: hinzufuegen)
         }
+    }
+}
+
+/// Kleines, wiederverwendbares Eingabefeld für Stichworte (Chips).
+/// Wird von `RegelChips` und `EigenerOrdnerZeile` genutzt.
+struct RegelEingabefeld: View {
+    @Binding var eingabe: String
+    let onSubmit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "tag.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            TextField("Wort hinzufügen …", text: $eingabe)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, design: .rounded))
+                .onSubmit { onSubmit() }
+            if !eingabe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button(action: onSubmit) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+        .frame(maxWidth: 240)
     }
 }
 

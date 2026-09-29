@@ -213,6 +213,30 @@ class EigeneOrdnerCliTest(unittest.TestCase):
         ])
         self.assertEqual([e["ordner"] for e in gut], ["Muster"])
 
+    def test_eigener_ordner_kollidiert_nicht_mit_umbenanntem_zielordner(self):
+        """Regression: Ein Fach darf seinen Folienordner umbenennen (z. B.
+        "Slides"). Ein eigener Ordner mit demselben Namen wuerde sonst
+        stillschweigend mit dem echten Zielordner kollidieren - genau das
+        meldet jetzt die Warnung in der App."""
+        fach = {"ziel": {"folie": "Slides", "uebung": "Uebungen"}}
+        r = cfgmod.set_regeln({"fach": []}, fach, eigene=[
+            {"ordner": "Slides", "stichworte": ["x"]},
+            {"ordner": "Muster", "stichworte": ["muster"]},
+        ])
+        self.assertEqual([e["ordner"] for e in r["eigene"]], ["Muster"])
+
+    def test_belegte_zielordner_haelt_standardnamen(self):
+        fach = {"ziel": {"folie": "Slides"}}
+        self.assertEqual(cfgmod.belegte_zielordner(fach), {"Slides", "Uebungen"})
+
+    def test_belegte_zielordner_ohne_ziel_standard(self):
+        self.assertEqual(cfgmod.belegte_zielordner({}), {"Folien", "Uebungen"})
+
+    def test_leeres_eigene_json_leert_die_ordner(self):
+        fach = {"regeln": {"eigene": [{"ordner": "Muster", "stichworte": ["m"]}]}}
+        r = cfgmod.set_regeln({"fach": []}, fach, eigene=[])
+        self.assertEqual(r["eigene"], [])
+
     def test_normierung_entfernt_pfadtraversal(self):
         gut = cfgmod.normiere_eigene_ordner([
             {"ordner": "../Flucht", "stichworte": ["x"]},
