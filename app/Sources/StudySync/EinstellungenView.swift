@@ -475,27 +475,59 @@ struct EinstellungenView: View {
     /// nicht über Quellen hinweg gemischt werden und beim Tippen nichts das
     /// Feld einer anderen Quelle überschreibt.
     private func anmeldungFelder(_ quelle: QuellenEintrag) -> some View {
-        Group {
-            TextField("Benutzername", text: bindeBenutzer(quelle))
-                .onSubmit { speichereZugangsdaten(quelle) }
-                .help("Deine Benutzerkennung für \(quelle.label).")
-                .onHover { zeigeHilfe(fuer: "Benutzername: Deine Kennung bei \(quelle.label). Sie wird unverschlüsselt gespeichert und dient nur dazu, den Schlüsselbund-Eintrag zu finden.", wenn: $0) }
+        VStack(alignment: .leading, spacing: 14) {
+            // Benutzername - LabeledContent für persistentes Label
+            LabeledContent {
+                TextField("z. B. mmustermann", text: bindeBenutzer(quelle))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { speichereZugangsdaten(quelle) }
+            } label: {
+                Text("Benutzername")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+            }
+            .help("Deine Benutzerkennung für \(quelle.label). Wird unverschlüsselt in UserDefaults gespeichert und dient nur dazu, den Schlüsselbund-Eintrag zu finden.")
+            .onHover { zeigeHilfe(fuer: "Benutzername: Deine Kennung bei \(quelle.label). Sie wird unverschlüsselt gespeichert und dient nur dazu, den Schlüsselbund-Eintrag zu finden.", wenn: $0) }
 
-            SecureField("Passwort (Apple Schlüsselbund)", text: bindePasswort(quelle))
-                .onSubmit { speichereZugangsdaten(quelle) }
-                .help("Dein Passwort für \(quelle.label). Es wird nie im Klartext gespeichert, sondern im macOS Schlüsselbund verwahrt.")
-                .onHover { zeigeHilfe(fuer: "Passwort: Wird von macOS im Schlüsselbund abgesichert und bei jedem Start nur an das Backend auf diesem Rechner gereicht.", wenn: $0) }
+            // Passwort - LabeledContent mit Status-Pill
+            LabeledContent {
+                SecureField("••••••••", text: bindePasswort(quelle))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { speichereZugangsdaten(quelle) }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Passwort")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                    LiquidGlassPill(
+                        text: AppEinstellungen.hatQuellenPasswort(quelle.quelle) ? "Gespeichert" : "Nicht gesetzt",
+                        tint: AppEinstellungen.hatQuellenPasswort(quelle.quelle) ? .green : .orange,
+                        aktiv: false
+                    )
+                }
+            }
+            .help("Dein Passwort für \(quelle.label). Wird NUR im macOS Schlüsselbund gespeichert (nie in UserDefaults/Dateien).")
+            .onHover { zeigeHilfe(fuer: "Passwort: Wird von macOS im Schlüsselbund abgesichert und bei jedem Start nur an das Backend auf diesem Rechner gereicht.", wenn: $0) }
 
+            // Hinweiszeile: unverschlüsselt vs. Schlüsselbund
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Text("Benutzername → unverschlüsselt (UserDefaults)  •  Passwort → Apple Schlüsselbund")
+                    .font(.system(size: 10, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.leading, 4)
+
+            // Aktionsleiste mit klarer Hierarchie
             HStack(spacing: 10) {
                 Button("Passwort speichern") { speichereZugangsdaten(quelle) }
-                    .disabled((benutzerFuer(quelle).isEmpty) || (passwortFuer(quelle).isEmpty))
-                    .help("Speichert das Passwort verschlüsselt im Apple Schlüsselbund – getrennt nach Quelle.")
-                    .onHover { zeigeHilfe(fuer: "Passwort speichern: Hinterlegt das Passwort im Schlüsselbund unter dem Konto „quellen.\(quelle.quelle)“.", wenn: $0) }
+                    .disabled(benutzerFuer(quelle).isEmpty || passwortFuer(quelle).isEmpty)
+                    .keyboardShortcut(.defaultAction)
+                    .help("Speichert das Passwort verschlüsselt im Apple Schlüsselbund unter dem Konto „quellen.\(quelle.quelle)“.")
 
                 if AppEinstellungen.hatQuellenPasswort(quelle.quelle) {
-                    Button("Entfernen") { entferneZugangsdaten(quelle) }
+                    Button("Entfernen", role: .destructive) { entferneZugangsdaten(quelle) }
                         .help("Löscht das Passwort dieser Quelle aus dem Schlüsselbund. Andere Quellen bleiben unberührt.")
-                        .onHover { zeigeHilfe(fuer: "Passwort entfernen: Löscht nur das Passwort dieser Quelle – die anderen bleiben erhalten.", wenn: $0) }
                 }
 
                 Spacer()
@@ -516,7 +548,9 @@ struct EinstellungenView: View {
                 .help("Prüft live gegen \(quelle.label), ob Benutzername und Passwort stimmen.")
                 .onHover { zeigeHilfe(fuer: "Verbindung testen: Meldet sich einmal wirklich bei \(quelle.label) an und verwirft die Daten danach wieder.", wenn: $0) }
             }
+            .buttonStyle(.bordered)
 
+            // Status-Anzeige
             speicherStatus(quelle)
 
             if let res = testLoginErgebnis, getesteteQuelle == quelle.quelle {
@@ -529,6 +563,7 @@ struct EinstellungenView: View {
                 }
             }
         }
+        .padding(.top, 4)
     }
 
     // MARK: - Tab 4: Erweitert & Wartung

@@ -69,9 +69,9 @@ struct RegelChipsZeile: View {
                 .padding(.top, 2)
                 .padding(.bottom, 6)
                 .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
+}
     }
+}
 }
 
 struct RegelChips: View {

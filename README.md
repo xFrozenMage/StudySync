@@ -54,6 +54,17 @@ StudySync/downloads/
     ├── Uebungen/
     └── Altklausuren & Pruefungsmaterial/
 ```
+
+**Eigene Zielordner (neu):** Zusätzlich zu `Folien/`, `Uebungen/` und `Sonstiges/` kannst du pro Fach **frei benannte Zielordner** anlegen. Dateien, deren Name oder Fachordner eines der definierten Stichworte enthält, landen direkt darin – **ohne Wochenunterordner**, flach abgelegt. Die Reihenfolge der eigenen Ordner bestimmt die Priorität (erster Treffer gewinnt).
+
+Konfiguration (CLI, JSON):
+```bash
+./venv/bin/python run.py fach set-regeln --id 42 \
+  --folie "folie,skript" \
+  --eigene-json '[{"ordner": "Muster & Vorlagen", "stichworte": ["muster", "vorlage"]}, {"ordner": "Prüfungsvorbereitung", "stichworte": ["klausur", "exam", "probeklausur"]}]'
+```
+*Reservierte Namen* (`Folien`, `Uebungen`, `Sonstiges`, `Altklausuren & Pruefungsmaterial`) und Punkt-Namen (`..`, versteckte Ordner) werden automatisch verworfen. Pfadtrennzeichen und `..` werden zu `_` sanitisiert.
+
 * **Intelligente Versionserkennung:** Wenn ein Dozent ein Übungsblatt korrigiert und neu hochlädt (z. B. `Blatt_03_v2.pdf`), erkennt StudySync die Aktualisierung und informiert dich.
 
 ---

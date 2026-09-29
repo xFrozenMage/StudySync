@@ -15,10 +15,55 @@ struct Fach: Identifiable, Codable, Equatable {
     /// Quellenspezifische Zusatzfelder (siehe QUELLE["felder"] in iliascore/quellen/).
     var felder: [String: String]?
 
+    /// Ein selbst benannter Zielordner: Dateien, deren Name oder deren
+    /// Fachordner eines der Stichworte enthält, landen direkt darin –
+    /// ohne Wochenunterordner.
+    struct EigeneRegel: Codable, Equatable, Identifiable {
+        var ordner: String
+        var stichworte: [String]
+
+        var id: String { ordner }
+
+        enum CodingKeys: String, CodingKey { case ordner, stichworte }
+
+        init(ordner: String, stichworte: [String]) {
+            self.ordner = ordner
+            self.stichworte = stichworte
+        }
+
+        /// Alte oder von Hand editierte Einträge dürfen die App nicht
+        /// blockieren: fehlende Felder gelten als leer statt zu scheitern.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            ordner = (try c.decodeIfPresent(String.self, forKey: .ordner)) ?? ""
+            stichworte = (try c.decodeIfPresent([String].self, forKey: .stichworte)) ?? []
+        }
+    }
+
     struct Regeln: Codable, Equatable {
         var folie: [String]
         var uebung: [String]
         var ausschluss: [String]
+        /// Reihenfolge ist bedeutsam: der erste passende eigene Ordner gewinnt.
+        var eigene: [EigeneRegel]
+
+        init(folie: [String], uebung: [String], ausschluss: [String],
+             eigene: [EigeneRegel] = []) {
+            self.folie = folie
+            self.uebung = uebung
+            self.ausschluss = ausschluss
+            self.eigene = eigene
+        }
+
+        enum CodingKeys: String, CodingKey { case folie, uebung, ausschluss, eigene }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            folie = (try c.decodeIfPresent([String].self, forKey: .folie)) ?? []
+            uebung = (try c.decodeIfPresent([String].self, forKey: .uebung)) ?? []
+            ausschluss = (try c.decodeIfPresent([String].self, forKey: .ausschluss)) ?? []
+            eigene = (try c.decodeIfPresent([EigeneRegel].self, forKey: .eigene)) ?? []
+        }
     }
 
     /// Per-Fach-Suchworte für die Abgabedatum-Extraktion. Wenn gesetzt, wird

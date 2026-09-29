@@ -149,6 +149,94 @@ class DropZielTest(unittest.TestCase):
         frei = run._freier_pfad(dst)
         self.assertEqual(frei.name, "a (2).pdf")
 
+    def test_vorschue_enthaelt_eigene_ordner(self):
+        """Die Vorschau muss eigene Ordner zeigen - sie lief vorher an
+        classify.classify() vorbei und wusste nichts von regeln.eigene."""
+        self.fach["regeln"]["eigene"] = [
+            {"ordner": "Muster & Vorlagen", "stichworte": ["muster"]}
+        ]
+        src = Path(self.tmp.name) / "Musterloesung Alpha.pdf"
+        src.write_bytes(b"x")
+        vorg = run._drop_ziel(self.fach, self.cfg, src)
+        self.assertEqual(vorg["ordner"], "Muster & Vorlagen")
+        self.assertTrue(vorg["pfad"].endswith("Muster & Vorlagen/Musterloesung Alpha.pdf"))
+
+    def test_eigener_ordner_ohne_woche(self):
+        """Eigene Ordner sind flach - kein 'Woche XX', auch wenn eine
+        Wochennummer im Dateinamen steckt."""
+        self.fach["regeln"]["eigene"] = [
+            {"ordner": "Muster", "stichworte": ["muster"]}
+        ]
+        src = Path(self.tmp.name) / "Muster Blatt 07.pdf"
+        src.write_bytes(b"x")
+        vorg = run._drop_ziel(self.fach, self.cfg, src)
+        self.assertIsNone(vorg["woche"])
+        self.assertTrue(vorg["pfad"].endswith("Muster/Muster Blatt 07.pdf"))
+
+
+class EigeneOrdnerCliTest(unittest.TestCase):
+    """Tests für --eigene-json und die sichere Normalisierung in config."""
+
+    def test_ohne_argument_bleiben_regeln_erhalten(self):
+        eigene, ok = run._parse_eigene_json(None)
+        self.assertTrue(ok)
+        self.assertIsNone(eigene)
+
+    def test_leeres_array_leert_die_ordner(self):
+        eigene, ok = run._parse_eigene_json("[]")
+        self.assertTrue(ok)
+        self.assertEqual(eigene, [])
+
+    def test_ungueltiges_json_wird_abgelehnt(self):
+        eigene, ok = run._parse_eigene_json("{kaputt")
+        self.assertFalse(ok)
+        self.assertIsNone(eigene)
+
+    def test_kein_array_wird_abgelehnt(self):
+        eigene, ok = run._parse_eigene_json('{"ordner": "Muster"}')
+        self.assertFalse(ok)
+        self.assertIsNone(eigene)
+
+    def test_set_regeln_nur_folie_zerstoe_rt_eigene_nicht(self):
+        """Regression: 'fach set-regeln --folie ...' darf die selbst
+        benannten Ordner nicht versehentlich leeren."""
+        fach = {"regeln": {"eigene": [{"ordner": "Muster", "stichworte": ["muster"]}]}}
+        cfgmod.set_regeln({"fach": []}, fach, folie="folie,skript")
+        self.assertEqual(fach["regeln"]["eigene"],
+                         [{"ordner": "Muster", "stichworte": ["muster"]}])
+        self.assertEqual(fach["regeln"]["folie"], ["folie", "skript"])
+
+    def test_normierung_entfernt_reservierte_ordner(self):
+        gut = cfgmod.normiere_eigene_ordner([
+            {"ordner": "Folien", "stichworte": ["x"]},
+            {"ordner": "Muster", "stichworte": ["muster"]},
+        ])
+        self.assertEqual([e["ordner"] for e in gut], ["Muster"])
+
+    def test_normierung_entfernt_pfadtraversal(self):
+        gut = cfgmod.normiere_eigene_ordner([
+            {"ordner": "../Flucht", "stichworte": ["x"]},
+        ])
+        self.assertEqual(gut, [])
+
+    def test_normierung_entfernt_eintraege_ohne_stichworte(self):
+        gut = cfgmod.normiere_eigene_ordner([{"ordner": "Muster", "stichworte": []}])
+        self.assertEqual(gut, [])
+
+    def test_normierung_behaelt_reihenfolge_bei_doppelten_namen(self):
+        gut = cfgmod.normiere_eigene_ordner([
+            {"ordner": "Muster", "stichworte": ["a"]},
+            {"ordner": "muster", "stichworte": ["b"]},
+        ])
+        self.assertEqual(gut, [{"ordner": "Muster", "stichworte": ["a"]}])
+
+    def test_regeln_text_zeigt_eigene_ordner(self):
+        fach = {"regeln": {"folie": ["folie"], "uebung": [], "ausschluss": [],
+                           "eigene": [{"ordner": "Muster", "stichworte": ["muster"]}]}}
+        text = cfgmod.regeln_text(fach)
+        self.assertIn("Muster", text)
+        self.assertIn("muster", text)
+
 
 class CmdSortierenEinzelTest(unittest.TestCase):
     def setUp(self):

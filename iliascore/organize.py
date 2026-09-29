@@ -58,20 +58,41 @@ def build_kind(fach: dict) -> dict:
     }
 
 
+def eigener_ordner(ordner: str) -> str:
+    """Sichert einen selbst getippten Ordnernamen als einzelnes Pfadsegment.
+
+    Der Name kommt aus dem Freitextfeld des Nutzers. Ohne diese Bereinigung
+    wuerde "Muster/Archiv" stillschweigend zwei Ordner anlegen und ".." aus
+    dem Fachordner herausfallen. Deshalb: Trennzeichen und Traversal-Punkte
+    neutralisieren, Punktnamen ablehnen.
+    """
+    name = sanitize(ordner)
+    if name in (".", "..") or set(name) <= {"."}:
+        return "Eigener Ordner"
+    # fuehrende/trailing Sterne und Punkte sind auf dem Dateisystem harmlos,
+    # aber unsichtbar - deshalb abschneiden, damit der Ordner im Finder so
+    # heisst wie in der Regel.
+    return name.strip(". ") or "Eigener Ordner"
+
+
 def target_path(fach: dict, cdir: Path, folder_context: str, filename: str) -> Path:
     """Finales Ziel einer Datei innerhalb des Kurs-Ordners (ohne Datei anzufassen)."""
     text = f"{folder_context} {filename}".strip()
-    regeln = fach.get("regeln") or {}
-    cat = classify.classify(text, regeln)
+    regelen = fach.get("regeln") or {}
+    art, ordner = classify.entscheide(text, regelen)
+    if art == classify.ART_EIGEN and ordner:
+        # Eigene Ordner: flach ablegen, keine Wochen-Unterordner - "Woche 03"
+        # ist ein Konzept der Uebungen und passt hier nicht.
+        return cdir / eigener_ordner(ordner) / filename
     kind = build_kind(fach)
-    if cat == "uebung":
-        custom_kw = regeln.get("uebung") or []
+    if art == "uebung":
+        custom_kw = regelen.get("uebung") or []
         week = weekdetect.detect_week(text, custom_keywords=custom_kw)
         base = cdir / kind["uebung"]
         if week:
             return base / f"Woche {week:02d}" / filename
         return base / filename
-    return cdir / kind[cat] / filename
+    return cdir / kind.get(art, kind["sonstiges"]) / filename
 
 
 class Sorter:

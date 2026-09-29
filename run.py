@@ -1375,9 +1375,13 @@ def cmd_fach(args):
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
             return
+        eigene, ok = _parse_eigene_json(getattr(args, "eigene_json", None))
+        if not ok:
+            return
         cfgmod.set_regeln(
             cfg, f,
             folie=args.folie, uebung=args.uebung, ausschluss=args.ausschluss,
+            eigene=eigene,
         )
         cfgmod.save_config(cfg)
         print(f"[ok] Regeln für '{f['name']}':")
@@ -1448,9 +1452,13 @@ def cmd_fach(args):
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
             return
+        eigene, ok = _parse_eigene_json(getattr(args, "eigene_json", None))
+        if not ok:
+            return
         cfgmod.set_regeln(
             cfg, f,
             folie=args.folie, uebung=args.uebung, ausschluss=args.ausschluss,
+            eigene=eigene,
         )
         cfgmod.set_extraktion(cfg, f, args.woerter)
         days = {d: getattr(args, d) for d in cfgmod.WOCHENTAGE}
@@ -1543,6 +1551,29 @@ def _find_fach_arg(cfgmod, cfg, args):
     return f
 
 
+def _parse_eigene_json(roh):
+    """Liest --eigene-json ein. Rückgabe: (liste, ok).
+
+    None bedeutet: Argument wurde nicht übergeben -> bestehende Regeln
+    unverändert lassen. Kommt ein leeres Array, werden die eigenen Ordner
+    bewusst geleert (der Nutzer hat sie im UI entfernt).
+    """
+    if roh is None:
+        return None, True
+    if not str(roh).strip():
+        return [], True
+    try:
+        daten = json.loads(roh)
+    except json.JSONDecodeError as e:
+        print(f"[!] --eigene-json ist kein gültiges JSON: {e}")
+        return None, False
+    if not isinstance(daten, list):
+        print("[!] --eigene-json muss eine Liste sein, z.B. "
+              '\'[{"ordner": "Muster", "stichworte": ["muster"]}]\'')
+        return None, False
+    return daten, True
+
+
 def cmd_autosync(args):
     """Automatischen Sync verwalten (run) – One-Shot-CLI-Variante.
 
@@ -1596,7 +1627,6 @@ def _drop_ziel(fach: dict, cfg: dict, src: Path, ziel: str | None = None) -> dic
     """
     import iliascore.classify as classify
     import iliascore.organize as org
-    import iliascore.weekdetect as weekdetect
 
     cdir = org.course_dir(Path(os.path.expanduser(cfg["download_dir"])), fach)
     folder_context = ""
@@ -1606,19 +1636,32 @@ def _drop_ziel(fach: dict, cfg: dict, src: Path, ziel: str | None = None) -> dic
             folder_context = rel.parent.as_posix()
     except ValueError:
         pass
-    text = f"{folder_context} {src.name}".strip()
-    cat = classify.classify(text, fach.get("regeln") or {}) if ziel is None else ziel
-    kind = org.build_kind(fach)
+    if ziel is not None:
+        # Von Hand gesetztes Ziel: keine Regelauswertung, nur abbilden. Der
+        # übergebene Wert ist ein Kategorie-Key ("folie"/"uebung"/
+        # "sonstiges") - aufgelöst wird er über die Zielnamen des Faches, damit
+        # ein umbenannter Zielordner auch hier stimmt.
+        kind = org.build_kind(fach)
+        ordner = kind.get(ziel, kind["sonstiges"])
+        return {"kategorie": ziel, "ordner": ordner, "woche": None,
+                "pfad": str(cdir / ordner / src.name), "datei": src.name}
+
+    # Bewusst derselbe Aufruf wie beim echten Sortiervorgang. Vorher stand hier
+    # eine zweite, eigene Klassifizierung - die eigene Ordner ignoriierte und
+    # die Wochenerkennung ohne die fach-spezifischen Stichworte aufrief, also
+    # konnte die Vorschau vom tatsächlichen Ergebnis abweichen.
+    regelen = fach.get("regeln") or {}
+    art, ordner = classify.entscheide(f"{folder_context} {src.name}".strip(), regelen)
+    p = org.target_path(fach, cdir, folder_context, src.name)
+    # Die Wochennummer aus dem berechneten Pfad lesen ("Woche 05" -> 5), damit
+    # Anzeige und echtes Sortierergebnis zwangsläufig zusammenpassen.
     woche = None
-    if cat == "uebung":
-        base = cdir / kind["uebung"]
-        woche = weekdetect.detect_week(text)
-        if woche:
-            base = base / f"Woche {woche:02d}"
-        p = base / src.name
-    else:
-        p = cdir / kind[cat] / src.name
-    return {"kategorie": cat, "woche": woche, "pfad": str(p), "datei": src.name}
+    for teil in p.parts:
+        if teil.startswith("Woche ") and teil[6:].isdigit():
+            woche = int(teil[6:])
+            break
+    return {"kategorie": art, "ordner": ordner, "woche": woche,
+            "pfad": str(p), "datei": src.name}
 
 
 def _freier_pfad(dst: Path) -> Path:
@@ -2117,6 +2160,7 @@ def main():
     p_regeln.add_argument("--folie", help="Stichworte für Folien (kommagetrennt)")
     p_regeln.add_argument("--uebung", help="Stichworte für Übungen (kommagetrennt)")
     p_regeln.add_argument("--ausschluss", help="Stichworte zum Ausschließen (kommagetrennt)")
+    p_regeln.add_argument("--eigene-json", help='Selbst benannte Zielordner als JSON-Array, z.B. \'[{"ordner":"Muster","stichworte":["muster"]}]\'')
     p_plan = fsub.add_parser("set-plan", help="Sync-Zeitplan pro Fach setzen")
     p_plan.add_argument("--id", type=int, help="Fach per ID")
     p_plan.add_argument("--name", help="Fach per Name")
@@ -2148,6 +2192,7 @@ def main():
     p_all.add_argument("--uebung", help="Stichworte für Übungen (kommagetrennt)")
     p_all.add_argument("--ausschluss", help="Stichworte zum Ausschließen (kommagetrennt)")
     p_all.add_argument("--woerter", help="Worte, nach denen das Abgabedatum steht (kommagetrennt)")
+    p_all.add_argument("--eigene-json", help='Selbst benannte Zielordner als JSON-Array, z.B. \'[{"ordner":"Muster","stichworte":["muster"]}]\'')
     for day in ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]:
         p_all.add_argument(f"--{day}", help="Uhrzeit HH:MM (mehrere mit Komma, z.B. 08:00,18:00); leer = Tag entfernen, fehlend = unverändert")
 

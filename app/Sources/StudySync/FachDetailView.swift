@@ -14,6 +14,8 @@ final class FachEditiertState: ObservableObject {
     @Published var ausschlussWoerter: [String] = []
     @Published var abgabeWoerter: [String] = []
     @Published var plan: [String: [String]] = [:]
+    /// Selbst benannte Zielordner. Reihenfolge = Priorität, siehe Fach.EigeneRegel.
+    @Published var eigene: [Fach.EigeneRegel] = []
     /// True, solange der Nutzer ungespeicherte Änderungen in den Editierfeldern
     /// hat. Verhindert, dass `.onChange(of: fach)` (nach jedem runFach-reloadAll)
     /// die frischen Eingaben mit dem Stand von der Platte überschreibt, bevor der
@@ -27,6 +29,220 @@ final class FachEditiertState: ObservableObject {
     /// Erlaubt das Übernehmen von Modellwerten, ohne jedes Feld als "geändert"
     /// zu markieren (Schutz gegen Selbstauslösung der Feld-onChange-Handler).
     @Published var uebernehmeGerade = false
+}
+
+/// Editor für selbst benannte Zielordner (regeln.eigene).
+/// Jeder Eintrag hat einen Ordnernamen und eine Liste von Stichworten.
+/// Reihenfolge = Priorität (erster Treffer gewinnt).
+struct EigenenOrdnerEditor: View {
+    @Binding var eigene: [Fach.EigeneRegel]
+    let markiereDirty: () -> Void
+
+    @State private var offen = false
+    @State private var hovered = false
+    @State private var neuerOrdnername = ""
+    @State private var neueStichworte = ""
+
+    private var zusammenfassung: String {
+        if eigene.isEmpty { return "keine" }
+        return eigene.count == 1 ? "1 eigener Ordner" : "\(eigene.count) eigene Ordner"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    offen.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(offen ? Color.accentColor : Color.secondary)
+                        .frame(width: 16)
+
+                    Text("Eigene Zielordner")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+
+                    Spacer()
+
+                    LiquidGlassPill(text: zusammenfassung, tint: .accentColor, aktiv: offen)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(offen ? 90 : 0))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(hovered ? Color.primary.opacity(0.05) : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .animation(.easeInOut(duration: 0.15), value: hovered)
+            .help(offen ? "Eigene Ordner einklappen" : "Eigene Ordner bearbeiten")
+
+            if offen {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Eigene Ordner werden flach abgelegt (ohne Wochenunterordner). Der erste Treffer gewinnt. Reservierte Namen (Folien, Uebungen, Sonstiges, Altklausuren & Pruefungsmaterial) und Punkt-Namen werden ignoriert.")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+
+                    ForEach(eigene.indices, id: \.self) { idx in
+                        EigenenOrdnerZeile(
+                            ordnername: $eigene[idx].ordner,
+                            stichworte: $eigene[idx].stichworte,
+                            kannEntfernen: true,
+                            onEntfernen: {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                    eigene.remove(at: idx)
+                                }
+                                markiereDirty()
+                            }
+                        )
+                    }
+
+                    // Neu-Anlage
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.accentColor)
+
+                            TextField("Ordnername (z. B. Muster & Vorlagen)", text: $neuerOrdnername)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12, design: .rounded))
+
+                            if !neuerOrdnername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                TextField("Stichworte (kommagetrennt)", text: $neueStichworte)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12, design: .rounded))
+                                    .frame(maxWidth: 200)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+                        .frame(maxWidth: 340)
+
+                        if !neuerOrdnername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                           !neueStichworte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button("Hinzufügen") {
+                                let ordner = neuerOrdnername.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let woerter = neueStichworte.split(separator: ",")
+                                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                    .filter { !$0.isEmpty }
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                    eigene.append(Fach.EigeneRegel(ordner: ordner, stichworte: woerter))
+                                }
+                                markiereDirty()
+                                neuerOrdnername = ""
+                                neueStichworte = ""
+                            }
+                            .controlSize(.small)
+                            .padding(.leading, 8)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                }
+                .padding(.top, 2)
+                .padding(.bottom, 6)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
+/// Einzelne Zeile für einen eigenen Zielordner (Ordnername + Stichworte-Chips).
+struct EigenenOrdnerZeile: View {
+    @Binding var ordnername: String
+    @Binding var stichworte: [String]
+    let kannEntfernen: Bool
+    let onEntfernen: () -> Void
+
+    @State private var eingabe = ""
+
+    private func hinzufuegen() {
+        let w = eingabe.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !w.isEmpty && !stichworte.contains(w) {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                stichworte.append(w)
+            }
+        }
+        eingabe = ""
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+
+                TextField("Ordnername", text: $ordnername)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .rounded))
+
+                if kannEntfernen {
+                    Button(action: onEntfernen) {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.red.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Diesen eigenen Ordner entfernen")
+                }
+            }
+
+            // Stichworte als Chips
+            if !stichworte.isEmpty {
+                FlowLayout {
+                    ForEach(stichworte, id: \.self) { wort in
+                        Chip(text: wort) {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                stichworte.removeAll { $0 == wort }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Eingabezeile
+            HStack(spacing: 6) {
+                Image(systemName: "tag.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("Stichwort hinzufügen …", text: $eingabe)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .rounded))
+                    .onSubmit { hinzufuegen() }
+                if !eingabe.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: hinzufuegen) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+            .frame(maxWidth: 240)
+            .padding(.leading, 24)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
 }
 
 // MARK: - Fach-Tabs (Apple Native Tab-Navigation)
@@ -678,6 +894,9 @@ struct FachDetailView: View {
                         )
                         Divider().opacity(0.3).padding(.leading, 8)
 
+                        EigenenOrdnerEditor(eigene: $edit.eigene, markiereDirty: markiereDirty)
+                        Divider().opacity(0.3).padding(.leading, 8)
+
                         RegelChipsZeile(
                             icon: "calendar.badge.clock",
                             titel: "Abgabe- & Fristenerkennung",
@@ -922,6 +1141,7 @@ struct FachDetailView: View {
         edit.uebungWoerter = neuerFach.regeln.uebung
         edit.ausschlussWoerter = neuerFach.regeln.ausschluss
         edit.abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
+        edit.eigene = neuerFach.regeln.eigene
         edit.plan = neuerFach.plan
         edit.uebernehmeGerade = false
         edit.ungespeichert = false
@@ -935,6 +1155,15 @@ struct FachDetailView: View {
             "--ausschluss", edit.ausschlussWoerter.joined(separator: ", "),
             "--woerter", edit.abgabeWoerter.joined(separator: ", "),
         ]
+        // Eigene Ordner als JSON
+        if !edit.eigene.isEmpty {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.withoutEscapingSlashes]
+            if let data = try? encoder.encode(edit.eigene),
+               let json = String(data: data, encoding: .utf8) {
+                args += ["--eigene-json", json]
+            }
+        }
         for tag in WOCHENTAGE_KEYS {
             args += ["--\(tag)", (edit.plan[tag] ?? []).joined(separator: ", ")]
         }

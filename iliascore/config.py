@@ -23,6 +23,8 @@ import tempfile
 from copy import deepcopy
 from pathlib import Path
 
+from .organize import sanitize as org_sanitize
+
 HERE = Path(__file__).resolve().parent.parent
 CONFIG_FILE = HERE / "config.json"
 
@@ -41,7 +43,14 @@ DEFAULT_REGELN = {
     "folie": ["folie", "slide", "skript", "vorlesung", "kapitel"],
     "uebung": ["uebung", "übung", "blatt", "aufgabe", "exercise"],
     "ausschluss": [],
+    # Selbst benannte Zielordner: Liste von {"ordner": ..., "stichworte": [...]}.
+    "eigene": [],
 }
+
+# Namen, die bereits von den festen Zielordnern belegt sind. Ein eigener
+# Ordner darf das nicht doppeln, sonst ist nicht mehr erkennbar, welche
+# Regel gegriffen hat.
+RESERVIERTE_ORDNER = {"Folien", "Uebungen", "Sonstiges", "Altklausuren & Pruefungsmaterial"}
 DEFAULT_EXTRAKTION = {"suchbegriffe": ["Abgabe"]}
 
 
@@ -189,7 +198,47 @@ def set_pfad(cfg: dict, fach: dict, pfad: str | None) -> str | None:
     return fach.get("pfad")
 
 
-def set_regeln(cfg: dict, fach: dict, folie=None, uebung=None, ausschluss=None) -> dict:
+def normiere_eigene_ordner(eigene) -> list[dict]:
+    """Validiert die selbst benannten Zielordner einer Regel.
+
+    Der Ordnername kommt aus einem Freitextfeld. Deshalb wird er hier
+    einmalig bereinigt (Pfadtrennzeichen, Traversal) und geprüft:
+    - leerer Name, Punktnamen und reservierte Zielordner entfallen
+    - Namen doppeln nicht (Groß-/Kleinschreibung egal)
+    - Regeln ohne Stichworte oder ohne Ordner entfallen
+    Die Listenreihenfolge bleibt erhalten, weil der erste Treffer gewinnt.
+    """
+    if not isinstance(eigene, list):
+        return []
+    gut: list[dict] = []
+    gesehen: set[str] = set()
+    for eintrag in eigene:
+        if isinstance(eintrag, dict):
+            roh_name = eintrag.get("ordner")
+            roh_woerter = eintrag.get("stichworte")
+        else:
+            continue
+        name = str(roh_name or "").strip()
+        if not name:
+            continue
+        name = org_sanitize(name)
+        # Punkt-Namen sind nach dem Sanitizing nicht mehr sinnvoll: "..",
+        # versteckte Ordner oder eine erkennbar misslingende Eingabe.
+        if not name or name.startswith(".") or name in RESERVIERTE_ORDNER:
+            continue
+        schluessel = name.casefold()
+        if schluessel in gesehen:
+            continue
+        woerter = [str(w).strip() for w in (roh_woerter or []) if str(w or "").strip()]
+        if not woerter:
+            continue
+        gesehen.add(schluessel)
+        gut.append({"ordner": name, "stichworte": woerter})
+    return gut
+
+
+def set_regeln(cfg: dict, fach: dict, folie=None, uebung=None, ausschluss=None,
+               eigene=None) -> dict:
     r = fach.get("regeln")
     if not r or not isinstance(r, dict):
         r = deepcopy(DEFAULT_REGELN)
@@ -204,6 +253,12 @@ def set_regeln(cfg: dict, fach: dict, folie=None, uebung=None, ausschluss=None) 
         r["uebung"] = _split_words(uebung)
     if ausschluss is not None:
         r["ausschluss"] = _split_words(ausschluss)
+    # "eigene" erst ergänzen, wenn wirklich übergeben wurde - sonst würde ein
+    # Aufruf von set-regeln (nur Folie/Übung) die eigenen Ordner leeren.
+    if "eigene" not in r:
+        r["eigene"] = []
+    if eigene is not None:
+        r["eigene"] = normiere_eigene_ordner(eigene)
     return r
 
 
@@ -322,7 +377,14 @@ def regeln_text(fach: dict) -> str:
     folie = ", ".join(r.get("folie", [])) or "-"
     uebung = ", ".join(r.get("uebung", [])) or "-"
     aus = ", ".join(r.get("ausschluss", [])) or "-"
-    return f"Folie: {folie} | Übung: {uebung} | Ausschluss: {aus}"
+    teile = [f"Folie: {folie} | Übung: {uebung} | Ausschluss: {aus}"]
+    eigene = r.get("eigene") or []
+    for e in eigene:
+        if isinstance(e, dict):
+            ordner = str(e.get("ordner") or "-")
+            w = ", ".join(e.get("stichworte") or []) or "-"
+            teile.append(f"Eigener Ordner: {ordner} → {w}")
+    return " | ".join(teile)
 
 
 def plan_text(fach: dict) -> str:

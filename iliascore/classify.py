@@ -1,7 +1,8 @@
 """Klassifizierung von Dateien anhand von Stichwortregeln.
 
 Eingabe: Dateiname + aktueller ILIAS-Ordnerpfad und die Regeln eines Faches.
-Ausgabe: Kategorie "folie", "uebung" oder "sonstiges".
+Ausgabe: Kategorie "folie", "uebung" oder "sonstiges" - bzw. ueber
+entscheide() zusaetzlich ein selbst benannter Zielordner ("eigen").
 """
 from __future__ import annotations
 
@@ -35,3 +36,58 @@ def classify(text: str, regeln: dict) -> str:
     if matches_any(text, regeln.get("folie") or []):
         return "folie"
     return "sonstiges"
+
+
+ART_UEBUNG = "uebung"
+ART_FOLIE = "folie"
+ART_SONSTIGES = "sonstiges"
+ART_EIGEN = "eigen"
+
+
+def eigene_regeln(regeln: dict) -> list[dict]:
+    """Die eigenen Ordnerregeln in nutzbarer Form.
+
+    Robust gegen Handarbeit in config.json: falscher Typ, fehlende Schluessel
+    und leere Eintraege werden uebersprungen statt die Klassifizierung
+    abzubrechen.
+    """
+    roh = regeln.get("eigene")
+    if not isinstance(roh, list):
+        return []
+    gut: list[dict] = []
+    for eintrag in roh:
+        if not isinstance(eintrag, dict):
+            continue
+        ordner = str(eintrag.get("ordner") or "").strip()
+        woerter = eintrag.get("stichworte")
+        if not ordner or not isinstance(woerter, list):
+            continue
+        sauber = [str(w).strip() for w in woerter if str(w or "").strip()]
+        if not sauber:
+            continue
+        gut.append({"ordner": ordner, "stichworte": sauber})
+    return gut
+
+
+def entscheide(text: str, regeln: dict) -> tuple[str, str | None]:
+    """Ziel einer Datei bestimmen: (art, ordnername).
+
+    Reihenfolge - bewusst gewaehlt, weil eine eigene Ordnerregel den
+    Sonderfall der Quelle beschreibt und deshalb nicht an den allgemeinen
+    Stichworten haengenbleiben darf:
+
+    1. Ausschluss  -> immer "sonstiges" (der Nutzer hat es ausgeschlossen)
+    2. eigene Ordner, in Listenreihenfolge (der erste Treffer gewinnt)
+    3. Uebung, dann Folie, dann Sonstiges (die klassische Kette)
+
+    Bei art == "eigen" ist der zweite Wert der selbst gewaehlte Ordnername,
+    sonst None. Der Name wird hier bewusst nicht entschaerft: die Bereinigung
+    passiert einmalig beim Speichern (config.set_regeln) und noch einmal bei
+    der Pfadbildung (organize.sanitize).
+    """
+    if matches_any(text, regeln.get("ausschluss") or []):
+        return ART_SONSTIGES, None
+    for regel in eigene_regeln(regeln):
+        if matches_any(text, regel["stichworte"]):
+            return ART_EIGEN, regel["ordner"]
+    return classify(text, regeln), None
