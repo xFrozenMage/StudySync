@@ -6,6 +6,9 @@ struct FachListeView: View {
     @State private var showHinzufuegen = false
     @State private var fachContextMenu: Fach?
     @State private var zeigeEntfernenDialog = false
+    @State private var umbenennenZiel: Fach?
+    @State private var umbenennText: String = ""
+    @State private var zeigeUmbenennenDialog = false
     @State private var vorlageFeedback: String?
     @StateObject private var faecherStore = KartenFaecherStore()
     private static let dashboardID = "__dashboard__"
@@ -13,6 +16,12 @@ struct FachListeView: View {
     private var ausgewaehlt: Fach? {
         guard let selection, selection != Self.dashboardID, let id = Int(selection) else { return nil }
         return faecher.first { $0.id == id }
+    }
+
+    private func umbenennenDurchfuehren() {
+        guard let fach = umbenennenZiel else { return }
+        model.benenneFachUm(id: fach.id, neuerName: umbenennText)
+        umbenennenZiel = nil
     }
 
     private var faecher: [Fach] { model.faecher.sorted { $0.name < $1.name } }
@@ -40,6 +49,14 @@ struct FachListeView: View {
                             )
                             .tag(fach.id.description)
                             .contextMenu {
+                                Button {
+                                    umbenennenZiel = fach
+                                    umbenennText = fach.name
+                                    zeigeUmbenennenDialog = true
+                                } label: {
+                                    Label("Umbenennen…", systemImage: "pencil")
+                                }
+                                Divider()
                                 Button {
                                     model.oeffneImFinder(fach: fach)
                                 } label: {
@@ -111,6 +128,22 @@ struct FachListeView: View {
         .coordinateSpace(name: TimelineKoordinaten.fenster)
         .sheet(isPresented: $showHinzufuegen) {
             FachHinzufuegenView()
+        }
+        .alert("Fach umbenennen", isPresented: $zeigeUmbenennenDialog) {
+            TextField("Neuer Name", text: $umbenennText)
+            Button("Umbenennen") { umbenennenDurchfuehren() }
+                .keyboardShortcut(.defaultAction)
+                .disabled(umbenennText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Abbrechen", role: .cancel) { umbenennenZiel = nil }
+                .keyboardShortcut(.cancelAction)
+        } message: {
+            // Der Name ist auch der Ordnername – deshalb wird der Ordner
+            // mitverschoben, damit die bisherigen Dateien nicht zurückbleiben.
+            if umbenennenZiel?.pfad != nil {
+                Text("Dein eigener Zielordner bleibt unverändert.")
+            } else {
+                Text("Der Download-Ordner wird mitbenannt, damit die vorhandenen Dateien nicht zurückbleiben.")
+            }
         }
         .confirmationDialog(
             "\u{201E}\(fachContextMenu?.name ?? "")\u{201C} wirklich entfernen?",

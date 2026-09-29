@@ -394,10 +394,30 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func addFach(quelle: String, name: String, link: String) {
+    /// Legt ein Fach über die Quellen-Registry an.
+    ///
+    /// Nur noch dieser eine Aufruf: Name, Link und Zusatzfelder kommen aus dem
+    /// Formular, das die Quelle selbst beschrieben hat. Eine neue Quelle
+    /// braucht hier keine Änderung mehr.
+    /// - Parameter kursId: bei Quellen mit Kursliste die echte Kurs-ID. Nötig,
+    ///   sobald der Name frei wählbar ist: run.py löst `--kurs` sonst über den
+    ///   Namen auf, und der ist jetzt einer, den ILIAS nie gesehen hat.
+    func addFach(quelle: QuellenEintrag, name: String, link: String?,
+                 felder: [String: String] = [:], kursId: Int? = nil) {
         Task {
             do {
-                try await engine.runAsync(["fach", "add", "--quelle", quelle, "--link", link, "--name", name]) { _ in }
+                var args = ["fach", "add", "--quelle", quelle.quelle, "--name", name]
+                if let link, !link.isEmpty {
+                    args += ["--link", link]
+                }
+                if quelle.hatKursliste {
+                    args += ["--kurs", kursId.map(String.init) ?? name]
+                }
+                for (schluessel, wert) in felder.sorted(by: { $0.key < $1.key })
+                where !wert.isEmpty {
+                    args += ["--feld", "\(schluessel)=\(wert)"]
+                }
+                try await engine.runAsync(args) { _ in }
                 reloadAll()
             } catch {
                 errorMessage = error.localizedDescription
@@ -405,15 +425,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func addFachDaphne(name: String, link: String) {
-        Task {
-            do {
-                try await engine.runAsync(["fach", "add", "--quelle", "daphne", "--link", link, "--name", name]) { _ in }
-                reloadAll()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
+    /// Benennt ein Fach um. Der Name ist zugleich Ordnername, deshalb wandert
+    /// der Download-Ordner im Backend mit (siehe `run.py fach umbenennen`).
+    /// `id` ist stabil, Regeln und Abgaben bleiben unangetastet.
+    func benenneFachUm(id: Int, neuerName: String) {
+        let name = neuerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        runFach(["fach", "umbenennen", "--id", "\(id)", "--neuer-name", name])
     }
 
     func runFach(_ arguments: [String], completion: (() -> Void)? = nil) {

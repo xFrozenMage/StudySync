@@ -104,3 +104,21 @@ Direkt aus der App deine fertigen Übungsblätter einreichen – ohne lästiges 
 2. **Anmeldung einrichten:** Klicke auf das Zahnrad (Einstellungen) → Reiter **„Anmeldungen“** und trage dort deine RZ-Benutzerdaten (z. B. `ab123`) ein – getrennt pro Quelle, also auch für DaphneTF, falls du dort geschützte Dateien brauchst. Die Passwörter werden sicher in deinem Apple-Schlüsselbund gespeichert.
 3. **Fächer hinzufügen:** Klicke unten in der Seitenleiste auf **„Fach hinzufügen“**. Wähle deine Kurse aus der Liste deiner belegten ILIAS-Veranstaltungen oder füge Daphne-/Web-Links hinzu.
 4. **Fertig!** StudySync synchronisiert ab jetzt deine Unterlagen automatisch.
+
+### ✏️ Namen anpassen
+
+Die Namen aus ILIAS sind lang und maschinell (`Mathematik II für Studierende der
+Informatik - Vorlesung | SoSe 26`). Du kannst sie auf einen Namen kürzen, mit dem
+du selbst arbeitest — an drei Stellen:
+
+* **Beim Anlegen:** Nach „Hinzufügen“ bei ILIAS-Kursen kommt ein Dialog mit dem
+  vorbelegten Namen, den du frei überschreiben kannst.
+* **Rechtsklick in der Seitenleiste** auf das Fach → **„Umbenennen…“**
+* **Doppelklick auf die Überschrift** oben in der Fachansicht
+
+> **Achtung:** Der Name ist auch der Ordnername. Beim Umbenennen wandert der
+> Download-Ordner mit, damit die bereits geladenen Dateien nicht zurückbleiben.
+> Ist der Zielordner schon vergeben oder hast du im Fach selbst einen eigenen
+> gewählt, bleibt der Ordner stehen — StudySync sagt dir dann, wo er geblieben ist.
+---
+

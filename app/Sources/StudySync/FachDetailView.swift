@@ -74,15 +74,20 @@ struct FachDetailView: View {
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
     @State private var cacheUpdateTrigger = UUID()
     @State private var idKopiert = false
+    // Doppelklick auf die Überschrift benennt das Fach um.
+    @State private var nameWirdBearbeitet = false
+    @State private var neuerName: String = ""
+    @FocusState private var nameFeldFokus: Bool
 
     // MARK: Berechnete Werte
 
     private var verfuegbareTabs: [FachTab] {
-        if fach.quelle == "ilias" {
-            return [.uebersicht, .dateien, .abgaben, .altklausuren, .regeln]
-        } else {
-            return [.uebersicht, .dateien, .altklausuren, .regeln]
-        }
+        // Welche Tabs es gibt, entscheidet die Quelle selbst (Fähigkeiten aus
+        // dem Plugin) – nicht eine Liste fester Kennungen hier im Code.
+        var tabs: [FachTab] = [.uebersicht, .dateien]
+        if model.kannAbgabe(fuer: fach) { tabs.append(.abgaben) }
+        tabs += [.altklausuren, .regeln]
+        return tabs
     }
 
     private var dateienAnzahl: Int {
@@ -93,7 +98,7 @@ struct FachDetailView: View {
 
     private var offeneAbgaben: [IliasAssignmentEntry] {
         _ = cacheUpdateTrigger
-        guard fach.quelle == "ilias",
+        guard model.kannAbgabe(fuer: fach),
               let daten = model.gecachteIliasAbgaben(fuer: fach) else { return [] }
         return daten.assignments.filter { $0.isOpen && !$0.isAbgegeben }
     }
@@ -186,15 +191,55 @@ struct FachDetailView: View {
         }
     }
 
+    // MARK: - Umbenennen über die Überschrift
+
+    private func nameBearbeitungStarten() {
+        neuerName = fach.name
+        nameWirdBearbeitet = true
+        // Erst nach dem Aufbau des Feldes fokussieren, sonst hängt der Cursor
+        // in einem noch nicht existierenden TextField fest.
+        DispatchQueue.main.async { nameFeldFokus = true }
+    }
+
+    private func nameBearbeitungAbbrechen() {
+        nameWirdBearbeitet = false
+        neuerName = fach.name
+    }
+
+    private func umbenennenUebernehmen() {
+        let name = neuerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        defer { nameBearbeitungAbbrechen() }
+        // Unverändert ist kein Fehler, aber auch kein Grund für einen Aufruf:
+        // der würde den Ordner unnötig anfassen.
+        guard !name.isEmpty, name != fach.name else { return }
+        model.benenneFachUm(id: fach.id, neuerName: name)
+    }
+
     // MARK: - 1. Kopfbereich (Apple Native Hero Header)
 
     private var kopfBereich: some View {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(fach.name)
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .lineLimit(1)
+                    // Klick auf den Namen benennt um – wie in Finder/Notizen.
+                    if nameWirdBearbeitet {
+                        TextField("Name", text: $neuerName)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .frame(maxWidth: 420)
+                            .focused($nameFeldFokus)
+                            .onSubmit { umbenennenUebernehmen() }
+                            .onExitCommand { nameBearbeitungAbbrechen() }
+                    } else {
+                        Text(fach.name)
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 420, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { nameBearbeitungStarten() }
+                            .help("Doppelklicken zum Umbenennen – auch im Rechtsklick-Menü der Seitenleiste. Der Download-Ordner wandert mit.")
+                    }
 
                     if idKopiert {
                         HStack(spacing: 4) {
@@ -262,9 +307,7 @@ struct FachDetailView: View {
     /// Zulässige Browserseite des Faches (Daphne/Website/ILIAS) – Quelle des
     /// Hinweistexts im Kopf und des Menüeintrags.
     private var browserURL: URL? {
-        guard fach.quelle == "web" || fach.quelle == "html"
-                || fach.quelle == "daphne" || fach.quelle == "ilias",
-              let link = fach.link, !link.isEmpty else { return nil }
+        guard let link = fach.link, !link.isEmpty else { return nil }
         return URL(string: link)
     }
 
@@ -338,56 +381,22 @@ struct FachDetailView: View {
         }
     }
 
+    /// Badge mit Name und Symbol der Quelle – kommt aus dem Quellen-Plugin,
+    /// damit eine neu ergänzte Quelle ohne App-Update korrekt beschriftet ist.
     private var quelleBadge: some View {
         Group {
-            if fach.quelle == "daphne" {
+            if let eintrag = model.quelle(fuer: fach) {
                 HStack(spacing: 4) {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    Image(systemName: eintrag.symbol)
                         .font(.system(size: 9, weight: .bold))
-                    Text("DaphneTF")
+                    Text(eintrag.label)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                 }
-                .foregroundStyle(.purple)
+                .foregroundStyle(Quellen.farbe(eintrag.farbe))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
-                .background(Color.purple.opacity(0.12), in: Capsule())
-                .overlay(Capsule().stroke(Color.purple.opacity(0.25), lineWidth: 0.5))
-            } else if fach.quelle == "web" {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.down.doc")
-                        .font(.system(size: 9, weight: .bold))
-                    Text("Nextcloud")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                }
-                .foregroundStyle(.teal)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Color.teal.opacity(0.12), in: Capsule())
-                .overlay(Capsule().stroke(Color.teal.opacity(0.25), lineWidth: 0.5))
-            } else if fach.quelle == "html" {
-                HStack(spacing: 4) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 9, weight: .bold))
-                    Text("Website")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                }
-                .foregroundStyle(.teal)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Color.teal.opacity(0.12), in: Capsule())
-                .overlay(Capsule().stroke(Color.teal.opacity(0.25), lineWidth: 0.5))
-            } else if fach.quelle == "ilias" {
-                HStack(spacing: 4) {
-                    Image(systemName: "books.vertical.fill")
-                        .font(.system(size: 9, weight: .bold))
-                    Text("ILIAS")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                }
-                .foregroundStyle(.blue)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Color.blue.opacity(0.12), in: Capsule())
-                .overlay(Capsule().stroke(Color.blue.opacity(0.25), lineWidth: 0.5))
+                .background(Quellen.farbe(eintrag.farbe).opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(Quellen.farbe(eintrag.farbe).opacity(0.25), lineWidth: 0.5))
             }
         }
     }
@@ -450,7 +459,7 @@ struct FachDetailView: View {
                 // 3 Liquid Glass Metric-Kacheln
                 HStack(spacing: 12) {
                     // Kachel 1: Abgabe-Status
-                    if fach.quelle == "ilias" {
+                    if model.kannAbgabe(fuer: fach) {
                         QuickMetricCard(
                             icon: "tray.and.arrow.up.fill",
                             iconColor: offeneAbgaben.isEmpty ? .green : .orange,

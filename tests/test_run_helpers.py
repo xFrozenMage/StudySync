@@ -242,3 +242,131 @@ class CmdSortierenEinzelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class UmbenennenTest(unittest.TestCase):
+    """`fach umbenennen` ändert nur die Beschriftung - aber der Name ist zugleich
+    Ordnername, deshalb muss der Ordner mitwandern, sonst läge der neue Sync
+    in einem leeren Ordner und die alten Dateien blieben zurück."""
+
+    def _cfg(self, dl: Path, name: str, **extra) -> dict:
+        fach = {"id": 1, "name": name, "quelle": "ilias"}
+        fach.update(extra)
+        return {"download_dir": str(dl), "fach": [fach]}
+
+    def setUp(self):
+        # cfgmod.save_config() schreibt in die ECHTE config.json – ohne dieses
+        # Umleiten hat der Testlauf die Konfiguration des Nutzers zerstört
+        # (config.json ist in .gitignore, `git status` sagt dazu nichts).
+        self.orig_save = cfgmod.save_config
+        self.geschrieben = []
+        cfgmod.save_config = lambda cfg: self.geschrieben.append(json.loads(json.dumps(cfg)))
+
+    def tearDown(self):
+        cfgmod.save_config = self.orig_save
+
+    def _aufrufen(self, cfg, neuer_name, **kwargs):
+        args = argparse.Namespace(id=1, name=None, neuer_name=neuer_name, **kwargs)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run._umbenenne_fach(cfgmod, cfg, args)
+        return buf.getvalue()
+
+    def test_umbenennen_bewegt_den_ordner_mit(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = dl / "Altes Fach"
+            alt.mkdir()
+            (alt / "Folien.pdf").write_text("x")
+            cfg = self._cfg(dl, "Altes Fach")
+
+            ausgabe = self._aufrufen(cfg, "Mathe II")
+
+            self.assertEqual(cfg["fach"][0]["name"], "Mathe II")
+            self.assertTrue((dl / "Mathe II" / "Folien.pdf").exists())
+            self.assertFalse(alt.exists())
+            self.assertIn("mitverschoben", ausgabe)
+
+    def test_umbenennen_verschiebt_nicht_wenn_ziel_vorhanden(self):
+        """Ein schon existierender Zielordner würde überschrieben - lieber
+        stehen lassen und sagen, wo er geblieben ist."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            (dl / "Altes Fach").mkdir()
+            (dl / "Mathe II").mkdir()
+            (dl / "Mathe II" / "wichtig.pdf").write_text("nicht verlieren")
+            cfg = self._cfg(dl, "Altes Fach")
+
+            ausgabe = self._aufrufen(cfg, "Mathe II")
+
+            self.assertEqual(cfg["fach"][0]["name"], "Mathe II")
+            self.assertTrue((dl / "Altes Fach").exists(), "alter Ordner muss bleiben")
+            self.assertTrue((dl / "Mathe II" / "wichtig.pdf").exists())
+            self.assertIn("existiert schon", ausgabe)
+
+    def test_eigener_zielordner_bleibt_stehen(self):
+        """Wer sich einen Zielordner ausgesucht hat, will ihn nicht verschoben
+        haben - der ist Absicht, nicht Folge des Namens."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            eigen = dl / "Mein Kram"
+            eigen.mkdir()
+            (eigen / "x.pdf").write_text("x")
+            (dl / "Fachname").mkdir()
+            (dl / "Fachname" / "y.pdf").write_text("y")
+            cfg = self._cfg(dl, "Fachname", pfad=str(eigen))
+
+            ausgabe = self._aufrufen(cfg, "Kurzname")
+
+            self.assertEqual(cfg["fach"][0]["name"], "Kurzname")
+            self.assertTrue((dl / "Fachname" / "y.pdf").exists(), "Standardordner bleibt")
+            self.assertTrue((eigen / "x.pdf").exists())
+            self.assertIn("Eigener Zielordner bleibt", ausgabe)
+
+    def test_unzulaessige_zeichen_wird_abgelehnt(self):
+        """Ein '/' im Namen würde den Ordner an anderer Stelle anlegen - das
+        darf nicht still passieren."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            (dl / "Fach").mkdir()
+            cfg = self._cfg(dl, "Fach")
+
+            ausgabe = self._aufrufen(cfg, "Teil/Teil")
+
+            self.assertEqual(cfg["fach"][0]["name"], "Fach", "Name muss unverändert bleiben")
+            self.assertIn("Unzulässige Zeichen", ausgabe)
+
+    def test_zielpfade_folgen_dem_neuen_namen(self):
+        """'ziel.folie' kann den Fachnamen enthalten - bliebe er stehen,
+        entstünden später Ordner wie Folien/<alter Name>/."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            cfg = self._cfg(dl, "Altes Fach",
+                            ziel={"folie": "Folien/Altes Fach", "uebung": "Uebungen"})
+
+            self._aufrufen(cfg, "Mathe II")
+
+            ziel = cfg["fach"][0]["ziel"]
+            self.assertEqual(ziel["folie"], "Folien/Mathe II")
+            self.assertEqual(ziel["uebung"], "Uebungen", "fremder Wert bleibt unberührt")
+
+    def test_gleicher_name_ist_noop(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            (dl / "Fach").mkdir()
+            cfg = self._cfg(dl, "Fach")
+
+            ausgabe = self._aufrufen(cfg, "Fach")
+
+            self.assertIn("bereits so benannt", ausgabe)
+            self.assertTrue((dl / "Fach").exists())
+
+    def test_leerer_name_wird_abgelehnt(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            (dl / "Fach").mkdir()
+            cfg = self._cfg(dl, "Fach")
+
+            ausgabe = self._aufrufen(cfg, "   ")
+
+            self.assertEqual(cfg["fach"][0]["name"], "Fach")
+            self.assertIn("darf nicht leer sein", ausgabe)

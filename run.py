@@ -1389,6 +1389,9 @@ def cmd_fach(args):
         else:
             print(f"[ok] Zielordner für '{f['name']}' zurückgesetzt (Standard: downloads/<Fachname>).")
 
+    elif args.fach_cmd == "umbenennen":
+        _umbenenne_fach(cfgmod, cfg, args)
+
     elif args.fach_cmd == "set-vorlage":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
@@ -1430,6 +1433,77 @@ def cmd_fach(args):
         print("     ", cfgmod.regeln_text(f))
         print(f"       Abgabe-Stichworte: {cfgmod.extraktion_text(f)}")
         print(f"       Plan: {cfgmod.plan_text(f) or 'kein Plan'}")
+
+
+def _umbenenne_fach(cfgmod, cfg, args):
+    """Benennt ein Fach um und nimmt den Download-Ordner mit.
+
+    Der Name ist zugleich Ordnername (Standard: downloads/<Fachname>), also
+    wandert der Ordner mit - sonst läge der neue Sync in einem leeren Ordner
+    und die bisherigen Dateien blieben zurück. Fach-ID, Regeln und Abgaben
+    bleiben unangetastet, es ist nur die Beschriftung.
+    """
+    f = _find_fach_arg(cfgmod, cfg, args)
+    if f is None:
+        return
+    neuer_name = (args.neuer_name or "").strip()
+    if not neuer_name:
+        print("[!] Der neue Name darf nicht leer sein.")
+        return
+    alter_name = f.get("name", "")
+
+    # Ungültige Ordnernamen (Schrägstriche) würden einen neuen Ordner an
+    # unerwarteter Stelle anlegen - sanitize() macht daraus "_", wie beim Sync.
+    from iliascore.organize import sanitize
+    if sanitize(neuer_name) != neuer_name:
+        print(f"[!] Unzulässige Zeichen im Namen - StudySync würde daraus "
+              f"„{sanitize(neuer_name)}“ machen. Bitte z. B. statt „/“ einen "
+              f"Strich verwenden.")
+        return
+
+    if neuer_name == alter_name:
+        print(f"[ok] '{alter_name}' ist bereits so benannt.")
+        return
+
+    # Nur mitnehmen, was wirklich im Standardordner lag. Ein selbst gewählter
+    # Zielordner (fach['pfad']) gehört dem Nutzer und bleibt, wo er ist.
+    ordner_verschoben = None
+    if not f.get("pfad"):
+        ziel_root = Path(os.path.expanduser(cfg.get("download_dir", str(HERE / "downloads"))))
+        alt_dir = ziel_root / sanitize(alter_name)
+        neu_dir = ziel_root / neuer_name
+        if alt_dir.is_dir() and alt_dir != neu_dir:
+            if neu_dir.exists():
+                print(f"[!] Der Ordner „{neu_dir.name}“ existiert schon - "
+                      f"der alte Ordner „{alt_dir.name}“ bleibt deshalb, wo er "
+                      f"ist, und wird nicht verschoben.")
+            else:
+                try:
+                    alt_dir.rename(neu_dir)
+                    ordner_verschoben = (alt_dir.name, neu_dir.name)
+                except OSError as e:
+                    print(f"[!] Ordner konnte nicht verschoben werden ({e}) - "
+                          f"der Name wird geändert, der Ordner bleibt unter "
+                          f"„{alt_dir.name}“.")
+
+    f["name"] = neuer_name
+    # 'ziel'-Pfade enthalten den alten Namen; ohne sie landeten Unterordner
+    # später doppelt (Folien/<neuer Name>/...).
+    ziel = f.get("ziel")
+    if isinstance(ziel, dict):
+        for key in ("folie", "uebung"):
+            wert = ziel.get(key)
+            if isinstance(wert, str) and alter_name and alter_name in wert:
+                ziel[key] = wert.replace(alter_name, neuer_name)
+    cfgmod.save_config(cfg)
+
+    print(f"[ok] '{alter_name}' umbenannt in '{neuer_name}'.")
+    if ordner_verschoben:
+        print(f"     Ordner mitverschoben: {ordner_verschoben[0]} → {ordner_verschoben[1]}")
+    elif not f.get("pfad"):
+        print(f"     Zielordner: downloads/{neuer_name}")
+    if f.get("pfad"):
+        print(f"     Eigener Zielordner bleibt: {f['pfad']}")
 
 
 def _find_fach_arg(cfgmod, cfg, args):
