@@ -343,10 +343,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func addFachWeb(name: String, link: String) {
+    func addFach(quelle: String, name: String, link: String) {
         Task {
             do {
-                try await engine.runAsync(["fach", "add", "--quelle", "web", "--link", link, "--name", name]) { _ in }
+                try await engine.runAsync(["fach", "add", "--quelle", quelle, "--link", link, "--name", name]) { _ in }
                 reloadAll()
             } catch {
                 errorMessage = error.localizedDescription

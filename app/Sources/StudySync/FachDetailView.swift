@@ -352,7 +352,19 @@ struct FachDetailView: View {
                 .padding(.vertical, 2.5)
                 .background(Color.purple.opacity(0.12), in: Capsule())
                 .overlay(Capsule().stroke(Color.purple.opacity(0.25), lineWidth: 0.5))
-            } else if fach.quelle == "web" || fach.quelle == "html" {
+            } else if fach.quelle == "web" {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down.doc")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("Nextcloud")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.teal)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.teal.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(Color.teal.opacity(0.25), lineWidth: 0.5))
+            } else if fach.quelle == "html" {
                 HStack(spacing: 4) {
                     Image(systemName: "globe")
                         .font(.system(size: 9, weight: .bold))

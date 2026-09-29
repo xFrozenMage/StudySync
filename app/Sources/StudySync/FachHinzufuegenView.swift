@@ -30,7 +30,14 @@ struct FachHinzufuegenView: View {
             Picker("Quelle", selection: $modus) {
                 Text("ILIAS").tag(0)
                 Text("DaphneTF").tag(1)
-                Text("Website").tag(2)
+                Text("Nextcloud").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
+
+            Picker("Quelle", selection: $modus) {
+                Text("Website").tag(3)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -107,8 +114,8 @@ struct FachHinzufuegenView: View {
                             .padding(.top, 2)
                     }
                     .frame(height: 230, alignment: .top)
-                } else {
-                    // Allgemeine Website / Nextcloud
+                } else if modus == 2 {
+                    // Nextcloud (öffentlicher Share)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Name des Fachs")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -121,7 +128,38 @@ struct FachHinzufuegenView: View {
                             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
 
-                        Text("Website-Link (mit PDF-Dateien oder Nextcloud)")
+                        Text("Nextcloud-Link")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                        TextField("https://nextcloud.uni-freiburg.de/s/<token>", text: $webLink)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13, design: .rounded))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+
+                        Text("Lädt alle Dateien eines öffentlichen Nextcloud-Share herunter. Regeln, Abgabe-Erkennung & Sync funktionieren wie gewohnt.")
+                            .font(.system(size: 11, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
+                    .frame(height: 230, alignment: .top)
+                } else {
+                    // Allgemeine Website mit PDF-Dateien
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Name des Fachs")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                        TextField("z. B. Algorithmen & Datenstrukturen", text: $webName)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13, design: .rounded))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+
+                        Text("Website-Link (mit PDF-Dateien)")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                             .foregroundStyle(.secondary)
                         TextField("https://vorlesung.uni.de/material", text: $webLink)
@@ -182,8 +220,13 @@ struct FachHinzufuegenView: View {
                         if vorlageAnwenden {
                             model.runFach(["fach", "vorlage-anwenden", "--name", daphneName])
                         }
+                    } else if modus == 2 {
+                        model.addFach(quelle: "web", name: webName, link: webLink)
+                        if vorlageAnwenden {
+                            model.runFach(["fach", "vorlage-anwenden", "--name", webName])
+                        }
                     } else {
-                        model.addFachWeb(name: webName, link: webLink)
+                        model.addFach(quelle: "html", name: webName, link: webLink)
                         if vorlageAnwenden {
                             model.runFach(["fach", "vorlage-anwenden", "--name", webName])
                         }
@@ -196,7 +239,7 @@ struct FachHinzufuegenView: View {
             }
         }
         .padding(20)
-        .frame(width: 540, height: 430)
+        .frame(width: 540, height: 470)
     }
 
     private var istHinzufuegenDeaktiviert: Bool {

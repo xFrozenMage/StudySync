@@ -27,3 +27,6 @@ AppIcon.icns
 # App-Log & macOS
 .abgaben_log.txt
 .DS_Store
+
+# Swift Build-Artefakte
+.build/
