@@ -32,22 +32,25 @@ SAMPLE_SUBMISSIONS_HTML = """
     <thead><tr><th>Semester</th><th>Type</th><th>Course</th><th>Lecturer</th></tr></thead>
     <tbody>
       <tr onclick="window.location.href = '/submission/2756/';">
-        <td>SoSe 2022</td>
+        <th scope="row">SoSe 2022</th>
         <td>Exam</td>
         <td>Algorithmentheorie</td>
         <td>Prof. Dr. F. Kuhn</td>
+        <td>3</td>
       </tr>
       <tr onclick="window.location.href = '/submission/2252/';">
-        <td>WiSe 2021/22</td>
+        <th scope="row">WiSe 2021/22</th>
         <td>Summary</td>
         <td>Algorithmentheorie</td>
         <td>Prof. Dr. F. Kuhn</td>
+        <td>1</td>
       </tr>
       <tr onclick="window.location.href = '/submission/2253/';">
-        <td>SoSe 2020</td>
+        <th scope="row">SoSe 2020</th>
         <td>Protocol (of oral exam)</td>
         <td>Algorithmentheorie</td>
         <td>Prof. Dr. F. Kuhn</td>
+        <td>0</td>
       </tr>
     </tbody>
   </table>
@@ -313,3 +316,105 @@ def test_download_all_for_course(tmp_path):
             assert expected_exam.exists()
             assert expected_summary.exists()
             assert expected_exam.read_bytes() == b"%PDF-1.4 Fake PDF Content"
+
+
+# --- Serverfreundliches Abrufen --------------------------------------------
+
+class _FakeResp:
+    def __init__(self, body=b"<html></html>", status=200, url="https://db.fachschaft.tf/x"):
+        self._body = body
+        self.status = status
+        self._url = url
+        self.headers = {}
+
+    def read(self):
+        return self._body
+
+    def geturl(self):
+        return self._url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _sle_session():
+    s = FachschaftDBSession(session_file=Path(os.devnull))
+    return s
+
+
+def test_fetch_haelt_mindestabstand_zwischen_requests():
+    """Zwei aufeinanderfolgende GETs duerfen nicht ohne Pause abfeuern."""
+    s = _sle_session()
+    with patch.object(s, "_opener") as op:
+        op.open.return_value = _FakeResp()
+        with patch("iliascore.fachschaft_db.time.sleep") as schlaf:
+            # Erster Request: _letzter_request_ts ist 0 -> kein Warten nötig
+            s.fetch("https://db.fachschaft.tf/a")
+            # Zweiter Request: muss warten
+            s.fetch("https://db.fachschaft.tf/b")
+
+    assert schlaf.called
+    # Der erste Aufruf darf nicht der gewartete sein (kein Vorlauf vorhanden)
+    assert schlaf.call_count >= 1
+
+
+def test_fetch_wiederholt_503_mit_backoff():
+    s = _sle_session()
+    fehler = __import__("urllib.error", fromlist=["error"]).HTTPError(
+        "u", 503, "Busy", {}, None
+    )
+    with patch.object(s, "_opener") as op:
+        op.open.side_effect = [fehler, _FakeResp()]
+        with patch("iliascore.fachschaft_db.time.sleep") as schlaf:
+            status, _url, _html = s.fetch("https://db.fachschaft.tf/a")
+
+    assert status == 200
+    assert op.open.call_count == 2
+    assert schlaf.called
+
+
+def test_fetch_gibt_404_sofort_weiter():
+    s = _sle_session()
+    fehler = __import__("urllib.error", fromlist=["error"]).HTTPError(
+        "u", 404, "Not Found", {}, None
+    )
+    with patch.object(s, "_opener") as op:
+        op.open.side_effect = fehler
+        with patch("iliascore.fachschaft_db.time.sleep") as schlaf:
+            with pytest.raises(__import__("urllib.error", fromlist=["error"]).HTTPError):
+                s.fetch("https://db.fachschaft.tf/a")
+
+    assert op.open.call_count == 1
+    schlaf.assert_not_called()
+
+
+def test_semester_steht_im_th_von_echtem_html():
+    """Regression: echte Seite liefert Semester als <th scope="row">, nicht <td>."""
+    html = """
+    <table>
+      <thead><tr>
+        <th>Semester</th><th>Type</th><th>Course</th><th>Lecturer</th><th>Likes</th>
+      </tr></thead>
+      <tbody>
+        <tr onclick="window.location.href = '/submission/999/';">
+          <th scope="row">WiSe 2024/25</th>
+          <td>Exam</td>
+          <td>Algorithms</td>
+          <td>Prof. X</td>
+          <td>2</td>
+        </tr>
+      </tbody>
+    </table>
+    """
+    mock = MagicMock()
+    mock.fetch.return_value = (200, "u", html)
+    subs = fachschaft_db.get_submissions(course_id=1, session=mock)
+
+    assert len(subs) == 1
+    assert subs[0].semester == "WiSe 2024/25"
+    assert subs[0].type_name == "Exam"
+    assert subs[0].course_name == "Algorithms"
+    assert subs[0].lecturer_name == "Prof. X"

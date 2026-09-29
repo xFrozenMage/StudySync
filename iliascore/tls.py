@@ -46,13 +46,50 @@ def urlopen(req, timeout: float):
 # HTTP-Status, die als transient gelten und deshalb wiederholt werden.
 _WARTBARE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
 
+# Obergrenze fuer die Wartezeit nach einem Retry-After-Hinweis des Servers.
+_MAX_RETRY_AFTER_S = 120.0
+
+
+def _wartezeit(basis: float, versuch: int, e: Exception | None = None) -> float:
+    """Wartezeit fuer den naechsten Versuch.
+
+    Respektiert ein ``Retry-After``-Header des Servers (Sekunden oder
+    HTTP-Datum), weil der Server damit ueblicherweise genau angibt, ab wann
+    wieder lastig werden darf. Faellt auf exponentiellen Backoff zurueck,
+    wenn kein Hinweis vorhanden ist. Begrenzt auf _MAX_RETRY_AFTER_S, damit
+    ein kaputter Header den Sync nicht endlos blockiert.
+    """
+    if e is not None:
+        headers = getattr(e, "headers", None)
+        roh = headers.get("Retry-After") if headers else None
+        if roh:
+            roh = roh.strip()
+            try:
+                return min(float(roh), _MAX_RETRY_AFTER_S)
+            except ValueError:
+                # Retry-After als HTTP-Datum
+                try:
+                    from email.utils import parsedate_to_datetime
+                    datum = parsedate_to_datetime(roh)
+                    if datum is None:
+                        raise ValueError
+                    import datetime as _dt
+                    jetzt = _dt.datetime.now(_dt.timezone.utc)
+                    if datum.tzinfo is None:
+                        datum = datum.replace(tzinfo=_dt.timezone.utc)
+                    return max(0.0, min((datum - jetzt).total_seconds(), _MAX_RETRY_AFTER_S))
+                except Exception:
+                    pass
+    return basis ** (versuch - 1)
+
 
 def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0):
     """Öffnet req, liest die Antwort vollständig und liefert (status, body, headers).
 
     Wiederholt transiente Fehler (HTTP 408/429/500/502/503/504 sowie Netzwerk-/
     Timeout-Abbrüche – auch noch während des Lesens des Bodys) bis zu
-    `versuche`-mal mit exponentiellem Backoff (2s, 4s, …). Dauerhafte Fehler
+    `versuche`-mal mit exponentiellem Backoff (2s, 4s, …). Bei 429/503 wird ein
+    vom Server gesendeter `Retry-After`-Hinweis beachtet. Dauerhafte Fehler
     (404, SSL, Auth, …) werden sofort weitergereicht. Adressiert damit die
     „instabil bei 503“-Fälle der Link-Fächer (weblink/htmlpage).
     """
@@ -62,11 +99,11 @@ def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0)
                 return resp.status, resp.read(), dict(resp.headers)
         except urllib.error.HTTPError as e:
             if e.code in _WARTBARE_HTTP_STATUS and versuch < versuche:
-                time.sleep(backoff_sekunden ** (versuch - 1))
+                time.sleep(_wartezeit(backoff_sekunden, versuch, e))
                 continue
             raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):
             if versuch < versuche:
-                time.sleep(backoff_sekunden ** (versuch - 1))
+                time.sleep(_wartezeit(backoff_sekunden, versuch))
                 continue
             raise

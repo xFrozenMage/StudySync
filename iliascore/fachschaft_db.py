@@ -28,10 +28,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from html import unescape
 from pathlib import Path
 from typing import Any, Callable
 
 from . import tls
+from .tls import _wartezeit
 
 HOST_DB = "db.fachschaft.tf"
 BASE_URL = f"https://{HOST_DB}"
@@ -52,6 +54,14 @@ SUBFOLDER_ALLE = "Alle Altklausuren (Übersicht)"
 
 # Wartezeit zwischen Downloads (s) – schützt den Server vor Überlastung
 DOWNLOAD_DELAY_S: float = 0.4
+
+# --- Server-freundliches Abrufen -------------------------------------------
+# Der Server ist ein selbst betriebenes Hochschul-Angebot; die Detailseiten
+# der Submissions werden sonst ohne Pause nacheinander abgerufen.
+FETCH_MIN_ABSTAND_S: float = 0.4
+FETCH_VERSUCHE: int = 3
+FETCH_BACKOFF_S: float = 2.0
+_WARTBARE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
 
 _HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _CSRF_INPUT_RE = re.compile(r'name=["\']csrfmiddlewaretoken["\']\s+value=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -162,6 +172,7 @@ class FachschaftDBSession:
         self.session_file = Path(session_file or DEFAULT_SESSION_FILE)
         self.cookie_jar = http.cookiejar.CookieJar()
         self._opener: urllib.request.OpenerDirector | None = None
+        self._letzter_request_ts = 0.0
         self._rebuild_opener()
         self.load()
 
@@ -241,14 +252,42 @@ class FachschaftDBSession:
         return bool(self.get_cookie("sessionid", HOST_DB))
 
     def fetch(self, url: str, referer: str | None = None, timeout: float = 25.0) -> tuple[int, str, str]:
-        """Führt einen GET-Request aus. Liefert (status_code, final_url, html_str)."""
-        req = urllib.request.Request(url, method="GET")
-        req.add_header("User-Agent", "StudySync/0.1 (Macintosh; Intel Mac OS X)")
-        if referer:
-            req.add_header("Referer", referer)
-        with self._opener.open(req, timeout=timeout) as resp:
-            content = resp.read().decode("utf-8", "replace")
-            return resp.status, resp.geturl(), content
+        """Führt einen GET-Request aus. Liefert (status_code, final_url, html_str).
+
+        Rotiert vor jedem Request eine Retries/Backoff-Schleife (transiente
+        Status 408/429/5xx) und hält dabei einen Mindestabstand zwischen
+        zwei Requests ein (FETCH_MIN_ABSTAND_S), damit die Detailseiten der
+        Submissions nicht als Burst auf dem Server landen.
+        """
+        for versuch in range(1, FETCH_VERSUCHE + 1):
+            # Server schonen: Abstand zum vorigen Request wahren.
+            jetzt = time.monotonic()
+            wartezeit = self._letzter_request_ts + FETCH_MIN_ABSTAND_S - jetzt
+            if wartezeit > 0:
+                time.sleep(wartezeit)
+
+            req = urllib.request.Request(url, method="GET")
+            req.add_header("User-Agent", "StudySync/0.1 (Macintosh; Intel Mac OS X)")
+            if referer:
+                req.add_header("Referer", referer)
+            try:
+                with self._opener.open(req, timeout=timeout) as resp:
+                    self._letzter_request_ts = time.monotonic()
+                    content = resp.read().decode("utf-8", "replace")
+                    return resp.status, resp.geturl(), content
+            except urllib.error.HTTPError as e:
+                self._letzter_request_ts = time.monotonic()
+                if e.code in _WARTBARE_HTTP_STATUS and versuch < FETCH_VERSUCHE:
+                    time.sleep(_wartezeit(FETCH_BACKOFF_S, versuch, e))
+                    continue
+                raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):
+                self._letzter_request_ts = time.monotonic()
+                if versuch < FETCH_VERSUCHE:
+                    time.sleep(_wartezeit(FETCH_BACKOFF_S, versuch))
+                    continue
+                raise
+        raise RuntimeError("fetch(): unerreichbarer Zustand")
 
     def is_authenticated(self) -> bool:
         """Prüft, ob die aktuelle Session eingeloggt ist (schnelle HEAD/GET-Prüfung)."""
@@ -603,6 +642,20 @@ def match_lecturer(query: str, lecturers: list[dict[str, Any]] | None = None) ->
 # Submissions & Downloads
 # ---------------------------------------------------------------------------
 
+def _iter_cells(table_html: str) -> list[tuple[str, str]]:
+    """Liefert (Tag, Innenhtml) aller Tabellenzellen in Dokumentreihenfolge.
+
+    Erfasst sowohl <td> als auch <th>: die Semester-Spalte der echten
+    Klausurdatenbank steht als <th scope="row"> in der ersten Spalte. Der
+    Back-Reference \\1 stellt sicher, dass schliessendes und oeffnendes
+    Tag zusammenpassen, auch wenn eine Zelle Verschachtelung enthaelt.
+    """
+    return re.findall(
+        r"<(t[hd])\b[^>]*>(.*?)</\1>",
+        table_html,
+        re.DOTALL | re.IGNORECASE,
+    )
+
 def get_submissions(
     course_id: int,
     lecturer_id: int | None = None,
@@ -623,6 +676,19 @@ def get_submissions(
         re.DOTALL | re.IGNORECASE,
     )
 
+    # Spaltenreihenfolge aus dem Tabellenkopf ableiten, damit die Zuordnung nicht
+    # von einer geratenen Position abhängt. Die echte Seite liefert die
+    # Semester-Spalte als <th scope="row">, nicht als <td>.
+    header_map: dict[str, int] = {}
+    thead_m = re.search(r"<thead.*?</thead>", html, re.DOTALL | re.IGNORECASE)
+    if thead_m:
+        for idx, (_tag, cell_html) in enumerate(
+            _iter_cells(thead_m.group(0))
+        ):
+            name = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", cell_html)).strip().lower()
+            if name in ("semester", "type", "course", "lecturer") and name not in header_map:
+                header_map[name] = idx
+
     submissions: list[Submission] = []
     for link, row_html in rows:
         # Submission-ID aus Link extrahieren
@@ -632,7 +698,7 @@ def get_submissions(
         sub_id = int(sub_id_m.group(1))
 
         # Zellen extrahieren
-        raw_cells = re.findall(r"<td[^>]*>(.*?)</td>", row_html, re.DOTALL | re.IGNORECASE)
+        raw_cells = [cell for _tag, cell in _iter_cells(row_html)]
 
         def _cell_text(cell_html: str) -> str:
             """Extrahiert den sichtbaren Text einer Tabellenzelle.
@@ -657,37 +723,47 @@ def get_submissions(
                     t = re.sub(r"\s+", " ", t).strip()
                     if t and t not in seen_i:
                         seen_i.add(t)
-                        clean_items.append(t)
+                        clean_items.append(unescape(t))
                 return ", ".join(clean_items)
             # Normaler Fall: alle Tags entfernen
             text = re.sub(r"<[^>]+>", " ", cell_html)
-            return re.sub(r"\s+", " ", text).strip()
+            return unescape(re.sub(r"\s+", " ", text).strip())
 
         cells = [_cell_text(c) for c in raw_cells]
 
-        # Spalten: Typischerweise [Type, Course, Lecturer] oder [Semester, Type, Course, Lecturer]
-        if len(cells) >= 3:
-            first = cells[0].lower()
-            if any(first.startswith(p) for p in ("sose", "wise", "ws", "ss")):
-                semester = cells[0]
-                type_name = cells[1]
-                course_name = cells[2]
-                lecturer_name = cells[3] if len(cells) > 3 else ""
-            else:
+        def _at(field: str) -> str:
+            """Liest eine Spalte anhand des Tabellenkopfs, sonst Leerstring."""
+            idx = header_map.get(field)
+            if idx is not None and idx < len(cells):
+                return cells[idx]
+            return ""
+
+        semester = _at("semester")
+        type_name = _at("type")
+        course_name = _at("course")
+        lecturer_name = _at("lecturer")
+
+        # Fallback fuer Layouts ohne erkennbaren Tabellenkopf.
+        if not header_map:
+            # Spalten: Typischerweise [Type, Course, Lecturer] oder
+            # [Semester, Type, Course, Lecturer]
+            if len(cells) >= 3:
+                first = cells[0].lower()
+                if any(first.startswith(p) for p in ("sose", "wise", "ws", "ss")):
+                    semester = cells[0]
+                    type_name = cells[1]
+                    course_name = cells[2]
+                    lecturer_name = cells[3] if len(cells) > 3 else ""
+                else:
+                    type_name = cells[0]
+                    course_name = cells[1]
+                    lecturer_name = cells[2]
+                    semester = cells[3] if len(cells) > 3 else ""
+            elif len(cells) == 2:
                 type_name = cells[0]
                 course_name = cells[1]
-                lecturer_name = cells[2]
-                semester = cells[3] if len(cells) > 3 else ""
-        elif len(cells) == 2:
-            type_name = cells[0]
-            course_name = cells[1]
-            lecturer_name = ""
-            semester = ""
-        else:
-            type_name = "Exam"
-            course_name = ""
-            lecturer_name = ""
-            semester = ""
+            else:
+                type_name = "Exam"
 
         sub = Submission(
             id=sub_id,
@@ -714,7 +790,7 @@ def get_submission_detail(submission_id: int, session: FachschaftDBSession | Non
         m = re.search(pattern, html_content, re.DOTALL | re.IGNORECASE)
         if m:
             clean = re.sub(r"<[^>]+>", " ", m.group(1)).strip()
-            return re.sub(r"\s+", " ", clean)
+            return unescape(re.sub(r"\s+", " ", clean))
         return ""
 
     semester = _extract_field("Semester")
