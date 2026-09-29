@@ -153,7 +153,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         zeigeWillkommensfenster()
     }
 
-    /// Fügt den Menüpunkt „Einführung & Tutorial ansehen…“ in das Haupt-App-Menü (StudySync) oben links ein.
+    /// Öffnet die Einstellungen direkt auf „Anmeldungen“ – der Weg, den die
+    /// Hinweiskarte im Hauptfenster und der Menüleisten-Eintrag nehmen.
+    @objc private func zeigeAnmeldungen() {
+        if !EinstellungenOeffnen.oeffnen(reiter: .anmeldungen) {
+            NSAlert(error: NSError(domain: "de.studysync", code: 1, userInfo: [
+                NSLocalizedDescriptionKey:
+                    "Das Einstellungsfenster ließ sich nicht öffnen. "
+                    + "Bitte über StudySync → Einstellungen… (⌘,) öffnen.",
+            ])).runModal()
+        }
+    }
+
+    /// Fügt die Menüpunkte „Einführung & Tutorial ansehen…“ und „Anmeldungen…“
+    /// in das Haupt-App-Menü (StudySync) oben links ein.
     func konfiguriereHauptmenue() {
         guard let mainMenu = NSApp.mainMenu,
               let appMenuItem = mainMenu.items.first,
@@ -170,10 +183,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         )
         tutorialItem.target = self
 
+        let anmeldungItem = NSMenuItem(
+            title: "Anmeldungen einrichten…",
+            action: #selector(zeigeAnmeldungen),
+            keyEquivalent: ""
+        )
+        anmeldungItem.target = self
+
         if appSubmenu.items.count > 1 {
             appSubmenu.insertItem(tutorialItem, at: 1)
+            appSubmenu.insertItem(anmeldungItem, at: 2)
         } else {
             appSubmenu.addItem(tutorialItem)
+            appSubmenu.addItem(anmeldungItem)
         }
     }
 

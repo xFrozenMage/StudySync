@@ -7,24 +7,8 @@ struct WillkommenView: View {
     let beiBestaetigung: () -> Void
     var beiErstesFachHinzufuegen: (() -> Void)? = nil
 
-    private let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
-
     @State private var aktuellerSchritt = 1
-    private let gesamtSchritte = 5
-
-    // State für Schritt 2 (Uni-Account)
-    @State private var benutzer = AppEinstellungen.autoLoginBenutzer
-    @State private var passwort = ""
-    @State private var schluesselbundAktualisierung = 0
-    @State private var testLaeuft = false
-    @State private var testFeedback: (erfolg: Bool, text: String)?
-
-    private var istPasswortImSchluesselbund: Bool {
-        _ = schluesselbundAktualisierung
-        let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !b.isEmpty else { return false }
-        return Schluesselbund.holePassword(fuer: b) != nil
-    }
+    private let gesamtSchritte = 4
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,10 +21,9 @@ struct WillkommenView: View {
             ZStack {
                 switch aktuellerSchritt {
                 case 1: schritt1Uebersicht
-                case 2: schritt2Account
-                case 3: schritt3Features
-                case 4: schritt4Hintergrund
-                case 5: schritt5Fertig
+                case 2: schritt2Features
+                case 3: schritt3Hintergrund
+                case 4: schritt4Fertig
                 default: EmptyView()
                 }
             }
@@ -129,119 +112,9 @@ struct WillkommenView: View {
         }
     }
 
-    // MARK: - Schritt 2: Uni-Account (myLogin / Shibboleth & Janus)
+    // MARK: - Schritt 2: Kern-Features im Detail
 
-    private var schritt2Account: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "person.badge.key.fill")
-                .font(.system(size: 34))
-                .foregroundStyle(Color.blue)
-
-            VStack(spacing: 4) {
-                Text("Uni-Account verbinden")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                Text("Dient für automatischen Re-Login in ILIAS und für geschützte Fachschafts-Altklausuren.")
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                TextField("Rechenzentrum-Benutzername (z. B. df209)", text: $benutzer)
-                    .textFieldStyle(.roundedBorder)
-                    .onChange(of: benutzer) { _, _ in
-                        testFeedback = nil
-                    }
-
-                if istPasswortImSchluesselbund {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 15))
-                            .foregroundStyle(.green)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Passwort im Schlüsselbund hinterlegt")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.primary)
-                            Text("Für „\(benutzer.trimmingCharacters(in: .whitespacesAndNewlines))“ ist bereits ein Passwort sicher im Schlüsselbund gespeichert.")
-                                .font(.system(size: 11, design: .rounded))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Entfernen") {
-                            let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Schluesselbund.loesche(benutzer: b)
-                            passwort = ""
-                            testFeedback = nil
-                            schluesselbundAktualisierung += 1
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    .padding(9)
-                    .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.green.opacity(0.2), lineWidth: 0.8)
-                    )
-                }
-
-                SecureField(istPasswortImSchluesselbund ? "Neues Passwort (optional zum Ändern)" : "Passwort (wird im Apple Schlüsselbund gespeichert)", text: $passwort)
-                    .textFieldStyle(.roundedBorder)
-
-                HStack(spacing: 10) {
-                    Button {
-                        speichereUndTesteAccount()
-                    } label: {
-                        if testLaeuft {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.mini)
-                                Text("Verbindung wird geprüft …")
-                            }
-                        } else {
-                            HStack(spacing: 6) {
-                                Image(systemName: "bolt.badge.checkmark.fill")
-                                Text(passwort.isEmpty && istPasswortImSchluesselbund ? "Verbindung testen" : "Speichern & Verbindung testen")
-                            }
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(benutzer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (passwort.isEmpty && !istPasswortImSchluesselbund) || testLaeuft)
-
-                    if let fb = testFeedback {
-                        HStack(spacing: 4) {
-                            Image(systemName: fb.erfolg ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(fb.erfolg ? Color.green : Color.red)
-                            Text(fb.text)
-                                .font(.system(size: 11, design: .rounded))
-                                .foregroundStyle(fb.erfolg ? Color.green : Color.red)
-                        }
-                    }
-                }
-            }
-            .padding(14)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
-
-            HStack(spacing: 6) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Text("Sicherheit garantiert: Dein Passwort wird niemals im Klartext gespeichert, sondern exklusiv im geschützten macOS Schlüsselbund verwahrt.")
-                    .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-
-            if !istPasswortImSchluesselbund {
-                Text("(Du kannst diesen Schritt auch überspringen und Zugangsdaten später in den Einstellungen eintragen.)")
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.secondary.opacity(0.7))
-            }
-        }
-    }
-
-    // MARK: - Schritt 3: Kern-Features im Detail
-
-    private var schritt3Features: some View {
+    private var schritt2Features: some View {
         VStack(spacing: 14) {
             VStack(spacing: 4) {
                 Text("Alle Features auf einen Blick")
@@ -276,9 +149,9 @@ struct WillkommenView: View {
         }
     }
 
-    // MARK: - Schritt 4: Menüleiste & Hintergrund-Sync
+    // MARK: - Schritt 3: Menüleiste & Hintergrund-Sync
 
-    private var schritt4Hintergrund: some View {
+    private var schritt3Hintergrund: some View {
         VStack(spacing: 16) {
             Image(systemName: "menubar.rectangle")
                 .font(.system(size: 34))
@@ -325,9 +198,9 @@ struct WillkommenView: View {
         }
     }
 
-    // MARK: - Schritt 5: Startklar!
+    // MARK: - Schritt 4: Startklar!
 
-    private var schritt5Fertig: some View {
+    private var schritt4Fertig: some View {
         VStack(spacing: 20) {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 54))
@@ -336,7 +209,7 @@ struct WillkommenView: View {
             VStack(spacing: 6) {
                 Text("Du bist startklar!")
                     .font(.system(size: 24, weight: .bold, design: .rounded))
-                Text("Füge jetzt dein erstes Fach hinzu – entweder per ILIAS-Kurssuche oder über einen direkten Vorlesungslink.")
+                Text("Füge jetzt dein erstes Fach hinzu – aus ILIAS, DaphneTF, Nextcloud oder einer beliebigen Website.")
                     .font(.system(size: 13, design: .rounded))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -410,7 +283,7 @@ struct WillkommenView: View {
                     aktuellerSchritt += 1
                 } label: {
                     HStack(spacing: 4) {
-                        Text(aktuellerSchritt == 2 && passwort.isEmpty && !istPasswortImSchluesselbund ? "Überspringen" : "Weiter")
+                        Text("Weiter")
                         Image(systemName: "arrow.right")
                     }
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -470,41 +343,5 @@ struct WillkommenView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func speichereUndTesteAccount() {
-        let b = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !b.isEmpty else { return }
-
-        let pw: String
-        if !passwort.isEmpty {
-            pw = passwort
-            _ = Schluesselbund.speichere(password: pw, fuer: b)
-            schluesselbundAktualisierung += 1
-        } else if let vorhanden = Schluesselbund.holePassword(fuer: b), !vorhanden.isEmpty {
-            pw = vorhanden
-        } else {
-            return
-        }
-
-        AppEinstellungen.autoLoginBenutzer = b
-        AppEinstellungen.autoLoginAktiv = true
-        testLaeuft = true
-        testFeedback = nil
-
-        Task {
-            do {
-                let res = try await engine.testeLogin(benutzer: b, passwort: pw)
-                await MainActor.run {
-                    self.testFeedback = (res.erfolg, res.nachricht)
-                    self.testLaeuft = false
-                }
-            } catch {
-                await MainActor.run {
-                    self.testFeedback = (false, error.localizedDescription)
-                    self.testLaeuft = false
-                }
-            }
-        }
     }
 }

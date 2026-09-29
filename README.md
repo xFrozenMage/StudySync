@@ -101,6 +101,6 @@ Direkt aus der App deine fertigen Übungsblätter einreichen – ohne lästiges 
 ## 📖 Erste Schritte in der App
 
 1. **App starten:** Öffne **StudySync** aus deinem Programme-Ordner.
-2. **Auto-Login einrichten:** Klicke auf das Zahnrad (Einstellungen) und trage deine RZ-Benutzerdaten (z. B. `ab123`) ein. Sie werden sicher in deinem Apple-Schlüsselbund gespeichert.
+2. **Anmeldung einrichten:** Klicke auf das Zahnrad (Einstellungen) → Reiter **„Anmeldungen“** und trage dort deine RZ-Benutzerdaten (z. B. `ab123`) ein – getrennt pro Quelle, also auch für DaphneTF, falls du dort geschützte Dateien brauchst. Die Passwörter werden sicher in deinem Apple-Schlüsselbund gespeichert.
 3. **Fächer hinzufügen:** Klicke unten in der Seitenleiste auf **„Fach hinzufügen“**. Wähle deine Kurse aus der Liste deiner belegten ILIAS-Veranstaltungen oder füge Daphne-/Web-Links hinzu.
 4. **Fertig!** StudySync synchronisiert ab jetzt deine Unterlagen automatisch.

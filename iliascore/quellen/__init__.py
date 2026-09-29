@@ -2,7 +2,9 @@
 
 Jede Quelle (ILIAS, DaphneTF, Nextcloud, Website, ...) ist genau eine Datei in
 diesem Paket. Eine neue Quelle braucht keine Änderung an run.py, an der
-config.py oder in der Swift-App - nur diese eine Datei.
+config.py oder in der Swift-App - nur diese eine Datei. Anleitung mit
+vollständigem Beispiel: README.md, Kapitel „Für Entwickler: Eine neue Quelle
+hinzufügen“.
 
 ## Plugin-Vertrag
 
@@ -15,6 +17,7 @@ Pflicht in jeder Datei ``quellen/<quelle>.py``::
         "farbe":       "orange",          # SF-Farbe (Swift)
         "reihenfolge": 5,                 # Sortierung in der App
         "auth":        "form_login",      # keine | form_login | browser_login
+        "oeffentlicher_zugriff": True,     # geht es ohne Anmeldung (auch nur teilweise)?
         "felder":      [...],             # siehe unten
         "faehigkeiten": ["download"],      # download | abgabe | kursliste
     }
@@ -32,6 +35,12 @@ Zwei Wege, seine Fächer zu syncen – einfache Quellen reichen die erste:
 
 ``opts`` enthält: ``creds`` (benutzer, passwort), ``pw`` (Playwright oder
 None), ``on_file`` (Callback oder None), ``no_browser`` (bool).
+
+``"oeffentlicher_zugriff"`` beantwortet eine Frage, die nur die Quelle kennen
+kann: Kommt der Nutzer ohne Anmeldung überhaupt noch zu Dateien? ILIAS
+sagt hier ``False`` – ohne Login scheitert die ganze Quelle, die App muss
+das klar sagen. DaphneTF sagt ``True`` – öffentliche Dateien gehen, nur
+geschützte fehlen. Die App nutzt das für den Wortlaut ihrer Hinweise.
 
 Optional, nur wo es die Fähigkeiten verlangen::
 
@@ -57,7 +66,8 @@ from pathlib import Path
 from types import ModuleType
 
 # Vertrag: welche Schlüssel muss QUELLE haben, welche Werte sind erlaubt.
-_ERFORDERLICH = ("quelle", "label", "symbol", "farbe", "reihenfolge", "auth", "felder", "faehigkeiten")
+_ERFORDERLICH = ("quelle", "label", "symbol", "farbe", "reihenfolge", "auth",
+                "oeffentlicher_zugriff", "felder", "faehigkeiten")
 _AUTH_ARTEN = ("keine", "form_login", "browser_login")
 _FELD_TYPEN = ("name", "link", "kursliste", "passwort")
 _FAEHIGKEITEN = ("download", "abgabe", "kursliste")
@@ -81,6 +91,11 @@ def _validiere(quelle: str, mod: ModuleType) -> None:
         raise ValueError("QUELLE unvollständig, fehlt: " + ", ".join(fehlend))
     if q["auth"] not in _AUTH_ARTEN:
         raise ValueError(f'unbekannte auth={q["auth"]!r} (erlaubt: {", ".join(_AUTH_ARTEN)})')
+    if not isinstance(q["oeffentlicher_zugriff"], bool):
+        raise ValueError('"oeffentlicher_zugriff" muss True oder False sein')
+    if q["auth"] == "keine" and not q["oeffentlicher_zugriff"]:
+        # Quellen ohne Anmeldung sind per Definition öffentlich erreichbar.
+        raise ValueError('auth="keine" verlangt "oeffentlicher_zugriff": True')
     if not isinstance(q["felder"], list):
         raise ValueError('"felder" muss eine Liste sein')
     for f in q["felder"]:

@@ -212,6 +212,70 @@ struct EngineClient {
         return result.courses
     }
 
+    /// Testet die Zugangsdaten einer Quelle (`run.py quellen test-login`).
+    ///
+    /// Wirft bewusst nicht: falsche Zugangsdaten sind ein normales Ergebnis
+    /// (ok: false), kein Fehler. Das Passwort geht – wie überall – nur über
+    /// stdin, nie als Argument, damit es nicht in der Prozessliste landet.
+    func testeQuellenLogin(quelle: String, benutzer: String, passwort: String) async -> (ok: Bool, meldung: String) {
+        // Format wie in AppModel.runFachImpl: eine Zeile JSON, je Quelle ein
+        // Eintrag auf oberster Ebene (so erwartet es _lese_stdin).
+        let block = [quelle: ["benutzer": benutzer, "passwort": passwort]]
+        let stdin = String(data: (try? JSONEncoder().encode(block)) ?? Data(), encoding: .utf8)
+
+        var ausgabe = ""
+        var fehler: String?
+        do {
+            try await runAsync(["quellen", "test-login", "--quelle", quelle,
+                                "--benutzer", benutzer],
+                               stdinText: stdin) { zeile in
+                ausgabe += zeile + "\n"
+            }
+        } catch {
+            fehler = error.localizedDescription
+        }
+
+        // "[ok] Erfolgreich" bzw. "[fehler] Passwort falsch" – die Meldung
+        // ist für den Nutzer das Interessante, nicht der Exitcode.
+        let zeilen = ausgabe.split(separator: "\n").map(String.init)
+        for zeile in zeilen where zeile.hasPrefix("[fehler]") {
+            return (false, String(zeile.dropFirst("[fehler]".count)).trimmingCharacters(in: .whitespaces))
+        }
+        for zeile in zeilen where zeile.hasPrefix("[ok]") || zeile.hasPrefix("[i]") {
+            return (true, String(zeile.dropFirst(3)).trimmingCharacters(in: .whitespaces))
+        }
+        return (false, fehler ?? (zeilen.last ?? "Keine Antwort vom Backend."))
+    }
+
+    /// Liest die Quellen-Registry aus dem Backend (`run.py quellen`).
+    ///
+    /// Kommt dort keine Antwort (Python fehlt, Projektordner falsch, altes
+    /// Backend), bleibt der eingebaute Stand – der Add-Dialog ist also nie
+    /// leer und eine Quelle nie unbenutzbar.
+    func holeQuellen() async -> [QuellenEintrag] {
+        var gesamt = ""
+        do {
+            try await runAsync(["quellen"]) { zeile in
+                gesamt += zeile + "\n"
+            }
+        } catch {
+            return Quellen.offline
+        }
+        // Die Ausgabe kann Logzeilen enthalten – erst ab der ersten Zeile, die
+        // mit "{" beginnt, ist es das JSON.
+        guard let start = gesamt.firstIndex(of: "{"),
+              let data = String(gesamt[start...]).data(using: .utf8) else {
+            return Quellen.offline
+        }
+        struct Antwort: Decodable { let quellen: [QuellenEintrag] }
+        do {
+            let antwort = try JSONDecoder().decode(Antwort.self, from: data)
+            return antwort.quellen.isEmpty ? Quellen.offline : antwort.quellen
+        } catch {
+            return Quellen.offline
+        }
+    }
+
     func holeAltklausuren(kurs: String, prof: String? = nil) async throws -> KlaDaBaAntwort? {
         var args = ["altklausuren", "list", "--course", kurs, "--json"]
         if let prof, !prof.isEmpty {

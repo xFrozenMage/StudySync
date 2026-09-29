@@ -19,6 +19,8 @@ final class AppModel: ObservableObject {
     @Published var dashboardTermine: [DashboardTermin] = []
     /// True, wenn eine Fach-Vorlage (Regeln/Plan) in config.json gespeichert ist.
     @Published var vorlageVorhanden = false
+    /// Verfügbare Quellen, aus dem Python-Backend gelesen (Fallback: eingebaut).
+    @Published var quellen: [QuellenEintrag] = Quellen.offline
 
     let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
@@ -71,6 +73,7 @@ final class AppModel: ObservableObject {
         AppStatistiken.starteZaehlung()
         Benachrichtigung.logPfad = engine.projectDir.appendingPathComponent(".abgaben_log.txt")
         reloadAll()
+        ladeQuellen()
         AppEinstellungen.stellSicherLoginItem()
         leseAutoState()
         startAutoTimer()
@@ -228,6 +231,54 @@ final class AppModel: ObservableObject {
         aktualisiereLeereFaecher()
     }
 
+    /// Holt die Quellen-Liste aus dem Backend (ein run.py-Aufruf, ~50 ms).
+    ///
+    /// Kommt sie nicht an (Python fehlt, Projektordner falsch), bleibt der
+    /// eingebaute Stand – der Add-Dialog ist also nie leer.
+    func ladeQuellen() {
+        Task { @MainActor in
+            quellen = await engine.holeQuellen()
+        }
+    }
+
+    /// Quelle eines Fachs aus der Registry – nil, wenn das Plugin entfernt wurde.
+    func quelle(fuer fach: Fach) -> QuellenEintrag? {
+        guard let kennung = fach.quelle else { return nil }
+        return Quellen.eintrag(kennung, in: quellen)
+    }
+
+    /// Unterstützt die Quelle dieses Fachs Abgaben (Upload auf ILIAS)?
+    func kannAbgabe(fuer fach: Fach) -> Bool {
+        quelle(fuer: fach)?.kannAbgabe ?? (fach.quelle == "ilias")
+    }
+
+    /// Quellen, die eine Anmeldung brauchen, von denen der Nutzer mindestens ein
+    /// Fach hat und für die noch kein Passwort im Schlüsselbund liegt.
+    ///
+    /// Bewusst gefiltert: wer nur Nextcloud- oder Website-Fächer hat, sieht diese
+    /// Liste leer und wird nicht unnötig zu einer Anmeldung gedrängt. Quellen
+    /// mit Plugin-Fehler tauchen nicht auf – zu denen gibt es nichts einzurichten.
+    var quellenOhneAnmeldung: [QuellenEintrag] {
+        let genutzt = Set(faecher.map { $0.quelle ?? "ilias" })
+        return quellen.filter {
+            $0.brauchtAnmeldung
+                && $0.fehler == nil
+                && genutzt.contains($0.quelle)
+                && !AppEinstellungen.hatQuellenPasswort($0.quelle)
+        }
+    }
+
+    /// Öffnet die Einstellungen direkt auf dem Reiter „Anmeldungen“.
+    func zeigeAnmeldungen() {
+        if !EinstellungenOeffnen.oeffnen(reiter: .anmeldungen) {
+            // Nicht schweigend schlucken: sonst denkt der Nutzer, der Knopf
+            // wäre kaputt, und probiert ihn nie wieder.
+            errorMessage = "Das Einstellungsfenster ließ sich nicht öffnen. "
+                + "Du erreichst die Anmeldungen auch über StudySync → "
+                + "Einstellungen… (⌘,) und dort im Reiter „Anmeldungen“."
+        }
+    }
+
     /// Liest direkt aus config.json, ob eine Vorlage existiert (das typisierte
     /// Konfig-Modell kennt das Feld nicht).
     private func aktualisiereVorlageFlag() {
@@ -377,16 +428,20 @@ final class AppModel: ObservableObject {
 
     private func runFachImpl(_ arguments: [String], completion: (() -> Void)?) async {
         do {
-            // Für "kurse" (Kursliste aktualisieren) den Auto-Login verwenden,
-            // damit kein sichtbares Browserfenster nötig ist.
             var args = arguments
             var stdinText: String?
             let istKurse = arguments.first == "kurse"
             if istKurse {
                 kurseLaeuft = true
-                if AppEinstellungen.autoLoginVerfuegbar {
+                // Die Kursliste kommt ausschließlich von ILIAS – also nur dann
+                // Auto-Login anfordern, wenn ILIAS auch ein Passwort hat. Sonst
+                // sucht das Backend vergebens nach ILIAS-Daten im Block.
+                if hatPasswortFuer("ilias") {
                     args += ["--auto-login"]
                 }
+                // Kein sichtbares Fenster: die App hängt nie 30 Minuten in
+                // einem Browser, der Fehler landet stattdessen als Meldung hier.
+                args += ["--no-browser"]
                 stdinText = stdinZugangsdaten()
             }
             defer {
@@ -636,8 +691,9 @@ final class AppModel: ObservableObject {
             // Health-Check: Ohne Auto-Login und mit Session-Problem proaktiv
             // sagen, dass einmal eingeloggt werden muss – statt dass der
             // nächste Auto-Sync leise weiter scheitert.
-            if istSessionProblem(lesbar) && !AppEinstellungen.autoLoginAktiv {
-                body += "\nSession abgelaufen – bitte einmal im Browser einloggen (run.py login)."
+            if istSessionProblem(lesbar) && !AppEinstellungen.autoLoginVerfuegbar(quellen: quellen) {
+                body += "\nSession abgelaufen – bitte einmal im Browser einloggen (run.py login) "
+                    + "oder unter Einstellungen → Anmeldungen ein Passwort hinterlegen."
             }
             Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: body)
         } else if AppEinstellungen.benachrichtigeSyncAbgeschlossen {
@@ -677,42 +733,81 @@ final class AppModel: ObservableObject {
         autoTimer = t
     }
 
-    /// Sync-Aufruf: bei aktivem Auto-Login zusätzlich das Flag setzen.
+    /// Ist für diese Quellen-Kennung ein Passwort hinterlegt?
+    private func hatPasswortFuer(_ kennung: String) -> Bool {
+        AppEinstellungen.hatQuellenPasswort(kennung)
+    }
+
+    /// Quellen, die bei diesem Lauf tatsächlich vorkommen.
+    private func beteiligteQuellen(fachId: Int?) -> [String] {
+        let faecher = fachId.map { id in self.faecher.filter { $0.id == id } } ?? faecher
+        return Set(faecher.map { $0.quelle ?? "ilias" }).sorted()
+    }
+
+    /// Sync-Aufruf.
+    ///
+    /// `--auto-login` kommt nur hinein, wenn mindestens eine der beteiligten
+    /// Quellen auch wirklich ein Passwort hat – sonst sucht das Backend im
+    /// stdin-Block vergebens danach. `--no-browser` ist immer dabei: die App
+    /// öffnet nie ungefragt ein Browserfenster und blockiert damit nie einen
+    /// Sync-Slot; fehlende Anmeldung wird als Meldung gemeldet.
     private func syncArgumente(fachId: Int? = nil) -> [String] {
         var args = ["sync", "--faechtner"]
         if let fachId {
             args += ["--fach-id", "\(fachId)"]
         }
-        if AppEinstellungen.autoLoginVerfuegbar {
+        if beteiligteQuellen(fachId: fachId).contains(where: hatPasswortFuer) {
             args += ["--auto-login"]
         }
+        args += ["--no-browser"]
         return args
     }
 
-    /// Zugangsdaten für den Auto-Login (gibt das Passwort nur über stdin weiter,
-    /// nie als Argument). Retour: nil wenn Auto-Login nicht verfügbar.
+    /// Zugangsdaten je Quelle als JSON-Block für stdin – nie als Argument,
+    /// damit nichts in der Prozessliste landet.
     ///
-    /// Rate-Limit: Bei einem kaputten Schlüsselbund-Eintrag (Passwort gelöscht,
-    /// Zugriff verweigert) schlägt der Zugriff bei jedes Timer-Tick fehl. Ab der
-    /// Schwelle von 3 Fehlversuchen wird die Auto-Login-Benachrichtigung gesendet
-    /// und der Schlüsselbund-Zugriff 15 Minuten pausiert.
+    /// Jede Quelle mit hinterlegtem Passwort kommt als eigener Eintrag hinein:
+    /// ILIAS bekommt nur ihre Daten, DaphneTF nur ihre. Quellen ohne Eintrag
+    /// laufen mit vorhandener Sitzung bzw. anonym weiter.
+    ///
+    /// Rate-Limit: Schlägt der Schlüsselbund-Zugriff mehrfach hintereinander fehl
+    /// (Eintrag gelöscht, Zugriff verweigert), wird der Zugriff 15 Minuten
+    /// pausiert und einmalig benachrichtigt – sonst schlägt er bei jedem
+    /// Timer-Tick erneut fehl.
     private func stdinZugangsdaten() -> String? {
         if let gesperrtBis = autoLoginGesperrtBis, Date() < gesperrtBis {
             return nil
         }
-        guard AppEinstellungen.autoLoginAktiv, !AppEinstellungen.autoLoginBenutzer.isEmpty,
-              let passwort = Schluesselbund.holePassword(fuer: AppEinstellungen.autoLoginBenutzer) else {
-            autoLoginFehlschlaege += 1
-            if autoLoginFehlschlaege >= autoLoginFehlerSchwelle {
-                benachrichtigeAutoLoginProblem()
-                autoLoginGesperrtBis = Date().addingTimeInterval(autoLoginSperre)
-                autoLoginFehlschlaege = 0
+        var block: [String: [String: String]] = [:]
+        var fehlgeschlagen = false
+        for quelle in quellen where quelle.brauchtAnmeldung {
+            let benutzer = AppEinstellungen.quellenBenutzer(quelle.quelle)
+            guard !benutzer.isEmpty else { continue }
+            guard let passwort = Schluesselbund.holePasswort(
+                fuer: quelle.quelle, benutzer: benutzer) else {
+                fehlgeschlagen = true
+                continue
+            }
+            block[quelle.quelle] = ["benutzer": benutzer, "passwort": passwort]
+        }
+
+        guard !block.isEmpty else {
+            if fehlgeschlagen {
+                autoLoginFehlschlaege += 1
+                if autoLoginFehlschlaege >= autoLoginFehlerSchwelle {
+                    benachrichtigeAutoLoginProblem()
+                    autoLoginGesperrtBis = Date().addingTimeInterval(autoLoginSperre)
+                    autoLoginFehlschlaege = 0
+                }
             }
             return nil
         }
         autoLoginFehlschlaege = 0
         autoLoginGesperrtBis = nil
-        return "\(AppEinstellungen.autoLoginBenutzer)\n\(passwort)\n"
+        guard let daten = try? JSONSerialization.data(
+            withJSONObject: block, options: [.sortedKeys]),
+              let text = String(data: daten, encoding: .utf8) else { return nil }
+        return text + "\n"
     }
 
     private func benachrichtigeAutoLoginProblem() {
@@ -814,16 +909,20 @@ final class AppModel: ObservableObject {
 
     // MARK: - Netz-Erreichbarkeit (vor dem teuren Sync)
 
-    private func netzErreichbarFuer(_ fach: Fach) async -> Bool {
-        let host: String
-        if fach.quelle == "daphne" {
-            host = "daphne.tf.uni-freiburg.de"
-        } else if (fach.quelle == "web" || fach.quelle == "html"), let link = fach.link,
-           let u = URL(string: link), let h = u.host {
-            host = h
-        } else {
-            host = "ilias.uni-freiburg.de"
+    /// Host, gegen den vor dem Sync geprüft wird.
+    ///
+    /// Reihenfolge: der Host aus dem Link (das gilt für jede Quelle mit einem
+    /// Link-Feld, auch für künftige), sonst der feste Host der Quelle
+    /// (ILIAS). Quellen komplett ohne beides werden nicht geprüft.
+    private func hostFuer(_ fach: Fach) -> String? {
+        if quelle(fuer: fach)?.brauchtLink == true {
+            return fach.link.flatMap { URL(string: $0)?.host }
         }
+        return fach.quelle == "ilias" ? "ilias.uni-freiburg.de" : nil
+    }
+
+    private func netzErreichbarFuer(_ fach: Fach) async -> Bool {
+        guard let host = hostFuer(fach) else { return true }
         return await Self.hostErreichbar(host)
     }
 

@@ -31,6 +31,7 @@ QUELLE = {
     "farbe": "teal",
     "reihenfolge": 3,
     "auth": "keine",
+    "oeffentlicher_zugriff": True,
     # Diese Quelle akzeptiert JEDEN http(s)-Link. Sie darf deshalb bei der
     # Link-Erkennung nur zuletzt drankommen, sonst würde sie jede neue,
     # spezifischere Quelle (Moodle, Moodle-Link, ...) verschlucken.

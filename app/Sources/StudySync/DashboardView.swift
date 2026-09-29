@@ -71,6 +71,9 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
+                if !model.quellenOhneAnmeldung.isEmpty {
+                    anmeldungKarte
+                }
                 if !infoKarten.isEmpty {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(infoKarten) { karte in
@@ -98,6 +101,64 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .statistikGeaendert)) { _ in
             kartenVersion = UUID()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .anmeldungGeaendert)) { _ in
+            kartenVersion = UUID()
+        }
+    }
+
+    /// Nennt nur die Quellen, die der Nutzer wirklich braucht (also von einem
+    /// seiner Fächer benutzt werden) und für die noch kein Passwort hinterlegt
+    /// ist. Wer nur Nextcloud-Fächer hat, sieht die Karte nie.
+    ///
+    /// Der Wortlaut hängt daran, ob die Quelle ohne Anmeldung komplett dicht
+    /// ist (ILIAS) oder ob öffentliche Dateien weiterhin kommen (DaphneTF) –
+    /// sonst verspricht die Karte etwas, das nicht stimmt.
+    private var anmeldungKarte: some View {
+        let fehlend = model.quellenOhneAnmeldung
+        let ohneOeffentlichenZugriff = fehlend.filter { !$0.oeffentlicherZugriff }
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "person.badge.key.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(.orange)
+                .frame(width: 26)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(fehlend.count == 1
+                     ? "Anmeldung für \(fehlend[0].label) fehlt"
+                     : "Anmeldungen für \(fehlend.map(\.label).joined(separator: ", ")) fehlen")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                Text(erklaerungFuer(fehlend, ohneOeffentlichenZugriff: ohneOeffentlichenZugriff))
+                    .font(.system(size: 12, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    model.zeigeAnmeldungen()
+                } label: {
+                    Label("Jetzt anmelden", systemImage: "key.fill")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.orange.opacity(0.22), lineWidth: 1)
+        )
+    }
+
+    private func erklaerungFuer(_ fehlend: [QuellenEintrag],
+                              ohneOeffentlichenZugriff: [QuellenEintrag]) -> String {
+        if !ohneOeffentlichenZugriff.isEmpty {
+            // Bei ILIAS blockiert die fehlende Anmeldung die ganze Quelle –
+            // das muss klar sein, sonst denkt der Nutzer, es läuft ja teilweise.
+            return "Ohne Anmeldung laden aus \(ohneOeffentlichenZugriff.map(\.label).joined(separator: " und ")) gar keine Dateien. Passwörter landen ausschließlich im Apple Schlüsselbund."
+        }
+        return "StudySync lädt aus \(fehlend.map(\.label).joined(separator: " und ")) weiterhin öffentliche Dateien. Für geschützte Altklausuren und Abgaben wird die Anmeldung gebraucht. Passwörter landen ausschließlich im Apple Schlüsselbund."
     }
 
     private var header: some View {

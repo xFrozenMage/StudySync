@@ -31,9 +31,10 @@ def test_metadaten_sind_json_serialisierbar():
     for eintrag in daten:
         assert set(eintrag) >= {
             "quelle", "label", "symbol", "farbe", "reihenfolge",
-            "auth", "felder", "faehigkeiten",
+            "auth", "oeffentlicher_zugriff", "felder", "faehigkeiten",
         }
         assert eintrag["auth"] in ("keine", "form_login", "browser_login")
+        assert isinstance(eintrag["oeffentlicher_zugriff"], bool)
         assert all(f["typ"] in ("name", "link", "kursliste", "passwort")
                    for f in eintrag["felder"])
 
@@ -58,7 +59,7 @@ def test_kursliste_verlangt_list_eintraege():
         quellen._validiere("falsch", type("M", (), {
             "QUELLE": {
                 "quelle": "falsch", "label": "F", "symbol": "s", "farbe": "blue",
-                "reihenfolge": 9, "auth": "keine",
+                "reihenfolge": 9, "auth": "keine", "oeffentlicher_zugriff": True,
                 "felder": [{"typ": "kursliste"}], "faehigkeiten": ["download", "kursliste"],
             },
             "is_supported": lambda t: False,
@@ -174,7 +175,8 @@ def test_adapter_ruft_sync_fach_je_fach(tmp_path, monkeypatch):
 
     class Mini:
         QUELLE = {"quelle": "mini", "label": "Mini", "symbol": "s", "farbe": "blue",
-                  "reihenfolge": 9, "auth": "keine", "felder": [], "faehigkeiten": ["download"]}
+                  "reihenfolge": 9, "auth": "keine", "oeffentlicher_zugriff": True,
+                  "felder": [], "faehigkeiten": ["download"]}
 
         @staticmethod
         def is_supported(t):
@@ -195,7 +197,8 @@ def test_adapter_ruft_sync_fach_je_fach(tmp_path, monkeypatch):
 def test_adapter_meldet_fehler_pro_fach(tmp_path, monkeypatch):
     class Kaputt:
         QUELLE = {"quelle": "kaputt", "label": "K", "symbol": "s", "farbe": "blue",
-                  "reihenfolge": 9, "auth": "keine", "felder": [], "faehigkeiten": ["download"]}
+                  "reihenfolge": 9, "auth": "keine", "oeffentlicher_zugriff": True,
+                  "felder": [], "faehigkeiten": ["download"]}
 
         @staticmethod
         def is_supported(t):
@@ -216,7 +219,8 @@ def test_sync_quelle_bevorzugt_eigenes_sync_alle(tmp_path, monkeypatch):
 
     class Eigene:
         QUELLE = {"quelle": "eigen", "label": "E", "symbol": "s", "farbe": "blue",
-                  "reihenfolge": 9, "auth": "keine", "felder": [], "faehigkeiten": ["download"]}
+                  "reihenfolge": 9, "auth": "keine", "oeffentlicher_zugriff": True,
+                  "felder": [], "faehigkeiten": ["download"]}
 
         @staticmethod
         def is_supported(t):
@@ -267,6 +271,7 @@ def test_neue_quelle_wird_automatisch_erkannt(tmp_path, monkeypatch):
             "farbe": "orange",
             "reihenfolge": 5,
             "auth": "keine",
+            "oeffentlicher_zugriff": True,
             "felder": [{"typ": "name"}, {"typ": "link"}],
             "faehigkeiten": ["download"],
         }
@@ -300,3 +305,102 @@ def test_neue_quelle_wird_automatisch_erkannt(tmp_path, monkeypatch):
         for name in list(sys.modules):
             if name.startswith("quellen_neu"):
                 del sys.modules[name]
+
+
+# --- Verhalten ohne Anmeldung -----------------------------------------
+#
+# Kernversprechen gegenüber dem Nutzer: fehlt die Anmeldung, scheitert der
+# Vorgang kontrolliert (Exit-Code != 0, lesbare Meldung) und es poppt kein
+# Browserfenster auf, das 30 Minuten blockiert.
+
+def test_kurse_meldung_nennt_den_richtigen_reiter(capsys, monkeypatch):
+    """Der Fehlertext muss auf den Reiter „Anmeldungen“ zeigen, nicht auf einen
+    früheren Namen („Auto-Login (ILIAS)“), den es nicht mehr gibt."""
+    import run
+
+    monkeypatch.setattr(run, "ensure_logged_in", lambda *a, **k: (_ for _ in ()).throw(
+        run.AutoLoginFehler("Bitte Zugangsdaten unter Einstellungen → „Anmeldungen“ eintragen.")))
+    monkeypatch.setattr("iliascore.quellen.ilias._offline_kurse", lambda: [])
+
+    rc = run.cmd_kurse(None, auto_login=False, no_browser_fallback=True)
+    assert rc == 1
+    ausgabe = capsys.readouterr().out
+    assert "Anmeldungen" in ausgabe
+
+
+def test_kurse_meldet_erfolg_nur_bei_echter_kursliste(capsys, monkeypatch):
+    import run
+
+    class Kontext:
+        def close(self): pass
+
+    class Seite:
+        pass
+
+    monkeypatch.setattr(run, "ensure_logged_in", lambda *a, **k: (Kontext(), Kontext(), Seite()))
+    monkeypatch.setattr(run, "get_courses", lambda page: [{"id": 1, "name": "Testkurs", "url": "u"}])
+    monkeypatch.setattr("iliascore.config.load_config", lambda: {"kurse": []})
+    gespeichert = {}
+    monkeypatch.setattr("iliascore.config.save_kurse", lambda cfg, k: gespeichert.update(kurse=k))
+
+    assert run.cmd_kurse(None, auto_login=False, no_browser_fallback=True) == 0
+    assert gespeichert["kurse"] == [{"id": 1, "name": "Testkurs", "url": "u"}]
+    assert "[ok]" in capsys.readouterr().out
+
+
+def test_ilias_sync_scheitert_still_ohne_anmeldung(capsys, monkeypatch):
+    """Ohne Anmeldung: Rückgabe False und Meldung – kein Exception-Trace, kein Fenster."""
+    import contextlib
+    import run
+    from iliascore.quellen import ilias
+
+    # Echtes Playwright wäre hier purer Ballast: getestet wird der Fehlerpfad.
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: contextlib.nullcontext(None))
+
+    cfg = {"download_dir": "/tmp", "fach": [{"id": 1, "name": "F", "quelle": "ilias"}]}
+    monkeypatch.setattr(run, "get_stdin_credentials", lambda quelle="ilias": ("", ""))
+    # ilias.py greift über run.py auf AutoLoginFehler zu – das muss der Fake
+    # mitliefern, sonst prüft der Test die falsche Ausnahme.
+    monkeypatch.setattr(
+        "iliascore.quellen.ilias._run",
+        lambda: type("R", (), {
+            "AutoLoginFehler": run.AutoLoginFehler,
+            "ensure_logged_in": staticmethod(
+                lambda *a, **k: (_ for _ in ()).throw(run.AutoLoginFehler("Nicht eingeloggt"))),
+        })(),
+    )
+
+    assert ilias.sync_alle(cfg["fach"], cfg, {"creds": ("", ""), "no_browser": True}) is False
+    ausgabe = capsys.readouterr().out
+    assert "Nicht eingeloggt" in ausgabe
+    assert "Traceback" not in ausgabe
+
+
+def test_oeffentlicher_zugriff_wird_erklaert():
+    """Die App braucht diese Angabe, um ihre Hinweise ehrlich zu formulieren:
+    ILIAS ist ohne Login komplett zu, DaphneTF nicht. Fehlt das Feld oder ist es
+    unlesbar, darf der Vertrag nicht durchrutschen."""
+    for m in quellen.metadaten():
+        assert isinstance(m["oeffentlicher_zugriff"], bool), m["quelle"]
+        if m["auth"] == "keine":
+            assert m["oeffentlicher_zugriff"] is True, m["quelle"]
+
+    # Genau diese Trennung ist der Punkt – wenn sie verschwindet, wird die
+    # Hinweiskarte in der App wieder falsch ("lädt nur öffentliche Dateien").
+    ilias = next(m for m in quellen.metadaten() if m["quelle"] == "ilias")
+    daphne = next(m for m in quellen.metadaten() if m["quelle"] == "daphne")
+    assert ilias["oeffentlicher_zugriff"] is False
+    assert daphne["oeffentlicher_zugriff"] is True
+
+
+def test_oeffentlicher_zugriff_muss_bool_sein():
+    """Ein Plugin ohne das Feld wird als kaputt gemeldet, nicht geraten."""
+    import types
+    kaputt = types.ModuleType("quellen_kaputt")
+    kaputt.QUELLE = {
+        "quelle": "quellen_kaputt", "label": "Kaputt", "symbol": "x", "farbe": "blue",
+        "reihenfolge": 9, "auth": "form_login", "felder": [{"typ": "link"}],
+        "faehigkeiten": ["download"],
+    }
+    with pytest.raises(ValueError, match="oeffentlicher_zugriff"):
+        quellen._validiere("quellen_kaputt", kaputt)

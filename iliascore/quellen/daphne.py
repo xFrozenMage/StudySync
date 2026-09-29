@@ -46,6 +46,8 @@ QUELLE = {
     "farbe": "indigo",
     "reihenfolge": 1,
     "auth": "form_login",
+    # Öffentliche Dateien gehen ohne Anmeldung, geschützte nicht.
+    "oeffentlicher_zugriff": True,
     "felder": [
         {"typ": "name", "platzhalter": "z. B. Algorithmentheorie"},
         {"typ": "link", "platzhalter": "https://daphne.tf.uni-freiburg.de/ws2526/AlgoTheo/"},

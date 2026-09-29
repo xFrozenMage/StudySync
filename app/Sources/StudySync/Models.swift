@@ -12,6 +12,8 @@ struct Fach: Identifiable, Codable, Equatable {
     var regeln: Regeln
     var ziel: [String: String]
     var extraktion: Extraktion?
+    /// Quellenspezifische Zusatzfelder (siehe QUELLE["felder"] in iliascore/quellen/).
+    var felder: [String: String]?
 
     struct Regeln: Codable, Equatable {
         var folie: [String]
@@ -26,12 +28,12 @@ struct Fach: Identifiable, Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, quelle, link, pfad, plan, regeln, ziel, extraktion
+        case id, name, quelle, link, pfad, plan, regeln, ziel, extraktion, felder
     }
 
     init(id: Int, name: String, quelle: String? = nil, link: String? = nil,
          pfad: String? = nil, plan: [String: [String]], regeln: Regeln,
-         ziel: [String: String], extraktion: Extraktion?) {
+         ziel: [String: String], extraktion: Extraktion?, felder: [String: String]? = nil) {
         self.id = id
         self.name = name
         self.quelle = quelle
@@ -41,6 +43,7 @@ struct Fach: Identifiable, Codable, Equatable {
         self.regeln = regeln
         self.ziel = ziel
         self.extraktion = extraktion
+        self.felder = felder
     }
 
     init(from decoder: Decoder) throws {
@@ -53,6 +56,7 @@ struct Fach: Identifiable, Codable, Equatable {
         regeln = try c.decode(Regeln.self, forKey: .regeln)
         ziel = try c.decode([String: String].self, forKey: .ziel)
         extraktion = try c.decodeIfPresent(Extraktion.self, forKey: .extraktion)
+        felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
         if let dict = try? c.decode([String: [String]].self, forKey: .plan) {
             plan = dict
         } else if let dict = try? c.decode([String: String].self, forKey: .plan) {
@@ -73,6 +77,7 @@ struct Fach: Identifiable, Codable, Equatable {
         try c.encode(regeln, forKey: .regeln)
         try c.encode(ziel, forKey: .ziel)
         try c.encodeIfPresent(extraktion, forKey: .extraktion)
+        try c.encodeIfPresent(felder, forKey: .felder)
     }
 }
 

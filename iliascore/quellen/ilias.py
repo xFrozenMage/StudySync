@@ -18,6 +18,8 @@ QUELLE = {
     "farbe": "blue",
     "reihenfolge": 0,
     "auth": "browser_login",
+    # Ohne Anmeldung ist ILIAS komplett dicht: kein Kurs, keine Datei.
+    "oeffentlicher_zugriff": False,
     "felder": [{"typ": "name"}, {"typ": "kursliste"}],
     "faehigkeiten": ["download", "abgabe", "kursliste"],
 }

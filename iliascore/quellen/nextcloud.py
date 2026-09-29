@@ -31,6 +31,7 @@ QUELLE = {
     "farbe": "blue",
     "reihenfolge": 2,
     "auth": "keine",
+    "oeffentlicher_zugriff": True,
     "felder": [
         {"typ": "name", "platzhalter": "z. B. Übungsblätter"},
         {"typ": "link", "platzhalter": "https://host/index.php/s/<Token>"},

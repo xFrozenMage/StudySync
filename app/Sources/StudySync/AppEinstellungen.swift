@@ -124,17 +124,53 @@ enum AppEinstellungen {
 
     private static let loginItemManuellAusKey = "loginItemManuellAus"
 
-    /// Auto-Login bei abgelaufener Session über gespeicherte Zugangsdaten
-    /// (Passwort liegt im Apple Schlüsselbund).
-    static var autoLoginAktiv: Bool {
-        get { defaults.object(forKey: "autoLoginAktiv") == nil ? false : defaults.bool(forKey: "autoLoginAktiv") }
-        set { defaults.set(newValue, forKey: "autoLoginAktiv") }
+    // MARK: - Zugangsdaten je Quelle
+
+    /// Benutzername je Quelle (nicht geheim → UserDefaults). Schlüssel: die
+    /// Quellen-Kennung, z. B. "quellenBenutzerIlias".
+    static func quellenBenutzer(_ quelle: String) -> String {
+        defaults.string(forKey: "quellenBenutzer.\(quelle)") ?? ""
     }
 
-    /// Benutzername für den Auto-Login (nicht geheim → UserDefaults).
-    static var autoLoginBenutzer: String {
-        get { defaults.string(forKey: "autoLoginBenutzer") ?? "" }
-        set { defaults.set(newValue, forKey: "autoLoginBenutzer") }
+    static func setzeQuellenBenutzer(_ benutzer: String, quelle: String) {
+        let key = "quellenBenutzer.\(quelle)"
+        let wert = benutzer.trimmingCharacters(in: .whitespaces)
+        if wert.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else {
+            defaults.set(wert, forKey: key)
+        }
+    }
+
+    /// Ist für diese Quelle ein Passwort hinterlegt? Der Schlüsselbund ist die
+    /// Wahrheitsquelle – in den Einstellungen steht nur der Benutzername.
+    static func hatQuellenPasswort(_ quelle: String) -> Bool {
+        Schluesselbund.hatPasswort(fuer: quelle, benutzer: quellenBenutzer(quelle))
+    }
+
+    /// Quellen, für die Zugangsdaten hinterlegt sind (für den Login-Block).
+    static func quellenMitPasswort(in quellen: [QuellenEintrag]) -> [String] {
+        quellen.filter { $0.brauchtAnmeldung && hatQuellenPasswort($0.quelle) }
+            .map(\.quelle)
+    }
+
+    /// Reiter, den das Einstellungsfenster beim nächsten Öffnen zeigen soll.
+    ///
+    /// Nötig, weil die Notification „Anmeldungen öffnen“ auch dann kommt, wenn
+    /// das Fenster noch gar nicht existiert – dann ginge sie ins Leere. Der
+    /// Wunsch steht deshalb hier, bis das Fenster ihn gelesen hat.
+    static var wunschReiter: Int? {
+        get {
+            let wert = defaults.integer(forKey: "wunschReiter")
+            return wert == 0 ? nil : wert
+        }
+        set {
+            if let newValue, newValue > 0 {
+                defaults.set(newValue, forKey: "wunschReiter")
+            } else {
+                defaults.removeObject(forKey: "wunschReiter")
+            }
+        }
     }
 
     /// Vorwarnzeit für Abgabe-Erinnerungen in Tagen (1 = Vortag, 2 = 2 Tage vorher, 3 = 3 Tage vorher).
@@ -181,10 +217,10 @@ enum AppEinstellungen {
         set { defaults.set(Double(newValue), forKey: "seitenleistenBreite") }
     }
 
-    /// True, wenn Benutzer + gespeichertes Passwort für den Auto-Login bereitstehen.
-    static var autoLoginVerfuegbar: Bool {
-        guard autoLoginAktiv, !autoLoginBenutzer.isEmpty else { return false }
-        return Schluesselbund.holePassword(fuer: autoLoginBenutzer) != nil
+    /// True, wenn mindestens eine Quelle ein gespeichertes Passwort hat – nur
+    /// dann lohnt sich der Auto-Login-Aufwand im Sync.
+    static func autoLoginVerfuegbar(quellen: [QuellenEintrag] = Quellen.offline) -> Bool {
+        quellen.contains { $0.brauchtAnmeldung && hatQuellenPasswort($0.quelle) }
     }
 
     /// Erklärtext zum aktuellen Login-Item-Status.
@@ -282,6 +318,10 @@ extension Notification.Name {
     static let dashboardEinstellungGeaendert = Notification.Name("de.studysync.dashboardEinstellungGeaendert")
     /// Tutorial / Willkommens-Assistent öffnen.
     static let tutorialOeffnen = Notification.Name("de.studysync.tutorialOeffnen")
+    /// Anmeldungen in den Einstellungen öffnen (Reiter „Anmeldungen“).
+    static let reiterOeffnen = Notification.Name("de.studysync.reiterOeffnen")
+    /// Zugangsdaten geändert/gespeichert → Hinweiskarte im Hauptfenster prüfen.
+    static let anmeldungGeaendert = Notification.Name("de.studysync.anmeldungGeaendert")
     /// Aus dem Tutorial heraus das „Fach hinzufügen“-Sheet öffnen.
     static let fachHinzufuegenOeffnen = Notification.Name("de.studysync.fachHinzufuegenOeffnen")
     /// ILIAS-Abgabecache wurde aktualisiert (z. B. durch Sync oder Hintergrund-Fetch).

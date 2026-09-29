@@ -267,15 +267,16 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
             raise AutoLoginFehler(
                 "Auto-Login fehlgeschlagen (falsche oder abgelaufene Zugangsdaten) – "
                 "kein sichtbarer Browser geöffnet. Bitte Zugangsdaten in der App "
-                "unter Einstellungen → „Auto-Login (ILIAS)“ neu eintragen."
+                "unter Einstellungen → „Anmeldungen“ (bei ILIAS) neu eintragen."
             )
         print("[i] Fallback: manueller Login im sichtbaren Fenster.")
 
     if no_browser_fallback:
         raise AutoLoginFehler(
-            "Nicht eingeloggt (keine gültige Session) – kein sichtbarer Browser "
-            "geöffnet. Bitte Zugangsdaten für den Auto-Login in der App unter "
-            "Einstellungen → „Auto-Login (ILIAS)“ eintragen."
+            "Nicht eingeloggt (keine gültige Sitzung) – kein sichtbarer Browser "
+            "geöffnet. StudySync lädt ILIAS nur mit Anmeldung. Bitte Benutzername "
+            "und Passwort unter Einstellungen → „Anmeldungen“ → ILIAS eintragen; "
+            "danach genügt „Kurse aktualisieren“."
         )
 
     # Manueller Login im Browserfenster (headless=False => sichtbar)
@@ -1121,8 +1122,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
     print("\nFertig.")
 
 
-def cmd_kurse(pw, auto_login=False, no_browser_fallback=False):
-    """Holt die Kursliste von der Website und speichert sie in config.json."""
+def cmd_kurse(pw, auto_login=False, no_browser_fallback=False) -> int:
+    """Holt die Kursliste von der Website und speichert sie in config.json.
+
+    Rückgabe 0 = Kursliste aktualisiert, 1 = nicht möglich (kein Login).
+    """
     import iliascore.config as cfgmod
 
     try:
@@ -1130,7 +1134,11 @@ def cmd_kurse(pw, auto_login=False, no_browser_fallback=False):
                                                   no_browser_fallback=no_browser_fallback)
     except AutoLoginFehler as e:
         print(f"[fehler] {e}")
-        return
+        # Ohne Login die gespeicherte Offline-Liste nennen – die App zeigt sie
+        # im Kurs-Picker weiterhin an, damit der Dialog nicht leer ist.
+        from iliascore.quellen.ilias import _offline_kurse
+        _offline_kurse()
+        return 1
     try:
         kurse = get_courses(page)
     finally:
@@ -1141,6 +1149,7 @@ def cmd_kurse(pw, auto_login=False, no_browser_fallback=False):
     print(f"[ok] {len(kurse)} Kurse gespeichert in config.json (Offline-Snapshot).")
     for c in kurse:
         print(f"  - {c['name']}  [{c['id']}]")
+    return 0
 
 
 def cmd_quellen(args) -> int:
@@ -1631,7 +1640,9 @@ def cmd_daphne(args):
             print(f"  - {c['name']:<40} [{c['slug']}] ({c['period']}) -> {c['url']}")
     elif args.daphne_cmd == "login":
         import getpass
-        creds = get_stdin_credentials()
+        # Die Quelle ist Daphne – ohne "daphne" würde die Zugangsdatei nach
+        # ILIAS-Credentials durchsucht und der Aufruf ins Leere laufen.
+        creds = get_stdin_credentials("daphne")
         user, passwort = creds
         if not user or not passwort:
             user = input("Uni-Account (Benutzername): ").strip()
@@ -2018,6 +2029,11 @@ def main():
     p_pfad.add_argument("--id", type=int, help="Fach per ID")
     p_pfad.add_argument("--name", help="Fach per Name")
     p_pfad.add_argument("--pfad", help="Absoluter Ordnerpfad; leer = Standard (downloads/<Fachname>)")
+    p_umbenennen = fsub.add_parser("umbenennen", help="Fach umbenennen (Download-Ordner wandert mit)")
+    p_umbenennen.add_argument("--id", type=int, help="Fach per ID")
+    p_umbenennen.add_argument("--name", help="Fach per aktuellem Name")
+    p_umbenennen.add_argument("--neuer-name", required=True, dest="neuer_name",
+                              help="Neuer Anzeigename des Fachs")
     p_vorlage = fsub.add_parser("set-vorlage", help="Regeln + Abgabe-Stichworte + Plan des Faches als Vorlage speichern")
     p_vorlage.add_argument("--id", type=int, help="Fach per ID")
     p_vorlage.add_argument("--name", help="Fach per Name")
@@ -2089,7 +2105,9 @@ def main():
         elif args.cmd == "list":
             cmd_list(pw)
         elif args.cmd == "kurse":
-            cmd_kurse(pw, args.auto_login, args.no_browser)
+            # Rückgabewert durchreichen: sonst meldet die App einen fehlgeschla-
+            # genen Login als Erfolg (Exit-Code 0).
+            sys.exit(cmd_kurse(pw, args.auto_login, args.no_browser) or 0)
         elif args.cmd == "inspect":
             cmd_inspect(pw)
         elif args.cmd == "select":

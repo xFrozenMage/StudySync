@@ -1,9 +1,13 @@
 import Foundation
 import Security
 
-/// Speichert die ILIAS-Zugangsdaten sicher im Apple Schlüsselbund
+/// Speichert Zugangsdaten sicher im Apple Schlüsselbund
 /// (nur dieses Gerät, nach dem ersten Entsperren lesbar – auch beim
 /// Hintergrundstart über das Login-Item).
+///
+/// Jede Quelle hat ihr eigenes Konto ("quellen.<quelle>"), damit wirklich jede
+/// Quelle ihr eigenes Passwort hat. Die Konten sind unabhängig änderbar und
+/// löschbar; ein "Entfernen" bei einer Quelle fasst die anderen nicht an.
 enum Schluesselbund {
     private static let service = "de.studysync"
 
@@ -49,5 +53,36 @@ enum Schluesselbund {
             kSecAttrAccount as String: benutzer,
         ]
         SecItemDelete(query as CFDictionary)
+    }
+
+    // MARK: - Zugangsdaten je Quelle
+
+    /// Keychain-Konto einer Quelle. Der Benutzername steckt mit im Konto, damit
+    /// ein Passwortwechsel für einen anderen Account nicht versehentlich das
+    /// falsche trifft.
+    static func konto(fuer quelle: String, benutzer: String) -> String {
+        "quellen.\(quelle).\(benutzer)"
+    }
+
+    /// Ist für diese Quelle ein Passwort hinterlegt? Fragt den Schlüsselbund ab,
+    /// ohne das Passwort selbst zu laden.
+    static func hatPasswort(fuer quelle: String, benutzer: String) -> Bool {
+        holePasswort(fuer: quelle, benutzer: benutzer) != nil
+    }
+
+    static func holePasswort(fuer quelle: String, benutzer: String) -> String? {
+        guard !benutzer.isEmpty else { return nil }
+        return holePassword(fuer: konto(fuer: quelle, benutzer: benutzer))
+    }
+
+    @discardableResult
+    static func speicherePasswort(_ passwort: String, quelle: String, benutzer: String) -> Bool {
+        guard !benutzer.isEmpty else { return false }
+        return speichere(password: passwort, fuer: konto(fuer: quelle, benutzer: benutzer))
+    }
+
+    static func loeschePasswort(quelle: String, benutzer: String) {
+        guard !benutzer.isEmpty else { return }
+        loesche(benutzer: konto(fuer: quelle, benutzer: benutzer))
     }
 }
