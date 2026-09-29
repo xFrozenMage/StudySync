@@ -1150,7 +1150,14 @@ final class AppModel: ObservableObject {
             profs: profs,
             dest: zielOrdner,
             stdinText: stdinZugangsdaten(),
-            onLine: onZeile
+            onLine: { zeile in
+                // Originalen Callback aufrufen (falls die View welche erwartet)
+                onZeile(zeile)
+                // Zeile wie bei sync verarbeiten: Fehler erfassen, neue Dateien tracken,
+                // Statistik aktualisieren – sorgt für die "schöne" Darstellung wie
+                // beim Synchronisieren.
+                self.behandeleEngineZeile(zeile)
+            }
         )
     }
 
