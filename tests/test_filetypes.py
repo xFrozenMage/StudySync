@@ -35,3 +35,37 @@ class FiletypesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MedienErkennungTest(unittest.TestCase):
+    """Regression: Mediendateien müssen VOR dem Download erkannt werden.
+
+    Vorher lief der Skip erst nach dem vollständigen GET, wodurch Videos bei
+    jedem Sync erneut komplett übertragen und dann verworfen wurden.
+    """
+
+    def test_video_endungen(self):
+        for name in ("VL01.mp4", "VL01.MOV", "aufzeichnung.mkv", "clip.webm",
+                     "vortrag.m4v", "stream.wmv", "handy.mts"):
+            self.assertTrue(filetypes.is_media_file(name), name)
+
+    def test_audio_endungen(self):
+        for name in ("A1.mp3", "A1.m4a", "ton.wav", "aufnahme.flac", "lied.opus"):
+            self.assertTrue(filetypes.is_media_file(name), name)
+
+    def test_mime_type_allein_reicht(self):
+        self.assertTrue(filetypes.is_media_file("datei_ohne_endung", "video/mp4"))
+        self.assertTrue(filetypes.is_media_file("x", "audio/mpeg; charset=binary"))
+        self.assertTrue(filetypes.is_media_file("x", "VIDEO/MP4"))
+
+    def test_pdfs_und_archiv_sind_keine_medien(self):
+        for name in ("B01.pdf", "code.zip", "folien.pptx", "notebook.ipynb", "bild.png"):
+            self.assertFalse(filetypes.is_media_file(name), name)
+
+    def test_pdfs_mit_fremdem_content_type_bleiben_medienfrei(self):
+        self.assertFalse(filetypes.is_media_file("folien.pdf", "application/pdf"))
+        self.assertFalse(filetypes.is_media_file("daten.zip", "application/zip"))
+
+    def test_leerer_content_type(self):
+        self.assertFalse(filetypes.is_media_file("folien.pdf", ""))
+        self.assertFalse(filetypes.is_media_file("", ""))

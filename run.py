@@ -599,6 +599,22 @@ def get_pdf(opener, href: str) -> bytes | None:
         return None
 
 
+def _content_length(meta: str) -> int:
+    """Zieht die Content-Length aus dem gepackten HEAD-Metadaten-String.
+
+    head_pdf() liefert "content-type;content-length;content-disposition",
+    wobei jeder Teil leer sein kann – deshalb wird an den Semikolons
+    getrennt statt an festen Positionen gelesen.
+    """
+    teile = (meta or "").split(";")
+    if len(teile) < 2:
+        return 0
+    try:
+        return max(0, int(teile[1].strip()))
+    except (ValueError, IndexError):
+        return 0
+
+
 def _is_valid_file(path: Path) -> bool:
     """True, wenn die Datei wie eine vollständig geladene Datei aussieht (>0 Byte; bei PDF %PDF-Kopf)."""
     try:
@@ -709,6 +725,17 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
                 print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
                 return True
+
+        # Frühausstieg für Medien: Ohne das wird das komplette Video erst
+        # heruntergeladen und danach verworfen – und zwar bei JEDEM Sync
+        # erneut, weil der "vorhanden"-Check an `if sfx` hängt und mp4 kein
+        # sfx hat. Das war der Grund, warum das Überspringen länger dauerte
+        # als der Download der PDFs daneben.
+        if not sfx and filetypes.is_media_file(cname, raw_ctype):
+            groesse = _content_length(meta)
+            hinweis = f" ({groesse // (1024 * 1024)} MB)" if groesse > 0 else ""
+            print(f"  [überspringen] Mediendatei{hinweis}: {cname}", flush=True)
+            return True
 
         body = get_pdf(opener, href)
         if body is None:

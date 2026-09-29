@@ -23,6 +23,32 @@ SUPPORTED_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".svg", ".gif",
 }
 
+# Medienformate: nie herunterladen. Video/Audio ist genau der Fall, in dem
+# ein nachträglicher Skip den Download nicht mehr einspart, sondern nur
+# die Ausgabe verzögert – der volle Transfer ist da schon gelaufen.
+MEDIA_EXTENSIONS = {
+    ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".flv", ".wmv",
+    ".mpg", ".mpeg", ".3gp", ".ogv", ".mts", ".m2ts",
+    ".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".opus", ".wma",
+}
+
+MEDIA_MIME_PREFIXES = ("video/", "audio/")
+
+
+def is_media_file(name_or_path: str | Path, content_type: str = "") -> bool:
+    """True, wenn die Datei mit hoher Wahrscheinlichkeit Audio/Video ist.
+
+    Wird VOR dem Download geprüft, damit ein nicht unterstütztes Format
+    übersprungen wird, ohne es vorher vollständig zu übertragen. Genau
+    andersherum lief es früher: der Skip kam erst nach dem GET.
+    """
+    s = str(name_or_path).strip().lower()
+    if Path(s).suffix in MEDIA_EXTENSIONS:
+        return True
+    ct = (content_type or "").split(";")[0].strip().lower()
+    return ct.startswith(MEDIA_MIME_PREFIXES)
+
+
 # Zuordnung bekannter MIME-Types zu Dateiendungen
 MIME_TO_EXTENSION = {
     "application/pdf": ".pdf",

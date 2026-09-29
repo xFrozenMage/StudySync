@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+from email.message import Message
 import io
 import json
 import tempfile
@@ -370,3 +371,101 @@ class UmbenennenTest(unittest.TestCase):
 
             self.assertEqual(cfg["fach"][0]["name"], "Fach")
             self.assertIn("darf nicht leer sein", ausgabe)
+
+
+class MedienFruehausstiegTest(unittest.TestCase):
+    """Regression: run.download_one() darf Medien nicht erst herunterladen.
+
+    Der eigentliche Fehler war nicht die Erkennung, sondern die Reihenfolge:
+    der Skip stand hinter get_pdf(). Damit wurde jedes Video vollständig
+    übertragen – bei jedem Sync erneut, weil der "vorhanden"-Check an `sfx`
+    hängt und mp4 keins hat.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ziel = Path(self.tmp.name) / "downloads"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _opener(self, body_len, ctype, disp):
+        """Opener, der jeden GET mitzählt und die übertragene Menge zählt."""
+        self.gets = 0
+        self.gelesen = 0
+        ziel = self
+
+        class Resp:
+            def __init__(self):
+                self.rest = body_len
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                menge = self.rest if n is None or n < 0 else min(n, self.rest)
+                self.rest -= menge
+                ziel.gelesen += menge
+                return b"X" * menge
+
+            @property
+            def headers(self):
+                m = Message()
+                m["Content-Type"] = ctype
+                m["Content-Length"] = str(body_len)
+                m["Content-Disposition"] = disp
+                return m
+
+            status = 200
+
+        class Opener:
+            def open(inner, req, timeout=None):
+                if getattr(req, "method", None) == "HEAD":
+                    return Resp()
+                ziel.gets += 1
+                return Resp()
+
+        return Opener()
+
+    def _sync(self, name, body_len, ctype, disp):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.download_one(self._opener(body_len, ctype, disp),
+                             "https://ilias/f", name, self.ziel / name)
+        return buf.getvalue()
+
+    def test_video_wird_nicht_heruntergeladen(self):
+        out = self._sync("VL01.mp4", 300_000_000, "video/mp4",
+                         'attachment; filename="VL01.mp4"')
+        self.assertEqual(self.gets, 0, "Video wurde heruntergeladen – genau der Bug")
+        self.assertEqual(self.gelesen, 0)
+        self.assertIn("Mediendatei", out)
+        self.assertIn("286 MB", out)  # Größe aus dem HEAD, ohne Download
+
+    def test_audio_wird_nicht_heruntergeladen(self):
+        self._sync("A1.mp3", 60_000_000, "audio/mpeg", 'attachment; filename="A1.mp3"')
+        self.assertEqual(self.gets, 0)
+
+    def test_mediendatei_ohne_endung_wird_nicht_heruntergeladen(self):
+        out = self._sync("datei", 200_000_000, "video/mp4", "")
+        self.assertEqual(self.gets, 0)
+        self.assertIn("Mediendatei", out)
+
+    def test_video_ohne_content_type_ueber_endung_erkannt(self):
+        self._sync("VL02.mp4", 90_000_000, "", "")
+        self.assertEqual(self.gets, 0)
+
+    def test_landauflos_eine_grosse_unbekannte_endung_wird_heruntergeladen(self):
+        """Ohne Medienhinweis wird weiter geladen – Magic-Bytes bleiben möglich."""
+        self._sync("paket.bin", 1024, "application/octet-stream", "")
+        self.assertEqual(self.gets, 1)
+
+    def test_content_length_aus_head_meta(self):
+        self.assertEqual(run._content_length("video/mp4;12345;inline"), 12345)
+        self.assertEqual(run._content_length(";4096;"), 4096)
+        self.assertEqual(run._content_length("video/mp4"), 0)
+        self.assertEqual(run._content_length("video/mp4;keine-zahl;"), 0)
+        self.assertEqual(run._content_length(""), 0)
