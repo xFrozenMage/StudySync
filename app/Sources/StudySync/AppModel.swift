@@ -47,6 +47,16 @@ final class AppModel: ObservableObject {
     /// Beim Sync neu geladene PDFs (für die Abschluss-Notification: "3 neue Dateien…").
     private var syncNeueDateien: [String] = []
 
+    /// Katalog- und Detailantworten eines Kurses, pro Sitzung.
+    ///
+    /// Schlüssel: `id-<KursID>|dateien=<ja|nein>` oder `name-<FachID>|dateien=…`.
+    /// Das Abrufen der Dateilisten dauert je Kurs einige Sekunden (die KlaDaBa
+    /// lässt zwischen zwei Detailseiten nur 0,4 s Abstand) – deshalb wird es
+    /// nicht bei jedem Öffnen des Tabs wiederholt. Das `dateien` steckt im
+    /// Schlüssel, weil Katalog und Detailliste verschiedene Antworten sind
+    /// und einander nicht verdecken dürfen.
+    private var altklausurenCache: [String: KlaDaBaAntwort] = [:]
+
     /// Rate-Limit für Auto-Login-Schlüsselbund-Zugriffe: Bei wiederholtem
     /// Scheitern (kaputter Eintrag) nicht bei jedem 30s-Timer erneut `security`
     /// aufrufen, sondern kurz pausieren und den Nutzer benachrichtigen.
@@ -1154,7 +1164,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - KlaDaBa (Altklausuren & Prüfungsmaterial)
 
-    /// Durchsucht den KlaDaBa-Katalog (~479 Kurse) nach `query` und liefert sortierte Treffer.
+    /// Durchsucht den KlaDaBa-Katalog (~479 Kurse) und liefert sortierte Treffer.
     func suchKlaDaBaKurse(query: String) async -> [KlaDaBaKurs] {
         do {
             return try await engine.suchKlaDaBaKurse(query: query)
@@ -1163,38 +1173,76 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Lädt die Submissions für einen Kurs – entweder über die gespeicherte KlaDaBa-ID
-    /// oder per Fuzzy-Matching auf den Fachnamen (Fallback).
-    func ladeAltklausuren(fuer fach: Fach, kladabaKursId: Int? = nil) async -> KlaDaBaAntwort? {
+    /// Lädt die Einträge für einen Kurs – entweder über die ausgewählte
+    /// KlaDaBa-Kurs-ID oder per Namensabgleich auf den Fachnamen (Fallback).
+    ///
+    /// `mitDateien: true` liefert zusätzlich die Dateiliste je Eintrag. Die
+    /// Oberfläche braucht sie, um vor dem Download zu zeigen, was in einem
+    /// Eintrag steckt und was schon lokal ist. Ergebnis wird zwischengespeichert,
+    /// weil die Detailseiten der KlaDaBa mit Mindestabstand abgerufen werden.
+    ///
+    /// Der Zwischenspeicher trennt Katalog und Detailansicht als zwei
+    /// Einträge: eine Liste ohne Dateien darf nie eine mit Dateien verdecken
+    /// und umgekehrt – sonst fehlen nach einem Wechsel die Dateinamen.
+    ///
+    /// Mit `cache: true` (der Normalfall für die Katalogansicht) nutzt der
+    /// Engine den Platten-Cache und prüft im Hintergrund. `onZwischenstand`
+    /// bekommt dann den gespeicherten Stand, sobald er da ist, und den
+    /// frischen, sobald der nachkommt – die Ansicht zeigt also sofort etwas
+    /// und ersetzt es später, statt minutenlang auf den Server zu warten.
+    func ladeAltklausuren(
+        fuer fach: Fach,
+        kladabaKursId: Int? = nil,
+        mitDateien: Bool = false,
+        cache: Bool = true,
+        onFortschritt: ((Int, Int) -> Void)? = nil,
+        onZwischenstand: ((KlaDaBaAntwort) -> Void)? = nil
+    ) async -> KlaDaBaAntwort? {
+        let basis = kladabaKursId.map { "id-\($0)" } ?? "name-\(fach.id)"
+        // Dateien und Katalog sind verschiedene Antworten und dürfen sich
+        // nicht gegenseitig ersetzen.
+        let schluessel = "\(basis)|dateien=\(mitDateien)"
+        if let treffer = altklausurenCache[schluessel] {
+            onFortschritt?(treffer.submissions.count, treffer.submissions.count)
+            return treffer
+        }
         do {
-            // Wenn eine explizite KlaDaBa-Kurs-ID übergeben wird, nutze diese direkt
-            if let kid = kladabaKursId {
-                return try await engine.holeAltklausuren(kurs: String(kid))
+            let antwort = try await engine.holeAltklausuren(
+                kurs: kladabaKursId.map { String($0) } ?? fach.name,
+                details: mitDateien,
+                cache: cache,
+                onAntwort: onZwischenstand
+            )
+            if let antwort {
+                altklausurenCache[schluessel] = antwort
             }
-            return try await engine.holeAltklausuren(kurs: fach.name)
+            onFortschritt?(antwort?.submissions.count ?? 0, antwort?.submissions.count ?? 0)
+            return antwort
         } catch {
+            onFortschritt?(0, 0)
             return nil
         }
     }
 
-    func downloadAltklausuren(fuer fach: Fach, kursId: Int? = nil, profs: [String]? = nil, onZeile: @escaping (String) -> Void) async throws {
-        let zielOrdner = fachOrdner(fachId: fach.id).path
-        let kursArg = kursId.map { String($0) } ?? fach.name
+    /// Lädt die ausgewählten Einträge herunter und meldet jedes Ereignis.
+    ///
+    /// Bewusst über IDs und nicht über Dozentennamen: nur so lädt genau das,
+    /// was in der Oberfläche angehakt ist.
+    func downloadAltklausuren(
+        fuer fach: Fach,
+        kursId: Int? = nil,
+        submissionIds: [Int],
+        onEreignis: @escaping (AltklausurEreignis) -> Void
+    ) async throws {
         try await engine.downloadAltklausuren(
-            kurs: kursArg,
-            profs: profs,
-            dest: zielOrdner,
+            kurs: kursId.map { String($0) } ?? fach.name,
+            submissionIds: submissionIds,
+            dest: fachOrdner(fachId: fach.id).path,
             stdinText: stdinZugangsdaten(),
-            onLine: { zeile in
-                // Originalen Callback aufrufen (falls die View welche erwartet)
-                onZeile(zeile)
-                // Zeile wie bei sync verarbeiten: Fehler erfassen, neue Dateien tracken,
-                // Statistik aktualisieren – sorgt für die "schöne" Darstellung wie
-                // beim Synchronisieren.
-                self.behandeleEngineZeile(zeile)
-            }
+            onEreignis: onEreignis
         )
     }
+
 
     func altklausurenOrdner(fach: Fach) -> URL {
         fachOrdner(fachId: fach.id)

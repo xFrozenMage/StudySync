@@ -299,31 +299,109 @@ struct EngineClient {
         }
     }
 
-    func holeAltklausuren(kurs: String, prof: String? = nil) async throws -> KlaDaBaAntwort? {
+    /// Listet die Einträge eines Kurses.
+    ///
+    /// `details: true` holt zusätzlich die Dateiliste je Eintrag – dafür fragt
+    /// die KlaDaBa pro Eintrag eine Detailseite ab (der Server lässt bewusst
+    /// nur 0,4 s Abstand zu). Deshalb nicht per Voreinstellung, sondern
+    /// bewusst angefordert.
+    ///
+    /// Mit `cache: true` läuft der Engine im Hintergrundmodus: Er gibt den
+    /// gespeicherten Stand sofort aus und prüft danach erst die Seite 1. Auf
+    /// stdout landen deshalb bis zu zwei einzeilige JSON-Objekte. Jedes wird
+    /// über `onAntwort` gemeldet, in der Reihenfolge des Eintreffens – der
+    /// Aufrufer malt das erste Ergebnis sofort und ersetzt es durch das
+    /// zweite. `cache` und `details` zusammen ergeben keinen Sinn, dann zählt
+    /// nur der frische, vollständige Durchlauf.
+    func holeAltklausuren(
+        kurs: String,
+        prof: String? = nil,
+        details: Bool = false,
+        cache: Bool = false,
+        onAntwort: ((KlaDaBaAntwort) -> Void)? = nil
+    ) async throws -> KlaDaBaAntwort? {
         var args = ["altklausuren", "list", "--course", kurs, "--json"]
         if let prof, !prof.isEmpty {
             args += ["--prof", prof]
         }
+        if details {
+            args += ["--details"]
+        }
+
+        let mitCache = cache && !details
+        if mitCache {
+            args += ["--cache"]
+        }
+
+        let decoder = JSONDecoder()
+        var letzte: KlaDaBaAntwort?
+        if mitCache {
+            // Zeilenweise dekodieren statt den Block auszuschneiden: mit
+            // `--cache` sind es zwei eigenständige Objekte, und der erste soll
+            // ankommen, ohne auf den zweiten zu warten.
+            try await runAsync(args) { zeile in
+                let text = zeile.trimmingCharacters(in: .whitespaces)
+                guard text.hasPrefix("{"),
+                      let daten = text.data(using: .utf8),
+                      let antwort = try? decoder.decode(KlaDaBaAntwort.self, from: daten)
+                else { return }
+                letzte = antwort
+                onAntwort?(antwort)
+            }
+            return letzte
+        }
+
         var gesamt = ""
         try await runAsync(args) { zeile in
             gesamt += zeile + "\n"
         }
-        guard let data = gesamt.data(using: .utf8) else { return nil }
-        return try JSONDecoder().decode(KlaDaBaAntwort.self, from: data)
+        guard let daten = jsonAuszug(aus: gesamt) else { return nil }
+        return try? decoder.decode(KlaDaBaAntwort.self, from: daten)
     }
 
-    func downloadAltklausuren(kurs: String, profs: [String]? = nil, dest: String? = nil, stdinText: String? = nil, onLine: @escaping (String) -> Void) async throws {
-        var args = ["altklausuren", "download", "--course", kurs, "--auto-login"]
-        if let profs {
-            for p in profs where !p.isEmpty {
-                args += ["--prof", p]
-            }
+    /// Lädt genau die angegebenen Einträge herunter und meldet jeden
+    /// Fortschritt als strukturiertes Ereignis.
+    ///
+    /// Der Engine läuft mit `--progress-json`: Auf stdout steht dann nur noch
+    /// NDJSON, eine Zeile je Ereignis. Die klassische Textausgabe landet in
+    /// stderr und wird – falls überhaupt – als `text` durchgereicht. Deshalb
+    /// muss hier keine Zeile geraten werden.
+    func downloadAltklausuren(
+        kurs: String,
+        submissionIds: [Int],
+        dest: String? = nil,
+        stdinText: String? = nil,
+        onEreignis: @escaping (AltklausurEreignis) -> Void
+    ) async throws {
+        var args = ["altklausuren", "download", "--course", kurs,
+                    "--progress-json", "--auto-login"]
+        for id in submissionIds {
+            args += ["--submission", String(id)]
         }
         if let dest, !dest.isEmpty {
             args += ["--dest", dest]
         }
-        try await runAsync(args, stdinText: stdinText, onLine: onLine)
+
+        let decoder = JSONDecoder()
+        try await runAsync(args, stdinText: stdinText) { zeile in
+            let text = zeile.trimmingCharacters(in: .whitespaces)
+            guard text.hasPrefix("{") else { return }
+            guard let daten = text.data(using: .utf8),
+                  let ereignis = try? decoder.decode(AltklausurEreignis.self, from: daten)
+            else { return }
+            onEreignis(ereignis)
+        }
     }
+
+    /// Schneidet aus einer gemischten Ausgabe den JSON-Teil heraus. Logzeilen
+    /// (z. B. Warnungen der Engine) stehen davor oder danach und würden ein
+    /// Decodieren der ganzen Zeichenkette verhindern.
+    private func jsonAuszug(aus ausgabe: String) -> Data? {
+        guard let von = ausgabe.firstIndex(of: "{"),
+              let bis = ausgabe.lastIndex(of: "}") else { return nil }
+        return String(ausgabe[von...bis]).data(using: .utf8)
+    }
+
 
     // MARK: - ILIAS Abgaben
 
@@ -474,9 +552,10 @@ struct EngineClient {
         var geloescht: [String] = []
         let sessionFile = projectDir.appendingPathComponent("session.json")
         let abgabenFile = projectDir.appendingPathComponent("ilias_abgaben_cache.json")
+        let katalogFile = projectDir.appendingPathComponent("kladaba_katalog_cache.json")
         let kurseFile = projectDir.appendingPathComponent("kurse.json")
 
-        for f in [sessionFile, abgabenFile, kurseFile] {
+        for f in [sessionFile, abgabenFile, katalogFile, kurseFile] {
             if FileManager.default.fileExists(atPath: f.path) {
                 if (try? FileManager.default.removeItem(at: f)) != nil {
                     geloescht.append(f.lastPathComponent)
