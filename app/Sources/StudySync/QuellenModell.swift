@@ -79,6 +79,11 @@ struct QuellenEintrag: Identifiable, Codable, Equatable {
     /// Felder, die der Add-Dialog zusätzlich zum Namen abfragt.
     var optionaleFelder: [Feld] { felder.filter { $0.typ != .name } }
 
+    /// Alle Felder, die der Add-Dialog als Formular zeigt – in der Reihenfolge
+    /// des Plugins. Ohne `.name` wäre das Formular leer und der Button bliebe
+    /// immer aus, weil die Prüfung einen Namen verlangt.
+    var formularFelder: [Feld] { felder.filter { $0.typ != .kursliste } }
+
     struct Feld: Codable, Equatable, Identifiable {
         let typ: Typ
         let platzhalter: String?

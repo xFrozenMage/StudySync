@@ -139,7 +139,7 @@ struct FachHinzufuegenView: View {
                 kursListe(quelle)
             } else {
                 VStack(alignment: .leading, spacing: 11) {
-                    ForEach(quelle.optionaleFelder) { feld in
+                    ForEach(quelle.formularFelder) { feld in
                         textFeld(quelle: quelle, feld: feld)
                     }
                     hinweis(quelle)

@@ -110,6 +110,10 @@ struct LiquidGlassPill: View {
             }
             Text(text)
                 .font(.system(size: 11, weight: .medium, design: .rounded))
+                // Ein Umbruch würde die Pill in zwei Zeilen heben und damit
+                // die Höhe der umgebenden Karte verändern.
+                .lineLimit(1)
+                .fixedSize()
         }
         .foregroundStyle(aktiv ? tint : Color.secondary)
         .padding(.horizontal, 9)
