@@ -81,6 +81,16 @@ enum TimelineKategorie: Hashable {
     }
 }
 
+extension TimelineKategorie {
+    var farbe: Color {
+        switch self {
+        case .uebung: return .green
+        case .folie: return .blue
+        case .sonstiges: return .indigo
+        }
+    }
+}
+
 /// Identifiziert einen ausklappbaren Knoten (Woche + Kategorie) – es kann
 /// immer nur ein Fächer gleichzeitig geöffnet sein.
 struct TimelineKnotenID: Hashable {
@@ -451,6 +461,97 @@ struct TimelinePanel: View {
     }
 }
 
+/// EINE gemeinsame Quelle für alle Maße des Baums. Kopfbereich, Zeilen, Äste
+/// und Fußzeile rechnen alle damit – so können Spalten nie wieder auseinanderlaufen.
+enum TimelineLayout {
+    /// Breite der Datums-Spalte links (inkl. Innenabstand rechts).
+    static let labelBreite: CGFloat = 110
+    static let linienBreite: CGFloat = 4
+    static let linienDeckkraft: Double = 0.35
+    static let astHoehe: CGFloat = 36
+
+    /// x-Mitte der Spalte `index` (0...2) bei gegebener Gesamtbreite.
+    static func spaltenMitte(_ index: Int, breite: CGFloat) -> CGFloat {
+        let spalte = max(breite - labelBreite, 1) / 3
+        return labelBreite + spalte * (CGFloat(index) + 0.5)
+    }
+}
+
+/// Ein geschwungener Ast: startet senkrecht an der Wurzel und mündet senkrecht
+/// in die Spalte (S-Kurve), damit er nahtlos in den vertikalen Strang übergeht.
+private struct TimelineAst: Shape {
+    let vonX: CGFloat
+    let nachX: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: vonX, y: rect.minY))
+        p.addCurve(
+            to: CGPoint(x: nachX, y: rect.maxY),
+            control1: CGPoint(x: vonX, y: rect.midY),
+            control2: CGPoint(x: nachX, y: rect.midY)
+        )
+        return p
+    }
+}
+
+/// Kopfbereich: Wurzel → Äste → Beschriftung → kurzer Anschluss-Stummel.
+/// Die Äste enden ÜBER den Beschriftungen, damit keine Linie durch Text läuft.
+private struct TimelineKopfBereich: View {
+    private let kategorien: [TimelineKategorie] = [.uebung, .folie, .sonstiges]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geo in
+                let breite = geo.size.width
+                let wurzelX = TimelineLayout.spaltenMitte(1, breite: breite)
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(kategorien.enumerated()), id: \.offset) { index, kategorie in
+                        TimelineAst(
+                            vonX: wurzelX,
+                            nachX: TimelineLayout.spaltenMitte(index, breite: breite)
+                        )
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    Color.secondary.opacity(0.35),
+                                    kategorie.farbe.opacity(TimelineLayout.linienDeckkraft)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            style: StrokeStyle(lineWidth: TimelineLayout.linienBreite, lineCap: .round)
+                        )
+                    }
+                    Circle()
+                        .fill(Color.secondary.opacity(0.7))
+                        .frame(width: 8, height: 8)
+                        .position(x: wurzelX, y: 4)
+                }
+            }
+            .frame(height: TimelineLayout.astHoehe)
+
+            HStack(spacing: 0) {
+                Spacer().frame(width: TimelineLayout.labelBreite)
+                ForEach(kategorien, id: \.self) { kategorie in
+                    TimelineKopf(kategorie: kategorie).frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.vertical, 5)
+
+            HStack(spacing: 0) {
+                Spacer().frame(width: TimelineLayout.labelBreite)
+                ForEach(kategorien, id: \.self) { kategorie in
+                    Rectangle()
+                        .fill(kategorie.farbe.opacity(TimelineLayout.linienDeckkraft))
+                        .frame(width: TimelineLayout.linienBreite, height: 6)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+}
+
 struct TimelineBaum: View {
     let wochen: [TimelineWoche]
     let sucheText: String
@@ -462,61 +563,7 @@ struct TimelineBaum: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .top) {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        Spacer().frame(width: 90)
-                        TimelineKopf(kategorie: .uebung).frame(maxWidth: .infinity)
-                        TimelineKopf(kategorie: .folie).frame(maxWidth: .infinity)
-                        TimelineKopf(kategorie: .sonstiges).frame(maxWidth: .infinity)
-                    }
-                    .padding(.bottom, 6)
-
-                    if wochen.isEmpty == false {
-                        HStack(spacing: 0) {
-                            Spacer().frame(width: 90)
-                            Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
-                            Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
-                            Circle().fill(Color.secondary.opacity(0.4)).frame(width: 6, height: 6).frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-                .padding(.top, 10)
-
-                GeometryReader { m in
-                    let spaltenbreite = max(m.size.width - 90, 1)
-                    let ersteX = 90 + spaltenbreite / 6
-                    let mitteX = 90 + spaltenbreite / 2
-                    let letzteX = 90 + spaltenbreite * 5 / 6
-                    let wurzelX = mitteX
-
-                    ZStack {
-                        Path { p in
-                            p.move(to: CGPoint(x: wurzelX, y: 3))
-                            p.addLine(to: CGPoint(x: ersteX, y: m.size.height))
-                        }
-                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .green.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-
-                        Path { p in
-                            p.move(to: CGPoint(x: wurzelX, y: 3))
-                            p.addLine(to: CGPoint(x: mitteX, y: m.size.height))
-                        }
-                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .blue.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-
-                        Path { p in
-                            p.move(to: CGPoint(x: wurzelX, y: 3))
-                            p.addLine(to: CGPoint(x: letzteX, y: m.size.height))
-                        }
-                        .stroke(LinearGradient(colors: [Color.secondary.opacity(0.3), .indigo.opacity(0.6)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-
-                        Circle()
-                            .fill(Color.secondary.opacity(0.7))
-                            .frame(width: 8, height: 8)
-                            .position(x: wurzelX, y: 3)
-                    }
-                }
-            }
-            .frame(height: 48)
+            TimelineKopfBereich()
 
             if wochen.isEmpty {
                 Text("Noch keine heruntergeladenen Dateien vorhanden.")
@@ -528,8 +575,10 @@ struct TimelineBaum: View {
                     TimelineZeile(woche: woche, treffer: istSuchTreffer(woche), sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: { store.diffAnfrage = $0 })
                 }
                 HStack(spacing: 0) {
-                    Spacer().frame(width: 90)
-                    Rectangle().fill(Color.clear).frame(width: 3, height: 10).frame(maxWidth: .infinity)
+                    Spacer().frame(width: TimelineLayout.labelBreite)
+                    Rectangle().fill(Color.clear)
+                        .frame(width: TimelineLayout.linienBreite, height: 10)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -628,7 +677,7 @@ private struct TimelineZeile: View {
         VStack(spacing: 0) {
             if woche.istAktuelleWoche {
                 HStack {
-                    Spacer().frame(width: 90)
+                    Spacer().frame(width: TimelineLayout.labelBreite)
                     Rectangle()
                         .fill(Color.red.opacity(0.8))
                         .frame(height: 1)
@@ -640,8 +689,8 @@ private struct TimelineZeile: View {
                 Text(wocheDatumText)
                     .font(.caption2)
                     .foregroundStyle(Color.secondary)
-                    .frame(width: 80, alignment: .trailing)
                     .padding(.trailing, 10)
+                    .frame(width: TimelineLayout.labelBreite, alignment: .trailing)
 
                 TimelineKnoten(id: TimelineKnotenID(woche: woche.id, kategorie: .uebung), dateien: woche.uebungen, farbe: .green, abstand: woche.abstandZurVorwoche, sucheText: sucheText, inhaltsIndex: inhaltsIndex, onDateiDiff: onDateiDiff)
                     .frame(maxWidth: .infinity)
@@ -690,21 +739,18 @@ private struct TimelineKnoten: View {
         ZStack {
             Color.white.opacity(0.001)
 
-            GeometryReader { geo in
-                Path { p in
-                    if abstand > 1 {
-                        p.move(to: CGPoint(x: geo.size.width / 2 - 2, y: 0))
-                        p.addLine(to: CGPoint(x: geo.size.width / 2 + 2, y: 0))
-                    }
-                    p.move(to: CGPoint(x: geo.size.width / 2, y: 0))
-                    p.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height))
+            ZStack(alignment: .top) {
+                Rectangle()
+                    .fill(farbe.opacity(dateien.isEmpty ? 0.18 : TimelineLayout.linienDeckkraft))
+                    .frame(width: TimelineLayout.linienBreite)
+                // Markierung, wenn Wochen ohne Dateien übersprungen wurden
+                if abstand > 1 {
+                    Capsule()
+                        .fill(farbe.opacity(0.6))
+                        .frame(width: 12, height: TimelineLayout.linienBreite)
                 }
-                .stroke(
-                    Color.secondary.opacity(dateien.isEmpty ? 0.15 : 0.4),
-                    style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                )
             }
-            .frame(width: 3)
+            .frame(maxHeight: .infinity)
 
             if dateien.isEmpty {
                 Circle()
