@@ -142,3 +142,78 @@ struct Konfig: Codable {
         var name: String
     }
 }
+// MARK: - Zielordner eines Faches
+
+/// Wie `iliascore.organize.sanitize`: Fachnamen landen in Pfaden.
+func dateiNameSafe(_ name: String) -> String {
+    var s = name
+    for ch in "\\/:*?\"<>|" {
+        s = s.replacingOccurrences(of: String(ch), with: "_")
+    }
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    return t.isEmpty ? "kurs" : t
+}
+
+extension Fach {
+    /// Der Ordner, in den `Folien/`, `Uebungen/` und `Sonstiges/` gehen.
+    ///
+    /// Spiegelt `iliascore.organize.course_dir`. Beide Seiten müssen dieselbe
+    /// Antwort geben – standen hier und dort verschiedene, zeigte die App einen
+    /// anderen Ordner an, als die Engine beschreibt, und der Sync legte seine
+    /// Dateien ins Leere.
+    ///
+    /// * Ohne `pfad`: `<downloadDir>/<Fachname>`.
+    /// * Mit `pfad`: `<pfad>/<Fachname>` – der gewählte Ordner ist der
+    ///   übergeordnete. Wer „Desktop“ wählt, bekommt `Desktop/Mathe II/`.
+    ///   Vorher wären `Folien/` und `Uebungen/` direkt auf dem Desktop
+    ///   gelandet und der Desktop wäre praktisch unbrauchbar.
+    /// * Ausnahme: enthält `pfad` schon ein Fachordner-Gerüst, gilt er selbst
+    ///   als Fachordner. In älteren Ständen war der gewählte Pfad nämlich
+    ///   selbst der Fachordner; ohne diese Ausgabe rutschten solche Fächer
+    ///   nach dem Update eine Ebene tiefer.
+    func zielordner(downloadDir: String) -> URL {
+        zielordner(pfad: pfad, standard: downloadDir)
+    }
+
+    /// Der Ordner, den das Fach **ohne** eigenen Speicherort bekommen würde.
+    ///
+    /// Für das Zurücksetzen: `zielordner(downloadDir:)` beantwortet „wo liegt
+    /// es jetzt?“, hier braucht man „wo läge es ohne eigenen Pfad?“.
+    func standardordner(downloadDir: String) -> URL {
+        zielordner(pfad: nil, standard: downloadDir)
+    }
+
+    /// Welcher Fachordner entstünde, wenn dieser Pfad eingetragen würde?
+    ///
+    /// Für die Vorschau vor dem Speichern: die Rückfrage zeigt den Ordner an,
+    /// der danach wirklich existiert. Aus „Desktop“ wird „Desktop/Mathe II“ –
+    /// würde man hier den rohen Pfad anzeigen, verspräche die Oberfläche einen
+    /// Ordner, den es nicht gibt.
+    func zielordner(pfad neuerPfad: String?, standard: String) -> URL {
+        let name = dateiNameSafe(self.name)
+        guard let neuerPfad, !neuerPfad.isEmpty else {
+            return URL(fileURLWithPath: standard).appendingPathComponent(name)
+        }
+        let ordner = URL(fileURLWithPath: neuerPfad)
+        if istFachordner(ordner) { return ordner }
+        return ordner.appendingPathComponent(name)
+    }
+
+    /// Liegt in `ordner` schon das Ordnergerüst eines Faches?
+    ///
+    /// Verlangt werden *beide* Sortierordner. Ein einzelner Ordner namens
+    /// „Uebungen“ ist kein Beweis: auf einem Desktop oder in „Dokumente“ kann
+    /// so einer zufällig liegen, und dann hielte die App den ganzen Desktop für
+    /// den Fachordner. Umgekehrt hat ein echter Fachordner immer beide, weil
+    /// der Sorter sie anlegt.
+    func istFachordner(_ ordner: URL) -> Bool {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: ordner.path, isDirectory: &isDir),
+              isDir.boolValue
+        else { return false }
+        guard let vorhanden = try? FileManager.default.contentsOfDirectory(atPath: ordner.path)
+        else { return false }
+        return vorhanden.contains(ziel["folie"] ?? "Folien")
+            && vorhanden.contains(ziel["uebung"] ?? "Uebungen")
+    }
+}

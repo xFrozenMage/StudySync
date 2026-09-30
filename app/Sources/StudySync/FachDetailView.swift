@@ -374,6 +374,11 @@ struct FachDetailView: View {
     @State private var ausgewaehlterTab: FachTab = .uebersicht
     @State private var syncEintraege: [SyncEintrag] = []
     @State private var zeigeOrdnerPicker = false
+    /// Neuer Speicherort, auf den der Nutzer gerade zeigt – noch nicht gesetzt.
+    /// Leerer String heißt „zurücksetzen auf den Standardordner“.
+    @State private var pfadVorschlag: String?
+    @State private var zeigeVerschiebenFrage = false
+    @State private var pfadHinweis: String?
     @State private var sucheText = ""
     @State private var suchTreffer: [SuchTreffer] = []
     @State private var suchSuche: String?
@@ -419,6 +424,142 @@ struct FachDetailView: View {
 
     private var zielText: String {
         model.fachOrdner(fuer: fach).path
+    }
+
+    // MARK: - Speicherort wechseln
+
+    /// Wohin der Ordner wandern würde, wenn der aktuelle Vorschlag bestätigt wird.
+    private var pfadZielordner: URL {
+        // Der gewählte Ordner ist der *übergeordnete*: aus „Desktop“ wird
+        // „Desktop/Mathe II“. Hier den rohen Pfad anzuzeigen hieße, im Dialog
+        // einen Ordner zu versprechen, den es nicht gibt.
+        fach.zielordner(pfad: pfadVorschlag, standard: model.downloadDir)
+    }
+
+    /// Der Ordner, der beim Wechsel mitwandern würde – der jetzige.
+    private var pfadAlterOrdner: URL {
+        model.fachOrdner(fuer: fach)
+    }
+
+    /// Gibt es überhaupt etwas zu tragen? Ohne Inhalt frage ich nicht nach,
+    /// das wäre eine reine Rückfrage ohne Konsequenz.
+    private var ordnerHatInhalt: Bool {
+        model.enthaeltDateien(pfadAlterOrdner)
+    }
+
+    private var verschiebenTitel: String {
+        pfadVorschlag?.isEmpty == false
+            ? "Ordner mit nach „\(pfadZielordner.lastPathComponent)“ verschieben?"
+            : "Ordner zurück in „\(pfadZielordner.path)“ verschieben?"
+    }
+
+    private var verschiebenText: String {
+        let alt = pfadAlterOrdner.path
+        let neu = pfadZielordner.path
+        return """
+        „\(fach.name)“ hat schon einen Ordner an einem anderen Ort:
+        \(alt)
+
+        Soll er nach
+        \(neu)
+        mitwandern? Die Dateien bleiben dabei erhalten. „Nur Pfad ändern“ lässt \
+        den Ordner stehen – dann lädt die App beim nächsten Sync alles noch einmal.
+        """
+    }
+
+    /// Merkt den Wunsch vor und fragt nach, wenn wirklich Dateien betroffen sind.
+    private func frageNachVerschieben(neu pfad: String) {
+        pfadHinweis = nil
+        let gleichesZiel = (pfad.isEmpty
+            ? model.standardOrdner(fuer: fach).path
+            : pfad) == pfadAlterOrdner.path
+        pfadVorschlag = pfad
+        if gleichesZiel {
+            // Nichts zu tun – das Backend würde es nur mit einer Meldung quittieren.
+            pfadVorschlag = nil
+            return
+        }
+        if ordnerHatInhalt {
+            zeigeVerschiebenFrage = true
+        } else {
+            setzePfadMitOrdner()
+        }
+    }
+
+    private func setzePfadMitOrdner() {
+        setzePfad(ohneOrdner: false)
+    }
+
+    private func setzePfadOhneOrdner() {
+        setzePfad(ohneOrdner: true)
+    }
+
+    /// Warum der Speicherort nicht gewechselt wurde.
+    ///
+    /// Steht im Übersicht-Tab genau dort, wo der Pfad angezeigt wird – nicht
+    /// versteckt im Regeln-Tab, denn wer den Speicherort wechselt, schaut auf
+    /// die Übersicht. Der Text kommt vom Backend, damit Anzeige und Grund
+    /// nicht auseinanderlaufen können.
+    @ViewBuilder
+    private var pfadHinweisKarte: some View {
+        if let hinweis = pfadHinweis {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Speicherort nicht geändert")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.orange)
+                    Text(hinweis)
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    pfadHinweis = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Meldung schließen")
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.25))
+            )
+        }
+    }
+
+    private func setzePfad(ohneOrdner: Bool) {
+        let pfad = pfadVorschlag ?? fach.pfad ?? ""
+        pfadVorschlag = nil
+        var args = ["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", pfad]
+        if ohneOrdner {
+            args.append("--ohne-ordner")
+        }
+        // Kein `completion`, das den Hinweis wieder löscht: der Rückweg läuft
+        // nach der letzten Ausgabezeile, der orange Kasten wäre damit eine
+        // Augeblicke lang zu sehen und dann weg.
+        model.runFach(args, onAusgabe: { zeile in
+            guard zeile.hasPrefix("[!]") else { return }
+            let text = zeile
+                .replacingOccurrences(of: "[!] ", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            pfadHinweis = text
+            Benachrichtigung.senden(
+                titel: "Speicherort nicht geändert",
+                body: "\(fach.name): \(text)"
+            )
+        })
     }
 
     /// Die Zielordner, die dieses Fach schon belegt. Ein eigener Ordner darf
@@ -495,8 +636,19 @@ struct FachDetailView: View {
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 _ = url.startAccessingSecurityScopedResource()
-                model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", url.path])
+                frageNachVerschieben(neu: url.path)
             }
+        }
+        .confirmationDialog(
+            verschiebenTitel,
+            isPresented: $zeigeVerschiebenFrage,
+            titleVisibility: .visible
+        ) {
+            Button("Ordner mitverschieben", action: setzePfadMitOrdner)
+            Button("Nur Pfad ändern", action: setzePfadOhneOrdner)
+            Button("Abbrechen", role: .cancel) { pfadVorschlag = nil }
+        } message: {
+            Text(verschiebenText)
         }
         .onDisappear {
             planSpeicherTimer?.invalidate()
@@ -661,7 +813,7 @@ struct FachDetailView: View {
 
             if fach.pfad != nil {
                 Button {
-                    model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
+                    frageNachVerschieben(neu: "")
                 } label: {
                     Label("Zielordner zurücksetzen", systemImage: "arrow.uturn.backward")
                 }
@@ -885,6 +1037,13 @@ struct FachDetailView: View {
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                             .foregroundStyle(.secondary)
                         Spacer()
+                        Button {
+                            zeigeOrdnerPicker = true
+                        } label: {
+                            Label("Ändern …", systemImage: "folder")
+                        }
+                        .controlSize(.small)
+                        .help("Anderen Speicherort wählen")
                     }
 
                     Text(zielText)
@@ -898,12 +1057,15 @@ struct FachDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
+                                        pfadHinweisKarte
+
                     if !syncEintraege.isEmpty {
                         Divider()
                             .opacity(0.3)
                         syncKacheln
                         syncVerlauf
                     }
+
                 }
                 .liquidGlassCard(cornerRadius: 14, padding: 16)
             }
@@ -1039,6 +1201,8 @@ struct FachDetailView: View {
                         .font(.system(size: 11, design: .rounded))
                         .foregroundStyle(.secondary)
 
+                    pfadHinweisKarte
+
                     VStack(alignment: .leading, spacing: 8) {
                         Text(zielText)
                             .font(.system(size: 11, design: .monospaced))
@@ -1058,7 +1222,7 @@ struct FachDetailView: View {
 
                             if fach.pfad != nil {
                                 Button("Zurücksetzen") {
-                                    model.runFach(["fach", "set-pfad", "--id", "\(fach.id)", "--pfad", ""])
+                                    frageNachVerschieben(neu: "")
                                 }
                                 .controlSize(.small)
                                 .help("Auf den Standardpfad aus den Einstellungen zurücksetzen")

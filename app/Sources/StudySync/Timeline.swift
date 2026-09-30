@@ -194,16 +194,7 @@ enum TimelineScanner {
     }
 
     private static func fachOrdner(fach: Fach, engine: EngineClient) -> URL {
-        if let pfad = fach.pfad, pfad.isEmpty == false {
-            return URL(fileURLWithPath: pfad)
-        }
-        let base: URL
-        if let cfg = try? engine.loadConfig() {
-            base = URL(fileURLWithPath: cfg.download_dir)
-        } else {
-            base = engine.projectDir.appendingPathComponent("downloads")
-        }
-        return base.appendingPathComponent(timelineNameSafe(fach.name))
+        fach.zielordner(downloadDir: standardDownloadDir(engine))
     }
 
     private static func ordnerName(_ fach: Fach, _ kategorie: TimelineKategorie) -> String {
@@ -212,15 +203,6 @@ enum TimelineScanner {
         case .folie: return fach.ziel["folie"] ?? "Folien"
         case .sonstiges: return "Sonstiges"
         }
-    }
-
-    private static func timelineNameSafe(_ name: String) -> String {
-        var s = name
-        for ch in "\\/:*?\"<>|" {
-            s = s.replacingOccurrences(of: String(ch), with: "_")
-        }
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? "kurs" : t
     }
 
     private static func scanneOrdner(_ ordner: URL, kategorie: TimelineKategorie) -> [TimelineDatei] {

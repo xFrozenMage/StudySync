@@ -457,17 +457,26 @@ final class AppModel: ObservableObject {
         runFach(["fach", "umbenennen", "--id", "\(id)", "--neuer-name", name])
     }
 
-    func runFach(_ arguments: [String], completion: (() -> Void)? = nil) {
+    /// Führt einen `fach`-Befehl im Engine aus.
+    ///
+    /// `onAusgabe` bekommt jede Zeile, die der Engine auf stdout schreibt.
+    /// Ohne diesen Rückweg landen Meldungen wie „der Zielordner ist belegt“
+    /// nirgends: sie stehen nur im Log, und der Nutzer wundert sich, warum
+    /// sein Pfad trotzdem nicht gesetzt wurde.
+    func runFach(_ arguments: [String],
+                 completion: (() -> Void)? = nil,
+                 onAusgabe: ((String) -> Void)? = nil) {
         // Nacheinander ausführen (siehe runFachKette) – verhindert parallele
         // Prozesse auf config.json.
         let vorherige = runFachKette
         runFachKette = Task { @MainActor in
             await vorherige?.value
-            await runFachImpl(arguments, completion: completion)
+            await runFachImpl(arguments, completion: completion, onAusgabe: onAusgabe)
         }
     }
 
-    private func runFachImpl(_ arguments: [String], completion: (() -> Void)?) async {
+    private func runFachImpl(_ arguments: [String], completion: (() -> Void)?,
+                             onAusgabe: ((String) -> Void)?) async {
         do {
             var args = arguments
             var stdinText: String?
@@ -489,7 +498,10 @@ final class AppModel: ObservableObject {
                 if istKurse { kurseLaeuft = false }
             }
             Benachrichtigung.logg("runFach: \(arguments.joined(separator: " "))")
-            try await engine.runAsync(args, stdinText: stdinText) { _ in }
+            try await engine.runAsync(args, stdinText: stdinText) { zeile in
+                Benachrichtigung.logg(zeile)
+                onAusgabe?(zeile)
+            }
             Benachrichtigung.logg("runFach fertig: \(arguments.first ?? "")")
             reloadAll()
             completion?()
@@ -545,8 +557,31 @@ final class AppModel: ObservableObject {
         syncFach(id: id, onLine: { _ in }, completion: { _ in })
     }
 
+    /// Wurzelevel des Download-Ordners aus der Konfiguration.
+    var downloadDir: String { standardDownloadDir(engine) }
+
     func fachOrdner(fuer fach: Fach) -> URL {
         fachOrdnerFuer(fach, engine: engine)
+    }
+
+    /// Liegt im Ordner mindestens eine echte, fertige Datei?
+    ///
+    /// Für die Rückfrage vor einem Ordnerwechsel: einen leeren Ordner zu
+    /// verschieben ist ein Vorgang ohne Risiko und ohne Nutzen – da fragt die
+    /// Oberfläche gar nicht erst. Versteckte Dateien und `.part`-Reste zählen
+    /// nicht mit, sonst wäre ein laufender Sync „nicht leer“.
+    func enthaeltDateien(_ url: URL) -> Bool {
+        !istOrdnerLeer(url)
+    }
+
+    /// Der Ordner, den ein Fach **ohne** eigenen Speicherort bekommen würde.
+    ///
+    /// `fachOrdner(fuer:)` beantwortet die Frage „wo liegt es jetzt?“. Für das
+    /// Zurücksetzen braucht man aber die andere Frage: „wo läge es, wenn ich
+    /// den eigenen Pfad entferne?“ – sonst kann der Rückfrage-Dialog nicht
+    /// sagen, wohin der Ordner wandern würde.
+    func standardOrdner(fuer fach: Fach) -> URL {
+        fach.standardordner(downloadDir: standardDownloadDir(engine))
     }
 
     func oeffneImFinder(fach: Fach) {
@@ -1252,40 +1287,25 @@ final class AppModel: ObservableObject {
 }
 
 /// Datei-Funktion (nicht MainActor-gebunden) für den Fach-Zielordner.
-private func fachOrdnerFuer(_ fach: Fach, engine: EngineClient) -> URL {
-    if let pfad = fach.pfad, !pfad.isEmpty {
-        return URL(fileURLWithPath: pfad)
-    }
-    let base: URL
+/// Woher der Standard-Download-Ordner kommt.
+///
+/// `downloadDir` aus der Config, und wenn die nicht lesbar ist, der
+/// mitgelieferte `downloads/`-Ordner neben dem Projekt. Genau diese Rückfall-
+/// Kette stand dreimal an drei Stellen im Code.
+func standardDownloadDir(_ engine: EngineClient) -> String {
     if let cfg = try? engine.loadConfig() {
-        base = URL(fileURLWithPath: cfg.download_dir)
-    } else {
-        base = engine.projectDir.appendingPathComponent("downloads")
+        return cfg.download_dir
     }
-    return base.appendingPathComponent(dateiNameSafe(fach.name))
+    return engine.projectDir.appendingPathComponent("downloads").path
 }
 
-private func dateiNameSafe(_ name: String) -> String {
-    var s = name
-    for ch in "\\/:*?\"<>|" {
-        s = s.replacingOccurrences(of: String(ch), with: "_")
-    }
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    return t.isEmpty ? "kurs" : t
+private func fachOrdnerFuer(_ fach: Fach, engine: EngineClient) -> URL {
+    fach.zielordner(downloadDir: standardDownloadDir(engine))
 }
 
 /// Freie (nicht MainActor-gebundene) Zielordner-Berechnung für Hintergrund-Scans.
 private func zielOrdnerDatei(_ fach: Fach, engine: EngineClient) -> URL {
-    if let pfad = fach.pfad, !pfad.isEmpty {
-        return URL(fileURLWithPath: pfad)
-    }
-    let base: URL
-    if let cfg = try? engine.loadConfig() {
-        base = URL(fileURLWithPath: cfg.download_dir)
-    } else {
-        base = engine.projectDir.appendingPathComponent("downloads")
-    }
-    return base.appendingPathComponent(dateiNameSafe(fach.name))
+    fach.zielordner(downloadDir: standardDownloadDir(engine))
 }
 
 /// Freie Variante von istOrdnerLeer – läuft auf Hintergrund-Threads.
