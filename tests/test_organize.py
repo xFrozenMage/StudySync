@@ -25,16 +25,21 @@ class OrganizeTest(unittest.TestCase):
         )
 
     def test_course_dir_mit_eigenem_pfad(self):
-        fach = {**FACH, "pfad": "/Benutzer/Peter/Doku/Minte"}
+        """Der gewählte Ordner ist der übergeordnete, nicht der Fachordner.
+
+        Wer „Desktop“ wählt, will `Desktop/Mathe II/` haben – nicht, dass ihm
+        `Folien/` und `Uebungen/` direkt auf den Desktop gelegt werden.
+        """
+        fach = {**FACH, "pfad": "/Benutzer/Peter/Desktop"}
         self.assertEqual(
             organize.course_dir(Path("/root"), fach),
-            Path("/Benutzer/Peter/Doku/Minte"),
+            Path("/Benutzer/Peter/Desktop/Test_Mathe"),
         )
 
     def test_target_path_mit_eigenem_pfad(self):
-        fach = {**FACH, "pfad": "/Benutzer/Peter/Doku/Minte"}
+        fach = {**FACH, "pfad": "/Benutzer/Peter/Desktop"}
         p = organize.target_path(fach, organize.course_dir(Path("/root"), fach), "folien", "vorlesung-01.pdf")
-        self.assertEqual(p, Path("/Benutzer/Peter/Doku/Minte/Folien/vorlesung-01.pdf"))
+        self.assertEqual(p, Path("/Benutzer/Peter/Desktop/Test_Mathe/Folien/vorlesung-01.pdf"))
 
     def test_folie(self):
         p = organize.target_path(FACH, Path("/r"), "folien", "vorlesung-01.pdf")
@@ -86,3 +91,337 @@ class OrganizeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# --- verschiebe_fach_ordner --------------------------------------------------
+#
+# Auslöser ist der Wunsch, beim Wechsel des Speicherorts nicht bei null
+# anzufangen: Wer „Mathematik II“ nach /Volumes/Uni legt, will die vorhandenen
+# Folien dort haben und nicht ein zweites Mal geladen bekommen.
+
+
+def test_verschiebt_den_ordner_mitsamt_inhalt(tmp_path):
+    alt = tmp_path / "downloads" / "Mathe"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Folien" / "w1.pdf").write_text("a")
+    (alt / "Uebungen").mkdir()
+    neu = tmp_path / "Uni" / "Mathe"
+
+    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "verschoben"
+    assert not alt.exists(), "der alte Ordner darf nicht als Kopie zurückbleiben"
+    assert (neu / "Folien" / "w1.pdf").read_text() == "a"
+    assert (neu / "Uebungen").is_dir()
+
+
+def test_verschiebt_auch_wenn_der_zielordner_noch_nicht_existiert(tmp_path):
+    alt = tmp_path / "Mathe"
+    alt.mkdir()
+    (alt / "x.pdf").write_text("a")
+    neu = tmp_path / "tief" / "versteckt" / "Mathe"
+
+    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "verschoben"
+    assert (neu / "x.pdf").read_text() == "a"
+
+
+def test_ohne_inhalt_gibt_es_nichts_zu_tun(tmp_path):
+    status, meldung = organize.verschiebe_fach_ordner(tmp_path / "gibtsnicht", tmp_path / "hier")
+    assert status == "nichts"
+    assert "nichts zu verschieben" in meldung
+
+
+def test_gleiches_ziel_ist_kein_vorgang(tmp_path):
+    d = tmp_path / "Mathe"
+    d.mkdir()
+    (d / "x.pdf").write_text("a")
+
+    status, _ = organize.verschiebe_fach_ordner(d, d)
+
+    assert status == "gleich"
+    assert (d / "x.pdf").exists(), "nichts anfassen, wenn das Ziel das Quellverzeichnis ist"
+
+
+def test_belegter_zielordner_bleibt_unangetastet(tmp_path):
+    """Der Kernfall: am Ziel liegt schon etwas Eigenes.
+
+    Es wird **nicht** gemischt. Zusammenführen hieße, bei gleichem Dateinamen
+    zu überschreiben – und ein Sync in die andere Richtung würde das wiederum
+    zurückspielen.
+    """
+    alt = tmp_path / "downloads" / "Mathe"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Folien" / "w1.pdf").write_text("meine")
+    neu = tmp_path / "Uni"
+    neu.mkdir()
+    (neu / "wichtig.txt").write_text("fremd")
+
+    status, meldung = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "belegt"
+    assert "nicht leer" in meldung
+    # Nichts angefasst – auf beiden Seiten ist alles wie vorher.
+    assert (alt / "Folien" / "w1.pdf").read_text() == "meine"
+    assert (neu / "wichtig.txt").read_text() == "fremd"
+    assert not (neu / "Folien").exists()
+
+
+def test_leerer_zielordner_ist_kein_konflikt(tmp_path):
+    """Ein selbst angelegter leerer Ordner ist genau das gewünschte Ziel."""
+    alt = tmp_path / "downloads" / "Mathe"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Folien" / "w1.pdf").write_text("a")
+    neu = tmp_path / "Uni"
+    neu.mkdir()
+
+    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "verschoben"
+    assert (neu / "Folien" / "w1.pdf").read_text() == "a"
+
+
+def test_zieldatei_statt_ordner_ist_auch_ein_konflikt(tmp_path):
+    alt = tmp_path / "Mathe"
+    alt.mkdir()
+    (alt / "x.pdf").write_text("a")
+    neu = tmp_path / "Uni"
+    neu.write_text("ich bin eine Datei")
+
+    status, meldung = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "belegt"
+    assert "liegt bereits eine Datei" in meldung
+    assert (alt / "x.pdf").exists()
+
+
+def test_absolute_symlinks_werden_umgehaengt(tmp_path):
+    """Der Übersichtsordner der Altklausuren besteht aus absoluten Links.
+
+    Ohne Nacharbeit zeigten die nach dem Verschieben ins Leere – der Ordner
+    sähe aus wie gefüllt, wäre aber tot.
+    """
+    alt = tmp_path / "downloads" / "Mathe"
+    quelle = alt / "Altklausuren & Pruefungsmaterial" / "Altklausuren" / "SoSe 2024"
+    quelle.mkdir(parents=True)
+    echt = quelle / "klausur.pdf"
+    echt.write_text("pdf")
+    uebersicht = alt / "Altklausuren & Pruefungsmaterial" / "Alle Altklausuren (Übersicht)"
+    uebersicht.mkdir(parents=True)
+    link = uebersicht / "klausur.pdf"
+    link.symlink_to(echt.resolve())
+    neu = tmp_path / "Uni" / "Mathe"
+
+    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "verschoben"
+    neuer_link = neu / "Altklausuren & Pruefungsmaterial" / "Alle Altklausuren (Übersicht)" / "klausur.pdf"
+    assert neuer_link.is_symlink()
+    assert neuer_link.resolve() == (neu / "Altklausuren & Pruefungsmaterial" / "Altklausuren" / "SoSe 2024" / "klausur.pdf").resolve()
+    assert neuer_link.read_text() == "pdf", "der Link muss wieder auf eine Datei zeigen"
+
+
+def test_fremde_symlinks_bleiben_unangetastet(tmp_path):
+    """Nur Links in den alten Ordner werden umgehängt, nicht beliebige."""
+    alt = tmp_path / "downloads" / "Mathe"
+    (alt / "Sonstiges").mkdir(parents=True)
+    fremd_ziel = tmp_path / "woanders.pdf"
+    fremd_ziel.write_text("fremd")
+    (alt / "Sonstiges" / "link.pdf").symlink_to(fremd_ziel)
+    neu = tmp_path / "Uni"
+
+    organize.verschiebe_fach_ordner(alt, neu)
+
+    assert (neu / "Sonstiges" / "link.pdf").resolve() == fremd_ziel.resolve()
+
+
+def test_verschiebung_ueber_laufwerksgrenzen_wird_versucht(tmp_path, monkeypatch):
+    """`Path.rename` scheitert über Plattengrenzen, `shutil.move` nicht.
+
+    Der Nutzer wählt den Speicherort ja gerade deshalb aus, weil er woanders
+    liegt – auf einer externen Platte. Der Umweg über `move` ist der einzige,
+    der dort überhaupt funktioniert.
+    """
+    alt = tmp_path / "Mathe"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Folien" / "w1.pdf").write_text("a")
+    neu = tmp_path / "anderswo" / "Mathe"
+
+    aufrufe = []
+    echtes_move = organize.shutil.move
+
+    def beobachte(src, dst, *a, **k):
+        aufrufe.append((str(src), str(dst)))
+        return echtes_move(src, dst, *a, **k)
+
+    monkeypatch.setattr(organize.shutil, "move", beobachte)
+    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "verschoben"
+    assert aufrufe == [(str(alt), str(neu))]
+    assert (neu / "Folien" / "w1.pdf").read_text() == "a"
+
+
+def test_fehlschlag_liefert_status_und_ruest_nicht_auf(tmp_path, monkeypatch):
+    """Bei einem Fehler wird nichts „repariert“ und nichts geraten."""
+    alt = tmp_path / "Mathe"
+    alt.mkdir()
+    (alt / "x.pdf").write_text("a")
+
+    def scheitern(src, dst, *a, **k):
+        raise OSError("Read-only volume")
+
+    monkeypatch.setattr(organize.shutil, "move", scheitern)
+    status, meldung = organize.verschiebe_fach_ordner(alt, tmp_path / "Neu")
+
+    assert status == "fehler"
+    assert "Read-only volume" in meldung
+    assert (alt / "x.pdf").exists(), "der alte Ordner steht noch – der Aufrufer bricht ab"
+
+
+def test_symlinks_ueber_einen_verweisenden_pfad(tmp_path):
+    """Regression: der Vergleich lief gegen den nicht aufgelösten Pfad.
+
+    Auf macOS ist `/var` ein Link auf `/private/var`, und jeder Temporary-Ordner
+    liegt darunter. Die Altklausuren-Links werden mit `resolve()` **aufgelöst**
+    angelegt – ein Vergleich gegen den rohen Pfad schlug deshalb still fehl und
+    die Links zeigten nach dem Verschieben ins Leere.
+
+    Der Test baut den Fall bewusst nach: der gesamte Pfad läuft über einen
+    selbst angelegten Link, wie es `/var` → `/private/var` auf jedem macOS tut.
+    """
+    echt = tmp_path / "echt"
+    echt.mkdir()
+    link_wurzel = tmp_path / "verweis"
+    link_wurzel.symlink_to(echt, target_is_directory=True)
+
+    alt = link_wurzel / "downloads" / "Mathe"
+    echt_datei = alt / "Altklausuren & Pruefungsmaterial" / "Altklausuren" / "SoSe 2024" / "k.pdf"
+    echt_datei.parent.mkdir(parents=True)
+    echt_datei.write_text("pdf")
+    uebersicht = alt / "Altklausuren & Pruefungsmaterial" / "Alle Altklausuren (Übersicht)"
+    uebersicht.mkdir(parents=True)
+    (uebersicht / "k.pdf").symlink_to(echt_datei.resolve())
+
+    neu = link_wurzel / "Uni" / "Mathe"
+    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "verschoben"
+    neuer_link = neu / "Altklausuren & Pruefungsmaterial" / "Alle Altklausuren (Übersicht)" / "k.pdf"
+    assert neuer_link.is_symlink()
+    # Ohne die Auflösung wäre `read_text` hier mit FileNotFoundError abgebrochen.
+    assert neuer_link.read_text() == "pdf"
+    assert neuer_link.resolve().exists()
+
+
+# --- course_dir mit Unterordner ---------------------------------------------
+#
+# Der eigene Speicherort ist der übergeordnete Ordner, nicht der Fachordner.
+# Sonst landet `Folien/` direkt auf dem Desktop – der Ordner, den man
+# auswählt, ist dann praktisch nicht mehr benutzbar.
+
+
+def test_eigener_pfad_bekommt_einen_unterordner(tmp_path):
+    ziel = tmp_path / "Desktop"
+    ziel.mkdir()
+    fach = {"id": 1, "name": "Mathe II", "ziel": {"folie": "Folien", "uebung": "Uebungen"}}
+
+    assert organize.course_dir(tmp_path, {**fach, "pfad": str(ziel)}) == ziel / "Mathe II"
+
+
+def test_nicht_existierender_pfad_bekommt_ebenfalls_einen_unterordner(tmp_path):
+    ziel = tmp_path / "Volumes" / "Uni"      # existiert noch gar nicht
+    fach = {"id": 1, "name": "Mathe II"}
+
+    assert organize.course_dir(tmp_path, {**fach, "pfad": str(ziel)}) == ziel / "Mathe II"
+
+
+def test_leerer_pfad_gilt_als_uebergeordnet(tmp_path):
+    """Ein selbst angelegter leerer Ordner ist kein Fachordner."""
+    ziel = tmp_path / "Uni"
+    ziel.mkdir()
+    fach = {"id": 1, "name": "Mathe II"}
+
+    assert organize.course_dir(tmp_path, {**fach, "pfad": str(ziel)}) == ziel / "Mathe II"
+
+
+def test_bestehender_fachordner_bleibt_selbst_der_zielordner(tmp_path):
+    """Rückwärtskompatibilität: war der Pfad schon ein Fachordner, bleibt er es.
+
+    In älteren Ständen war `fach['pfad']` selbst der Fachordner. Ohne diese
+    Ausnahme rutschten solche Fächer nach einem Update eine Ebene tiefer und
+    der nächste Sync legte `Folien/` neben ihre vorhandenen Dateien.
+    """
+    ziel = tmp_path / "Minte"
+    (ziel / "Folien").mkdir(parents=True)
+    (ziel / "Uebungen").mkdir()
+    fach = {"id": 1, "name": "Mathe II", "ziel": {"folie": "Folien", "uebung": "Uebungen"}}
+
+    assert organize.course_dir(tmp_path, {**fach, "pfad": str(ziel)}) == ziel
+
+
+def test_bestehender_fachordner_wird_auch_ueber_eigene_ordnernamen_erkannt(tmp_path):
+    """Ein umbenanntes Fach hat nicht „Folien“ drin, sondern z.B. „Folien SS“."""
+    ziel = tmp_path / "Minte"
+    (ziel / "Folien SS").mkdir(parents=True)
+    (ziel / "Uebungen SS").mkdir()
+    fach = {
+        "id": 1, "name": "Mathe II",
+        "ziel": {"folie": "Folien SS", "uebung": "Uebungen SS"},
+    }
+
+    assert organize.course_dir(tmp_path, {**fach, "pfad": str(ziel)}) == ziel
+
+
+def test_fremde_unterordner_machen_keinen_fachordner_daraus(tmp_path):
+    """Ein Ordner mit fremdem Inhalt ist kein Fachordner – sonst entstünde
+    `Desktop/Uni/Uni`, sobald auf dem Desktop ein Ordner „Uebungen“ liegt."""
+    ziel = tmp_path / "Desktop"
+    (ziel / "Uebungen").mkdir(parents=True)
+    fach = {"id": 1, "name": "Mathe II", "ziel": {"folie": "Folien", "uebung": "Uebungen"}}
+
+    # "Uebungen" ist zwar ein Sortierordner, aber ohne "Folien" daneben ist das
+    # ein Zufallstreffer, kein Fachordner.
+    assert organize.course_dir(tmp_path, {**fach, "pfad": str(ziel)}) == ziel / "Mathe II"
+
+
+def test_altklausurenordner_allein_gilt_nicht_als_fachordner(tmp_path):
+    """Nur der Altklausuren-Ordner reicht nicht.
+
+    Wer den eigenen Ordner einmal anfasst, hat praktisch immer eine
+    Folien/Uebungen-Struktur daneben. Ohne beide Sortierordner ist
+    „Altklausuren & Pruefungsmaterial“ allein zu schwach – sonst hieße
+    `~/Dokumente/Altklausuren & Pruefungsmaterial` plötzlich der Fachordner.
+    """
+    ziel = tmp_path / "Minte"
+    (ziel / "Altklausuren & Pruefungsmaterial").mkdir(parents=True)
+    fach = {"id": 1, "name": "Mathe II"}
+
+    assert organize.course_dir(tmp_path, {**fach, "pfad": str(ziel)}) == ziel / "Mathe II"
+
+
+def test_ist_fachordner_ueberlebt_fehlende_zugriffsrechte(tmp_path):
+    """Darf nicht werfen – der Aufrufer ist `course_dir` in einer Schleife."""
+    fach = {"id": 1, "name": "Mathe II"}
+    assert not organize.ist_fachordner(tmp_path / "gibtsnicht", fach)
+    assert not organize.ist_fachordner(tmp_path / "auch nicht", fach)
+
+
+def test_sorter_legt_die_ebene_unter_dem_pfad_an(tmp_path):
+    """Der Sorter ist der Weg, über den echte Downloads laufen."""
+    ziel = tmp_path / "Desktop"
+    ziel.mkdir()
+    fach = {"id": 1, "name": "Mathe II",
+            "ziel": {"folie": "Folien", "uebung": "Uebungen"},
+            "regeln": {"folie": ["blatt"], "uebung": ["aufgabe"]},
+            "pfad": str(ziel)}
+
+    sorter = organize.Sorter(fach, tmp_path)
+
+    assert sorter.cdir == ziel / "Mathe II"
+    assert sorter.final_dest("", "blatt_01.pdf") == ziel / "Mathe II" / "Folien" / "blatt_01.pdf"
+    # Ohne Wochenkennung in der Datei – "aufgabe_02.pdf" wäre "Woche 02".
+    assert sorter.final_dest("", "aufgaben_sammlung.pdf") == (
+        ziel / "Mathe II" / "Uebungen" / "aufgaben_sammlung.pdf"
+    )
+    assert sorter.final_dest("", "notizen_03.pdf") == ziel / "Mathe II" / "Sonstiges" / "notizen_03.pdf"

@@ -26,7 +26,9 @@ from pathlib import Path
 from .organize import sanitize as org_sanitize
 
 HERE = Path(__file__).resolve().parent.parent
-CONFIG_FILE = HERE / "config.json"
+# Über die Umgebungsvariable lässt sich eine andere Konfiguration erzwingen –
+# für Tests und fürs Ausprobieren, ohne die echte config.json zu riskieren.
+CONFIG_FILE = Path(os.environ.get("STUDYSYNC_CONFIG") or (HERE / "config.json"))
 
 WOCHENTAGE = [
     "montag",

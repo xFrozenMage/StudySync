@@ -45,6 +45,7 @@ HERE = Path(__file__).resolve().parent.parent
 DEFAULT_SESSION_FILE = HERE / "session_fachschaft_db.json"
 COURSES_CACHE_FILE = HERE / "courses_fachschaft_db.json"
 LECTURERS_CACHE_FILE = HERE / "lecturers_fachschaft_db.json"
+KLADABA_CACHE_FILE = HERE / "kladaba_katalog_cache.json"
 
 MAIN_FOLDER = "Altklausuren & Pruefungsmaterial"
 SUBFOLDER_ALTKLAUSUREN = "Altklausuren"
@@ -62,6 +63,22 @@ FETCH_MIN_ABSTAND_S: float = 0.4
 FETCH_VERSUCHE: int = 3
 FETCH_BACKOFF_S: float = 2.0
 _WARTBARE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
+
+# Sicherheitsnetz gegen eine kaputte Seitenzahl: die Datenbank hat 20 Zeilen je
+# Seite, 25 Seiten sind also bereits 500 Einträge – das reicht für alles, was
+# es dort an einem Kurs gibt.
+MAX_SUBMISSION_PAGES: int = 25
+
+# Der Katalog braucht pro Seite einen Request mit 0,4 s Abstand, ein Kurs wie
+# „Algorithmen und Datenstrukturen“ vier Seiten – zusammen gut vier Sekunden,
+# davon gut zwei rein Serverzeit. Deshalb liegt der Katalog auf der Platte.
+#
+# Der Cache wird trotzdem regelmäßig geprüft, aber billig: Seite 1 genügt als
+# Fingerabdruck, weil die Liste neuesten-zuerst sortiert ist. Was sich ändert,
+# verschiebt sich auf Seite 1. Ein neuer Eintrag auf einer alten Seite dagegen
+# nicht – fällt aber auch nicht auf, weil erst der Download die Detailseite
+# liest und dort eine neue Datei sofort mitnimmt.
+KLADABA_CACHE_MAX_AGE_S: float = 6 * 3600
 
 _HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _CSRF_INPUT_RE = re.compile(r'name=["\']csrfmiddlewaretoken["\']\s+value=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -123,6 +140,20 @@ class Submission:
         d["semester_folder"] = sem_folder
         return d
 
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Submission":
+        return cls(
+            id=int(d["id"]),
+            semester=d.get("semester", ""),
+            type_name=d.get("type_name", ""),
+            course_name=d.get("course_name", ""),
+            lecturer_name=d.get("lecturer_name", ""),
+            detail_url=d.get("detail_url", ""),
+            subtype=d.get("subtype", "") or "",
+            files=[KlaDaBaFile(**f) for f in (d.get("files") or [])],
+            comment=d.get("comment", "") or "",
+        )
+
 
 class AuthenticationRequiredError(Exception):
     """Signalisiert, dass für den Download eine Anmeldung über Janus SSO erforderlich ist."""
@@ -163,6 +194,88 @@ def categorize_submission(type_name: str, semester: str) -> tuple[str, str]:
     else:
         # Standard: Exam, Mock-Exam, Questions, Exercise etc.
         return SUBFOLDER_ALTKLAUSUREN, sem_folder
+
+
+# Titel und Anfangsbuchstaben, die in Dozentennamen stehen, aber nichts zur
+# Unterscheidung beitragen. "Prof. Dr. F. Kuhn" und "Dr. Kuhn" sind derselbe
+# Mensch – und "Prof" darf niemals als Suchbegriff für einen anderen Dozenten
+# durchrutschen (sonst passt er auf jeden Namen im Katalog).
+_TITEL = {
+    "prof", "professeur", "professor", "dr", "doctor", "dipl", "ing", "inform",
+    "rer", "nat", "phil", "msc", "bsc", "ba", "ma", "mb", "mba", "st", "hon",
+    "apl", "pd", "priv", "doz", "senior", "junior", "private", "lecturer",
+    "lektor", "andere", "other", "none", "und", "and",
+}
+
+
+def name_tokens(name: str) -> list[str]:
+    """Zerlegt einen Dozentennamen in vergleichbare, aussagekräftige Token.
+
+    Titel ("Prof.", "Dr.") und reine Initialen ("F.") fallen weg, damit
+    "Prof. Dr. F. Kuhn", "Dr. Kuhn" und "F. Kuhn" dasselbe ergeben. Der letzte
+    verbleibende Token ist der Nachname und damit das stärkste Merkmal.
+    """
+    roh = re.findall(r"[a-zäöüß]+", (name or "").lower())
+    return [t for t in roh if t not in _TITEL and len(t) > 1]
+
+
+def _namen_ueberlappen(a: str, b: str) -> bool:
+    """True, wenn zwei Dozentenangaben dieselbe Person bezeichnen können."""
+    ta, tb = name_tokens(a), name_tokens(b)
+    if not ta or not tb:
+        # Ohne aussagekräftigen Namen (z. B. "- Andere -") nur der rohe Text.
+        return (a or "").strip().lower() == (b or "").strip().lower()
+    if ta == tb:
+        return True
+    # Nachname identisch -> dieselbe Person (Schreibweise der Vornamen egal).
+    if ta[-1] == tb[-1]:
+        return True
+    # Beide vollständig, aber disjunkt -> verschiedene Personen. Das ist der
+    # Fall, der den alten Token-Filter ruiniert hat: "Prof. Dr. Kuhn" gegen
+    # "Prof. Dr. F. Kuhn" teilte das Token "Prof" und traf damit jeden.
+    return False
+
+
+def split_lecturers(raw: str) -> list[str]:
+    """Zerlegt ein Dozentenfeld in einzelne Namen ("A, B" / "A und B")."""
+    if not raw:
+        return []
+    teile = re.split(r"\s*,\s*|\s+und\s+|\s*&\s*", raw)
+    return [t.strip() for t in teile if t.strip()]
+
+
+def filter_submissions(
+    submissions: list[Submission],
+    lecturer_names: list[str] | None = None,
+    categories: list[str] | None = None,
+) -> list[Submission]:
+    """Filtert Submissions nach Dozent und/oder Kategorie.
+
+    Dozenten-Filter: Ein Eintrag bleibt, wenn einer seiner Dozenten zum
+    gewünschten Namen passt (siehe `_namen_ueberlappen`). Die App übergibt die
+    Namen exakt so, wie sie in der Liste stehen – deshalb genügt dieser
+    Vergleich, und es gibt keine Meint-durch-Fehlgriff-Fälle mehr.
+    """
+    ergebnis = list(submissions)
+
+    if lecturer_names:
+        ziele = [n for n in lecturer_names if (n or "").strip()]
+        if ziele:
+            gefiltert = []
+            for sub in ergebnis:
+                kandidaten = split_lecturers(sub.lecturer_name) or [sub.lecturer_name]
+                if any(_namen_ueberlappen(sub_name, ziel)
+                       for sub_name in kandidaten for ziel in ziele):
+                    gefiltert.append(sub)
+            ergebnis = gefiltert
+
+    if categories:
+        gewuenscht = {c.strip().lower() for c in categories if (c or "").strip()}
+        if gewuenscht:
+            ergebnis = [s for s in ergebnis
+                        if categorize_submission(s.type_name, s.semester)[0].lower() in gewuenscht]
+
+    return ergebnis
 
 
 class FachschaftDBSession:
@@ -656,19 +769,8 @@ def _iter_cells(table_html: str) -> list[tuple[str, str]]:
         re.DOTALL | re.IGNORECASE,
     )
 
-def get_submissions(
-    course_id: int,
-    lecturer_id: int | None = None,
-    session: FachschaftDBSession | None = None,
-) -> list[Submission]:
-    """Fragt alle Submissions zu einem Kurs (und optional Dozenten) ab."""
-    sess = session or FachschaftDBSession()
-    url = f"{SUBMISSION_URL}?course={course_id}"
-    if lecturer_id:
-        url += f"&lecturer={lecturer_id}"
-
-    _, _, html = sess.fetch(url, timeout=20.0)
-
+def _parse_submissions_html(html: str) -> list[Submission]:
+    """Parst die Ergebnistabelle einer Submissions-Seite."""
     # Tabelle parsen: Zeilen haben onclick="window.location.href = '/submission/2756/';"
     rows = re.findall(
         r'<tr[^>]*onclick=["\']window\.location\.href\s*=\s*[\'"]([^\'"]+)[\'"];?["\'][^>]*>(.*?)</tr>',
@@ -778,6 +880,195 @@ def get_submissions(
     return submissions
 
 
+def _seiten_anzahl(html: str) -> int:
+    """Ermittelt die Seitenzahl der Ergebnistabelle („Page 1 of 4“).
+
+    Die Datenbank liefert pro Seite 20 Einträge. Ohne alle Seiten zu holen
+    sieht man nur die neuesten – bei Algorithmen und Datenstrukturen endete
+    Seite 1 bei WiSe 2019/20, obwohl es bis 1996/97 zurückgeht.
+    """
+    m = re.search(
+        r"Page\s+\d+\s+of\s+(\d+)",
+        re.sub(r"<[^>]+>", " ", html),
+        re.IGNORECASE,
+    )
+    if m:
+        try:
+            return max(1, int(m.group(1)))
+        except ValueError:
+            return 1
+    # Fallback: die 'page='-Links zählen, falls der Text fehlt.
+    seiten = {int(p) for p in re.findall(r"[?&]page=(\d+)", html)}
+    return max(seiten) if seiten else 1
+
+
+# --- Katalog-Cache -----------------------------------------------------------
+#
+# Zweck: die Liste sofort anzeigen, ohne bei jedem Öffnen vier Seiten
+# abzuklopfen. Auf der Platte liegt der letzte Stand; geprüft wird billig, weil
+# Seite 1 als Fingerabdruck reicht (neueste Einträge zuerst).
+
+
+def _fingerabdruck(erste_seite: list[Submission], seiten: int) -> str:
+    """Kennung des Katalogstands aus Seite 1.
+
+    Bewusst nur Seite 1: die Liste ist neuesten-zuerst sortiert, ein neuer
+    Eintrag verschiebt sich also immer dorthin. Änderungen an alten Zeilen
+    fallen nicht auf – für die Dateien einer Klausur ist das unkritisch, weil
+    erst der Download die Detailseite liest.
+    """
+    neueste = erste_seite[0].id if erste_seite else 0
+    return f"{neueste}:{seiten}:{len(erste_seite)}"
+
+
+def lade_katalog_cache(course_id: int) -> tuple[list[Submission], str, float] | None:
+    """Liest den gespeicherten Katalog. Liefert (submissions, fingerabdruck, cached_at).
+
+    Eine kaputte Datei ist kein Fehler, sondern ein leerer Cache – die Oberfläche
+    soll bei einem abgerissenen Schreibvorgang nicht komplett ausfallen.
+    """
+    if not KLADABA_CACHE_FILE.exists():
+        return None
+    try:
+        daten = json.loads(KLADABA_CACHE_FILE.read_text(encoding="utf-8"))
+        eintrag = daten[str(course_id)]
+        subs = [Submission.from_dict(d) for d in eintrag["submissions"]]
+        return subs, str(eintrag["fingerabdruck"]), float(eintrag["cached_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def speichere_katalog_cache(
+    course_id: int,
+    submissions: list[Submission],
+    fingerabdruck: str,
+    cached_at: float | None = None,
+) -> None:
+    """Schreibt den Katalog atomar. Fehler sind unkritisch – ohne Cache geht's ja auch."""
+    try:
+        from .config import atomic_write_text
+
+        alle: dict[str, Any] = {}
+        if KLADABA_CACHE_FILE.exists():
+            try:
+                alle = json.loads(KLADABA_CACHE_FILE.read_text(encoding="utf-8"))
+                if not isinstance(alle, dict):
+                    alle = {}
+            except (OSError, ValueError):
+                alle = {}
+        alle[str(course_id)] = {
+            "cached_at": cached_at if cached_at is not None else time.time(),
+            "fingerabdruck": fingerabdruck,
+            "submissions": [s.to_dict() for s in submissions],
+        }
+        atomic_write_text(KLADABA_CACHE_FILE, json.dumps(alle, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def hole_katalog(
+    course_id: int,
+    lecturer_id: int | None = None,
+    session: FachschaftDBSession | None = None,
+    cache_verwenden: bool = False,
+    on_stand: Callable[[list[Submission], str], None] | None = None,
+) -> list[Submission]:
+    """Holt den Katalog eines Kurses, optional über den Platten-Cache.
+
+    Ablauf mit Cache, nach Zahl der Anfragen sortiert:
+
+    * Cache jünger als `KLADABA_CACHE_MAX_AGE_S`: **0** Anfragen.
+    * Cache älter, Fingerabdruck auf Seite 1 unverändert: **1** Anfrage.
+    * Fingerabdruck verändert: alle Seiten, also **N** Anfragen.
+
+    `on_stand(subs, "cache"|"frisch")` meldet jeden Stand, den es zu zeigen
+    gibt, in der Reihenfolge, in der er vorliegt. Die Oberfläche malt damit
+    sofort, statt auf das Ende zu warten; ein zweiter Aufruf ersetzt den ersten.
+    Der Aufrufer muss den Rückgabewert nicht selbst auswerten – was `on_stand`
+    gesehen hat, ist der vollständige Verlauf.
+
+    Schlägt der Abruf fehl, wird der Cache ausgegeben statt nichts.
+    """
+    cached = lade_katalog_cache(course_id) if cache_verwenden else None
+
+    if cached is not None:
+        subs_alts, fp_alt, cached_at = cached
+        if time.time() - cached_at < KLADABA_CACHE_MAX_AGE_S:
+            if on_stand:
+                on_stand(subs_alts, "cache")
+            return subs_alts
+    else:
+        subs_alts, fp_alt, cached_at = [], "", 0.0
+
+    sess = session or FachschaftDBSession()
+    basis = f"{SUBMISSION_URL}?course={course_id}"
+    if lecturer_id:
+        basis += f"&lecturer={lecturer_id}"
+
+    # Ab hier wird es ohnehin langsam. Liegt ein alter Stand vor, sofort
+    # durchgeben – die Oberfläche malt ihn, während geprüft wird. Ohne diesen
+    # Aufruf wartet sie bei jedem geänderten Fingerabdruck wieder Sekunden auf
+    # ein Ergebnis, das sie schon hat.
+    if subs_alts and on_stand:
+        on_stand(subs_alts, "cache")
+
+    try:
+        _, _, html = sess.fetch(basis, timeout=20.0)
+    except Exception:
+        # Ohne Netz lieber der alte Stand als eine leere Liste.
+        if subs_alts:
+            return subs_alts
+        raise
+
+    erste_seite = _parse_submissions_html(html)
+    seiten = min(_seiten_anzahl(html), MAX_SUBMISSION_PAGES)
+    fp_neu = _fingerabdruck(erste_seite, seiten)
+
+    if subs_alts and fp_neu == fp_alt:
+        # Nichts Neues auf Seite 1, also die älteren Seiten nicht erneut holen.
+        if cache_verwenden:
+            speichere_katalog_cache(course_id, subs_alts, fp_alt, cached_at=time.time())
+        return subs_alts
+
+    ergebnis = list(erste_seite)
+    # `&page=1` weglassen: die Startseite trägt die volle Filter-URL.
+    basis_mit_seite = basis + "&page="
+    for seite in range(2, seiten + 1):
+        _, _, seiten_html = sess.fetch(f"{basis_mit_seite}{seite}", timeout=20.0)
+        ergebnis.extend(_parse_submissions_html(seiten_html))
+
+    eindeutig: list[Submission] = []
+    gesehen: set[int] = set()
+    for sub in ergebnis:
+        if sub.id in gesehen:
+            continue
+        gesehen.add(sub.id)
+        eindeutig.append(sub)
+
+    # Ohne `cache_verwenden` wird nichts angefasst: der Aufrufer hat dann
+    # ausdrücklich frische Daten verlangt und soll weder etwas bekommen, das
+    # jemand anderes geschrieben hat, noch selbst den Cache verändern.
+    if cache_verwenden:
+        speichere_katalog_cache(course_id, eindeutig, fp_neu)
+    if on_stand:
+        on_stand(eindeutig, "frisch")
+    return eindeutig
+
+
+def get_submissions(
+    course_id: int,
+    lecturer_id: int | None = None,
+    session: FachschaftDBSession | None = None,
+) -> list[Submission]:
+    """Fragt alle Submissions zu einem Kurs (und optional Dozenten) ab.
+
+    Folgt der Seitennummerierung der Datenbank, damit auch ältere Semester
+    auftauchen. Ohne Cache – für Aufrufer, die garantiert frische Daten
+    brauchen. `hole_katalog` ist die Variante mit Zwischenspeicher.
+    """
+    return hole_katalog(course_id, lecturer_id=lecturer_id, session=session)
+
+
 def get_submission_detail(submission_id: int, session: FachschaftDBSession | None = None) -> Submission:
     """Lädt die Detailseite einer Submission und ermittelt alle Download-Dateien und Metadaten."""
     sess = session or FachschaftDBSession()
@@ -868,27 +1159,63 @@ def get_submission_detail(submission_id: int, session: FachschaftDBSession | Non
     )
 
 
+def list_course_documents(
+    course_id: int,
+    session: FachschaftDBSession | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> list[Submission]:
+    """Holt die Submissions eines Kurses inklusive Dateilisten.
+
+    Die Übersichtstabelle der KlaDaBa enthält keine Dateinamen – die stehen erst
+    auf der Detailseite. Für eine Auswahl-Oberfläche braucht die App diese
+    Liste schon vor dem Download (Anzahl Dateien, welcher Eintrag ist schon
+    lokal). Jede Detailseite kostet einen Request, deshalb wird der Stand
+    zwischengespeichert: `cache` wird in der App für die Session mitgeführt.
+    """
+    sess = session or FachschaftDBSession()
+    subs = get_submissions(course_id=course_id, session=sess)
+    ergebnis: list[Submission] = []
+    for i, sub in enumerate(subs):
+        if on_progress:
+            on_progress(i, len(subs))
+        try:
+            ergebnis.append(get_submission_detail(sub.id, session=sess))
+        except Exception:
+            # Ohne Detailseite bleibt der Katalogeintrag sichtbar – nur ohne
+            # Dateien. Besser als ein fehlender Eintrag in der Liste.
+            ergebnis.append(sub)
+    if on_progress:
+        on_progress(len(subs), len(subs))
+    return ergebnis
+
+
 def download_all_for_course(
     course_id: int,
     target_base_dir: Path | str,
     lecturer_id: int | None = None,
     lecturer_names: list[str] | None = None,
+    categories: list[str] | None = None,
     submission_ids: list[int] | None = None,
     session: FachschaftDBSession | None = None,
     auto_login_creds: tuple[str, str] | None = None,
     on_file_done: Callable[[str, Path], None] | None = None,
     on_log: Callable[[str], None] | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> list[Path]:
-    """Lädt alle Altklausuren und Prüfungsmaterialien eines Kurses herunter und sortiert sie.
+    """Lädt Altklausuren und Prüfungsmaterialien eines Kurses herunter und sortiert sie.
 
-    Unterstützt das selektive Filtern nach bestimmten Dozenten (lecturer_names)
-    oder konkreten Submissions (submission_ids).
+    Die Auswahl läuft strikt über `submission_ids`: Die App übergibt genau die
+    Einträge, die im UI angehakt sind. `lecturer_names` und `categories` sind die
+    entsprechenden CLI-Filter für die Handeingabe.
 
     Struktur:
     <target_base_dir>/Altklausuren & Pruefungsmaterial/
       ├── Altklausuren/<Semester>/<Dateiname>
       ├── Gedaechtnisprotokolle/<Semester>/<Dateiname>
       └── Zusammenfassungen & Material/<Semester>/<Dateiname>
+
+    `on_event` bekommt strukturierte Fortschrittsereignisse (dict) für eine
+    echte Oberfläche; `on_log` bleibt für die klassische Textausgabe.
     """
     sess = session or FachschaftDBSession()
     target_base_dir = Path(target_base_dir)
@@ -899,39 +1226,41 @@ def download_all_for_course(
         else:
             print(msg)
 
+    def emit(kind: str, **felder: Any) -> None:
+        if on_event:
+            on_event({"event": kind, **felder})
+
     log(f"[*] Suche Materialien für Kurs ID {course_id}...")
     submissions = get_submissions(course_id=course_id, lecturer_id=lecturer_id, session=sess)
     log(f"[+] {len(submissions)} Einträge in der Klausurendatenbank gefunden.")
+    emit("katalog", gefunden=len(submissions))
 
-    # Nach Dozenten filtern, falls angegeben
-    if lecturer_names:
-        norm_targets = [t.strip().lower() for t in lecturer_names if t.strip()]
-        if norm_targets:
-            filtered = []
-            for sub in submissions:
-                sub_prof = sub.lecturer_name.strip().lower()
-                matched = False
-                for target in norm_targets:
-                    if target in sub_prof or sub_prof in target:
-                        matched = True
-                        break
-                    target_tokens = [tok for tok in re.findall(r"\w+", target) if len(tok) > 2]
-                    if target_tokens and any(tok in sub_prof for tok in target_tokens):
-                        matched = True
-                        break
-                if matched:
-                    filtered.append(sub)
-            submissions = filtered
-            log(f"[*] Gefiltert nach Dozent(en) {lecturer_names}: {len(submissions)} Einträge ausgewählt.")
+    # Filter: erst die grobe Auswahl, dann exakt die gewünschten IDs.
+    if lecturer_names or categories:
+        vorher = len(submissions)
+        submissions = filter_submissions(submissions, lecturer_names, categories)
+        log(f"[*] Gefiltert: {len(submissions)} von {vorher} Einträgen ausgewählt.")
+        emit("gefiltert", vorher=vorher, nachher=len(submissions))
 
-    # Nach konkreten Submissions filtern, falls angegeben
     if submission_ids:
-        sub_set = set(submission_ids)
-        submissions = [s for s in submissions if s.id in sub_set]
-        log(f"[*] Gefiltert nach {len(submissions)} ausgewählten Submissions.")
+        gewuenscht = set(submission_ids)
+        bekannt = {s.id for s in submissions}
+        fehlend = sorted(gewuenscht - bekannt)
+        # Reihenfolge der Auswahl des Nutzers übernehmen, nicht die Katalogreihenfolge.
+        nach_id = {s.id: s for s in submissions}
+        submissions = [nach_id[i] for i in submission_ids if i in nach_id]
+        if fehlend:
+            log(f"[!] {len(fehlend)} ausgewählte Einträge sind nicht (mehr) im Katalog: "
+                f"{', '.join(map(str, fehlend))}")
+        emit("auswahl", gewaehlt=len(submission_ids), verfuegbar=len(submissions), fehlend=fehlend)
+
+    emit("start", gesamt=len(submissions))
 
     downloaded_files: list[Path] = []
-    new_downloads = 0  # Zählt tatsächlich neu heruntergeladene Dateien (für Rate-Limit)
+    neu = 0
+    vorhanden = 0
+    fehler_anzahl = 0
+    letzter_pfad: Path | None = None
 
     for sub in submissions:
         # Detailinformationen mit Download-Links abrufen
@@ -939,9 +1268,13 @@ def download_all_for_course(
             detail = get_submission_detail(sub.id, session=sess)
         except Exception as e:
             log(f"[!] Konnte Submission {sub.id} nicht laden ({e}).")
+            emit("fehler", datei="", submission_id=sub.id, text=f"Eintrag nicht ladbar: {e}")
+            fehler_anzahl += 1
             continue
 
         if not detail.files:
+            log(f"    [–] {sub.semester} / {sub.type_name}: keine Datei hinterlegt.")
+            emit("leer", submission_id=sub.id, semester=sub.semester, typ=sub.type_name)
             continue
 
         # Hauptkategorie und Semesterordner bestimmen
@@ -950,40 +1283,66 @@ def download_all_for_course(
 
         for f in detail.files:
             target_file = dest_dir / f.filename
+            rel = str(target_file.relative_to(target_base_dir))
+            basis = {
+                "submission_id": sub.id,
+                "datei": f.filename,
+                "pfad": rel,
+                "semester": detail.semester,
+                "typ": detail.type_name,
+                "dozent": detail.lecturer_name,
+                "kategorie": cat_folder,
+            }
             if target_file.exists() and target_file.stat().st_size > 0:
-                log(f"    [=] Bereits vorhanden: {target_file.relative_to(target_base_dir)}")
+                log(f"    [=] Bereits vorhanden: {rel}")
                 downloaded_files.append(target_file)
+                vorhanden += 1
+                emit("vorhanden", **basis, groesse=target_file.stat().st_size)
                 if on_file_done:
                     on_file_done(f.filename, target_file)
                 continue
 
             # Höfliche Pause zwischen echten Downloads (Server-Schutz)
-            if new_downloads > 0:
+            if neu > 0:
                 time.sleep(DOWNLOAD_DELAY_S)
 
             log(f"    [↓] Lade: {f.filename} ({detail.semester}, {detail.type_name})...")
+            emit("laedt", **basis)
             try:
                 saved_path = sess.download_file(
                     url=f.url,
                     dest_path=target_file,
                     auto_login_creds=auto_login_creds,
                 )
-                new_downloads += 1
+                neu += 1
                 downloaded_files.append(saved_path)
-                log(f"    [✓] Gespeichert: {saved_path.relative_to(target_base_dir)}")
+                letzter_pfad = saved_path
+                groesse = saved_path.stat().st_size if saved_path.exists() else 0
+                log(f"    [✓] Gespeichert: {rel}")
+                emit("neu", **basis, groesse=groesse)
                 if on_file_done:
                     on_file_done(f.filename, saved_path)
             except AuthenticationRequiredError:
                 log("[!] Download erfordert Janus-Login. Bitte Zugangsdaten hinterlegen.")
+                emit("fehler", **basis, text="Anmeldung erforderlich (Janus).")
+                fehler_anzahl += 1
                 raise
             except Exception as e:
                 log(f"    [!] Fehler beim Download von {f.filename}: {e}")
+                emit("fehler", **basis, text=str(e))
+                fehler_anzahl += 1
 
     # --- Übersichtsordner: alle Altklausuren-Dateien als Symlinks hinzufügen ---
     _rebuild_overview_folder(target_base_dir / MAIN_FOLDER, log)
 
     log(f"[+] Fertig! Insgesamt {len(downloaded_files)} Dateien synchronisiert "
-        f"({new_downloads} neu heruntergeladen, {len(downloaded_files) - new_downloads} bereits vorhanden).")
+        f"({neu} neu heruntergeladen, {vorhanden} bereits vorhanden).")
+    emit("fertig",
+         gesamt=len(downloaded_files),
+         neu=neu,
+         vorhanden=vorhanden,
+         fehler=fehler_anzahl,
+         ordner=str(letzter_pfad.parent) if letzter_pfad else str(target_base_dir / MAIN_FOLDER))
     return downloaded_files
 
 

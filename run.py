@@ -1410,9 +1410,47 @@ def cmd_fach(args):
             print("     ", cfgmod.extraktion_text(f))
 
     elif args.fach_cmd == "set-pfad":
+        import iliascore.organize as org
+
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
             return
+        # Der alte Ordner ist der, den `course_dir` **vor** der Änderung liefert,
+        # und der neue der, den es **danach** liefern würde. Beide über dieselbe
+        # Funktion zu bestimmen ist der einzige Weg, der sicherstellt, dass hier
+        # und beim Download derselbe Ordner gemeint ist.
+        ziel_root = Path(os.path.expanduser(cfg.get("download_dir", str(HERE / "downloads"))))
+        alt_dir = org.course_dir(ziel_root, f)
+        neuer_pfad = (getattr(args, "pfad", "") or "").strip()
+        ziel_ohne_pfad = {k: v for k, v in f.items() if k != "pfad"}
+        if neuer_pfad:
+            # Wichtig: das Ziel über `course_dir` bestimmen, nicht über den
+            # rohen `--pfad`. Der gewählte Ordner ist der *übergeordnete*; der
+            # Fachordner ist `<pfad>/<Fachname>`. Mit dem rohen Pfad zu
+            # verschieben hieße: Dateien landen in `Desktop/Folien`, während
+            # der Sync sie nach `Desktop/Mathe II/Folien` schreibt.
+            neu_dir = org.course_dir(ziel_root, {**f, "pfad": neuer_pfad})
+        else:
+            neu_dir = org.course_dir(ziel_root, ziel_ohne_pfad)
+
+        if not getattr(args, "ohne_ordner", False):
+            status, meldung = org.verschiebe_fach_ordner(alt_dir, neu_dir)
+            if status == "belegt":
+                # Bewusst **vor** dem Schreiben der Konfiguration abbrechen: ein
+                # gesetzter Pfad ohne Dateien hieße, dass der nächste Sync alles
+                # noch einmal lädt und der alte Ordner als Kopie zurückbleibt.
+                print(f"[!] {meldung}")
+                print(f"[!] '{f['name']}' behält seinen bisherigen Zielordner: {alt_dir}")
+                return
+            if status == "verschoben":
+                print(f"[ok] Ordner verschoben: {meldung}")
+            elif status == "nichts":
+                print(f"[i] {meldung}")
+            elif status == "fehler":
+                print(f"[!] {meldung}")
+                print(f"[!] '{f['name']}' behält seinen bisherigen Zielordner: {alt_dir}")
+                return
+
         pfad = cfgmod.set_pfad(cfg, f, args.pfad)
         cfgmod.save_config(cfg)
         if pfad:
@@ -1865,28 +1903,71 @@ def cmd_altklausuren(args):
                     lecturer_id = match_l["id"]
                     lecturer_name = match_l["name"]
 
-        subs = fachschaft_db.get_submissions(course_id=course_id, lecturer_id=lecturer_id)
+        # Eine gemeinsame Sitzung für Katalog und Detailseiten: die
+        # Geschwindigkeitsbegrenzung des Servers sitzt darin, und die Cookies
+        # werden nur einmal gelesen.
+        sess = fachschaft_db.FachschaftDBSession()
+        mit_dateien = getattr(args, "details", False)
+        mit_cache = getattr(args, "cache", False) and not mit_dateien
 
-        if getattr(args, "details", False):
-            detailed_subs = []
-            for s in subs:
-                try:
-                    d = fachschaft_db.get_submission_detail(s.id)
-                    detailed_subs.append(d)
-                except Exception:
-                    detailed_subs.append(s)
-            subs = detailed_subs
-
-        if args.json:
-            out = {
+        def _payload(subs_liste):
+            return {
                 "course_id": course_id,
                 "course_name": course_name,
                 "lecturer_id": lecturer_id,
                 "lecturer_name": lecturer_name,
-                "count": len(subs),
-                "submissions": [s.to_dict() for s in subs],
+                "count": len(subs_liste),
+                "submissions": [s.to_dict() for s in subs_liste],
             }
-            print(json.dumps(out, ensure_ascii=False, indent=2))
+
+        # Gesendeter Zwischenstand, damit dasselbe Ergebnis nicht zweimal
+        # rausgeht. Ohne Cache (oder mit --details) ist das nie gesetzt.
+        gesendet: list[int] | None = None
+
+        def _stand(subs_liste, quelle):
+            """Jeder Stand, den es zu zeigen gibt, geht als eigene JSON-Zeile raus.
+
+            Reihenfolge ist die Reihenfolge im Betrieb: erst der Cache, damit
+            die Liste sofort steht, dann der geprüfte. Die Oberfläche ersetzt
+            beim zweiten Aufruf einfach das erste Ergebnis.
+            """
+            nonlocal gesendet
+            gesendet = [s.id for s in subs_liste]
+            print(json.dumps(_payload(subs_liste), ensure_ascii=False), flush=True)
+
+        if mit_cache:
+            subs = fachschaft_db.hole_katalog(
+                course_id=course_id,
+                lecturer_id=lecturer_id,
+                session=sess,
+                cache_verwenden=True,
+                on_stand=_stand,
+            )
+        else:
+            subs = fachschaft_db.get_submissions(course_id=course_id, lecturer_id=lecturer_id, session=sess)
+
+        if mit_dateien:
+            # Dateilisten brauchen je Eintrag einen Detail-Request. Bei --json
+            # gibt es keinen Platz für Fortschrittszeilen (die Ausgabe muss
+            # parsebares JSON bleiben), also nur sonst.
+            details: list = []
+            for i, s in enumerate(subs):
+                try:
+                    details.append(fachschaft_db.get_submission_detail(s.id, session=sess))
+                except Exception:
+                    details.append(s)
+                if not args.json:
+                    print(f"[i] Dateiliste {i + 1}/{len(subs)}", flush=True)
+            subs = details
+
+        if args.json:
+            if mit_cache:
+                # `on_stand` hat alles geschrieben, was es zu zeigen gab. Nur
+                # wenn es den Rückgabewert nie gesehen hat, fehlt noch eine Zeile.
+                if gesendet is None:
+                    print(json.dumps(_payload(subs), ensure_ascii=False), flush=True)
+            else:
+                print(json.dumps(_payload(subs), ensure_ascii=False, indent=2))
             return
 
         print(f"[i] {len(subs)} Einträge für {course_name} gefunden:")
@@ -1922,6 +2003,11 @@ def cmd_altklausuren(args):
                     if p:
                         prof_names.append(p)
 
+        kategorien = list(args.kategorie) if getattr(args, "kategorie", None) else None
+        # Die Auswahl der Oberfläche: konkrete Einträge, nicht Dozenten. Über
+        # IDs kann die App exakt das laden, was angehakt ist.
+        sub_ids = list(getattr(args, "submission", None) or []) or None
+
         # Zielordner bestimmen
         if args.dest:
             target_dir = Path(args.dest)
@@ -1944,15 +2030,35 @@ def cmd_altklausuren(args):
         # Altklausuren liegen hinter Janus, das mit demselben RZ-Account läuft
         # wie ILIAS – deshalb die ILIAS-Zugangsdaten, nicht die der Quelle
         # "altklausuren" (die es als eigenes Fach nicht gibt).
+        as_json = bool(getattr(args, "progress_json", False))
+
+        def emit(daten: dict) -> None:
+            """Eine NDJSON-Zeile auf stdout. Bei --progress-json ist stdout
+            ausschließlich dafür reserviert, damit die App nichts zu parsen
+            hat außer echten Ereignissen."""
+            if as_json:
+                print(json.dumps(daten, ensure_ascii=False), flush=True)
+
+        # Alles, was keine Verlaufsmeldung ist, gehört bei --progress-json nach
+        # stderr: die App liest beides im selben Pipe, eine Textzeile mitten
+        # im Ereignisstrom wäre nicht mehr zuordenbar.
+        def out(text: str) -> None:
+            print(text, file=sys.stderr if as_json else sys.stdout, flush=True)
+
         auto_creds = None
         if args.auto_login:
             creds = get_stdin_credentials("ilias")
             if creds and creds[0] and creds[1]:
                 auto_creds = creds
             else:
-                print("[i] Keine RZ-Zugangsdaten hinterlegt – geschützte Altklausuren "
-                      "werden übersprungen (in der App unter Einstellungen → Anmeldungen "
-                      "bei ILIAS hinterlegbar).")
+                out("[i] Keine RZ-Zugangsdaten hinterlegt – geschützte Altklausuren "
+                    "werden übersprungen (in der App unter Einstellungen → Anmeldungen "
+                    "bei ILIAS hinterlegbar).")
+
+        # Vor dem Download an den Client: welcher Kurs, wie viele Einträge.
+        emit({"event": "kurs", "kurs_id": course_id, "kurs_name": course_name,
+              "ziel": str(target_dir),
+              "auswahl": len(sub_ids) if sub_ids else None})
 
         sess = fachschaft_db.FachschaftDBSession()
         try:
@@ -1960,14 +2066,20 @@ def cmd_altklausuren(args):
                 course_id=course_id,
                 target_base_dir=target_dir,
                 lecturer_names=prof_names if prof_names else None,
+                categories=kategorien,
+                submission_ids=sub_ids,
                 session=sess,
                 auto_login_creds=auto_creds,
+                on_log=out,
+                on_event=emit,
             )
-            print(f"[ok] {len(downloaded)} Altklausur(en)/Dateien synchronisiert in: {target_dir}")
-        except fachschaft_db.AuthenticationRequiredError:
+            out(f"[ok] {len(downloaded)} Altklausur(en)/Dateien synchronisiert in: {target_dir}")
+        except fachschaft_db.AuthenticationRequiredError as e:
+            emit({"event": "abbruch", "grund": "Anmeldung erforderlich (Janus).", "text": str(e)})
             print("[fehler] Authentifizierung bei Janus erforderlich. Bitte Zugangsdaten angeben.", file=sys.stderr)
             sys.exit(1)
         except Exception as e:
+            emit({"event": "abbruch", "grund": str(e)})
             print(f"[fehler] {e}", file=sys.stderr)
             sys.exit(1)
 
@@ -2106,14 +2218,26 @@ def main():
     p_alist = altsub.add_parser("list", help="Verfügbare Altklausuren eines Faches auflisten")
     p_alist.add_argument("--course", "-c", required=True, help="Kurs-ID oder Kursname (z. B. 89 oder 'Algorithmentheorie')")
     p_alist.add_argument("--prof", "-p", action="append", help="Optional: Dozent-ID oder Name (kann mehrfach angegeben werden)")
-    p_alist.add_argument("--details", action="store_true", help="Detailansicht inkl. Semester und Dateinamen abrufen")
+    p_alist.add_argument("--details", action="store_true", help="Dateiliste je Eintrag mit abrufen (langsam: 1 Request pro Eintrag)")
     p_alist.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+    p_alist.add_argument("--cache", action="store_true",
+                         help="Zwischengespeicherten Katalog sofort ausgeben und im Hintergrund prüfen "
+                              "(Ausgabe: bis zu zwei einzeilige JSON-Objekte, erst der Cache, dann frisch)")
 
     p_adl = altsub.add_parser("download", help="Altklausuren und Prüfungsmaterialien herunterladen")
     p_adl.add_argument("--course", "-c", required=True, help="Kurs-ID oder Kursname")
     p_adl.add_argument("--prof", "-p", action="append", help="Optional: Dozent-ID oder Name (kann mehrfach angegeben werden)")
+    p_adl.add_argument("--kategorie", action="append",
+                       help="Optional: nur 'Altklausuren', 'Gedaechtnisprotokolle' oder "
+                            "'Zusammenfassungen & Material' (kann mehrfach angegeben werden)")
+    p_adl.add_argument("--submission", action="append", type=int, metavar="ID",
+                       help="Nur diesen Eintrag herunterladen (kann mehrfach angegeben werden). "
+                            "Ohne diese Angabe wird der ganze Kurs geladen.")
     p_adl.add_argument("--dest", "-d", help="Zielordner (Standard: downloads/<Fach>)")
     p_adl.add_argument("--auto-login", action="store_true", help="Janus-Auto-Login via stdin Zugangsdaten")
+    p_adl.add_argument("--progress-json", action="store_true",
+                       help="Fortschritt als NDJSON-Zeilen auf stdout (je Zeile ein Objekt mit 'event'). "
+                            "Statt der Textausgabe – gedacht für die App-Oberfläche.")
 
     sp_abg = sub.add_parser("abgabe", help="Übungsblatt-Abgabe auf ILIAS (Listen, Upload, Trockenlauf)")
     abgsub = sp_abg.add_subparsers(dest="abgabe_cmd", required=True)
@@ -2174,6 +2298,8 @@ def main():
     p_pfad.add_argument("--id", type=int, help="Fach per ID")
     p_pfad.add_argument("--name", help="Fach per Name")
     p_pfad.add_argument("--pfad", help="Absoluter Ordnerpfad; leer = Standard (downloads/<Fachname>)")
+    p_pfad.add_argument("--ohne-ordner", action="store_true",
+                        help="Nur den Pfad eintragen, den vorhandenen Ordner nicht mitschleppen")
     p_umbenennen = fsub.add_parser("umbenennen", help="Fach umbenennen (Download-Ordner wandert mit)")
     p_umbenennen.add_argument("--id", type=int, help="Fach per ID")
     p_umbenennen.add_argument("--name", help="Fach per aktuellem Name")

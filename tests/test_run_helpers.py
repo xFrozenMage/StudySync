@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import iliascore.config as cfgmod
+import iliascore.organize as organize
 
 import run
 
@@ -581,3 +582,305 @@ class MedienFruehausstiegTest(unittest.TestCase):
         self.assertEqual(run._content_length("video/mp4"), 0)
         self.assertEqual(run._content_length("video/mp4;keine-zahl;"), 0)
         self.assertEqual(run._content_length(""), 0)
+
+
+class SetPfadTest(unittest.TestCase):
+    """`fach set-pfad` soll den vorhandenen Ordner mitnehmen.
+
+    Sonst lädt die App nach dem Wechsel alles ein zweites Mal in den neuen
+    Ordner, und der alte steht als Kopie herum – bei einem Fach mit mehreren
+    GB Altklausuren ein sehr ärgerlicher Fehler.
+
+    Die Sonderfälle, die hier wirklich zählen:
+    * belegter Zielordner -> **nichts** tun, auch die Konfiguration nicht
+      anfassen (sonst zeigt sie ins Leere);
+    * Fehler beim Verschieben -> dito;
+    * Zurücksetzen -> der Ordner wandert zurück nach downloads/<Fachname>.
+    """
+
+    def setUp(self):
+        self.orig_load = cfgmod.load_config
+        self.cfg = {}
+
+    def tearDown(self):
+        cfgmod.load_config = self.orig_load
+
+    def _cfg(self, dl: Path, name: str, pfad=None) -> dict:
+        fach = {"id": 1, "name": name, "quelle": "ilias"}
+        if pfad is not None:
+            fach["pfad"] = str(pfad)
+        self.cfg = {"download_dir": str(dl), "fach": [fach]}
+        cfgmod.load_config = lambda: self.cfg
+        return self.cfg
+
+    def _fachordner(self, dl: Path, name: str = "Mathe II") -> Path:
+        """Legt einen Fachordner an, wie ihn der Sorter anlegt.
+
+        Beide Sortierordner sind wichtig: `ist_fachordner` erkennt einen
+        bestehenden Fachordner daran. Ein Fixture mit nur `Folien/` wäre ein
+        Ordner, in den der Sync noch nie gelaufen ist.
+        """
+        ordner = dl / name
+        (ordner / "Folien").mkdir(parents=True)
+        (ordner / "Uebungen").mkdir()
+        (ordner / "Folien" / "w1.pdf").write_text("a")
+        return ordner
+
+    def _aufrufen(self, pfad, ohne_ordner=False):
+        args = argparse.Namespace(
+            fach_cmd="set-pfad", id=1, name=None, pfad=pfad, ohne_ordner=ohne_ordner
+        )
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(args)
+        return buf.getvalue()
+
+    def test_ordner_wandert_mit(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = self._fachordner(dl)
+            self._cfg(dl, "Mathe II")
+            # Gewaehlt wird der uebergeordnete Ordner, gespeichert wird er
+            # genau so – und der Fachordner heisst darin wie das Fach. Wer
+            # "Desktop" waehlt, bekommt "Desktop/Mathe II/".
+            eltern = dl / "externe"
+
+            ausgabe = self._aufrufen(str(eltern))
+
+            ordner = eltern / "Mathe II"
+            assert "Ordner verschoben" in ausgabe
+            assert (ordner / "Folien" / "w1.pdf").read_text() == "a"
+            assert not alt.exists()
+            assert self.cfg["fach"][0]["pfad"] == str(eltern)
+
+    def test_belegter_zielordner_aendert_auch_die_konfiguration_nicht(self):
+        """Der wichtigste Test: bei Kollision bleibt alles wie vorher.
+
+        Wäre die Konfiguration trotzdem umgeschrieben, läde der nächste Sync in
+        einen leeren Ordner – und der alte stünde als Kopie zurück, ohne dass
+        irgendjemand etwas gemerkt hätte.
+        """
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = self._fachordner(dl)
+            self._cfg(dl, "Mathe II")
+            # Belegt ist der *Fachordner* am neuen Ort: ../Uni/Mathe II gibt
+            # es schon und enthaelt etwas. Genau der Fall, bei dem vorher die
+            # Konfiguration trotzdem mitgeschrieben worden waere.
+            neu = dl / "Uni" / "Mathe II"
+            neu.mkdir(parents=True)
+            (neu / "fremd.txt").write_text("wichtig")
+
+            ausgabe = self._aufrufen(str(neu.parent))
+
+            assert "nicht leer" in ausgabe
+            assert "behält seinen bisherigen Zielordner" in ausgabe
+            assert self.cfg["fach"][0].get("pfad") is None
+            assert (alt / "Folien" / "w1.pdf").exists()
+            assert (neu / "fremd.txt").read_text() == "wichtig"
+
+    def test_zuruecksetzen_holt_den_ordner_zurueck(self):
+        """Zurücksetzen heißt: zurück nach downloads/<Fachname> – samt Ordner."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            # Bestand aus einem älteren Stand: der eingetragene Pfad ist hier
+            # selbst der Fachordner, ohne den Fachnamen als Unterordner.
+            extern = self._fachordner(dl / "extern")
+            self._cfg(dl, "Mathe II", pfad=extern)
+            erwartet = dl / "Mathe II"
+
+            ausgabe = self._aufrufen("")
+
+            assert "Ordner verschoben" in ausgabe
+            assert (erwartet / "Folien" / "w1.pdf").read_text() == "a"
+            assert not extern.exists()
+            assert "pfad" not in self.cfg["fach"][0]
+
+    def test_ohne_ordner_lasst_die_dateien_stehen(self):
+        """Der Weg aus dem Rückfrage-Dialog: nur der Pfad wird eingetragen."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = self._fachordner(dl)
+            self._cfg(dl, "Mathe II")
+            neu = dl / "Uni"
+
+            ausgabe = self._aufrufen(str(neu), ohne_ordner=True)
+
+            assert "Ordner verschoben" not in ausgabe
+            assert self.cfg["fach"][0]["pfad"] == str(neu)
+            assert (alt / "Folien" / "w1.pdf").exists()
+            assert not neu.exists()
+
+    def test_ohne_vorhandenen_ordner_wird_trotzdem_gesetzt(self):
+        """Noch nie synchronisiert: es gibt nichts zu tragen, das Ziel gilt."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            self._cfg(dl, "Mathe II")
+            neu = dl / "Uni"
+
+            ausgabe = self._aufrufen(str(neu))
+
+            assert "nichts zu verschieben" in ausgabe
+            assert self.cfg["fach"][0]["pfad"] == str(neu)
+
+    def test_auf_denselben_pfad_wird_nichts_gemacht(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            ziel = dl / "Uni"
+            (ziel / "Folien").mkdir(parents=True)
+            (ziel / "Uebungen").mkdir()
+            self._cfg(dl, "Mathe II", pfad=ziel)
+
+            ausgabe = self._aufrufen(str(ziel))
+
+            assert "Ordner verschoben" not in ausgabe
+            assert (ziel / "Folien").is_dir()
+            assert self.cfg["fach"][0]["pfad"] == str(ziel)
+
+    def test_fehler_bei_dem_verschieben_aendert_nichts(self):
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = self._fachordner(dl)
+            self._cfg(dl, "Mathe II")
+            orig = organize.shutil.move
+            organize.shutil.move = lambda *a, **k: (_ for _ in ()).throw(OSError("Read-only"))
+            try:
+                ausgabe = self._aufrufen(str(dl / "Uni"))
+            finally:
+                organize.shutil.move = orig
+
+            assert "Read-only" in ausgabe
+            assert self.cfg["fach"][0].get("pfad") is None
+            assert alt.is_dir()
+
+
+# --- Der gemeldete Fall: Desktop als Speicherort ----------------------------
+#
+# Ein normaler Nutzerordner ist nie leer. Wäre der gewählte Ordner selbst der
+# Fachordner, wäre jeder Speicherortwechsel unbrauchbar: „Desktop“ ist voll,
+# also würde nichts passieren, und `Folien/`, `Uebungen/` lägen direkt neben
+# den privaten Dateien.
+
+
+def test_desktop_als_speicherort_funktioniert_trotz_fremder_dateien(tmp_path):
+    dl = tmp_path / "downloads"
+    alt = dl / "Mathe II"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Uebungen").mkdir()
+    (alt / "Folien" / "w1.pdf").write_text("a")
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    (desktop / "Pasted 2026-09-23.txt").write_text("privat")
+
+    cfg = {"download_dir": str(dl), "fach": [{"id": 1, "name": "Mathe II", "quelle": "ilias"}]}
+    orig = cfgmod.load_config
+    cfgmod.load_config = lambda: cfg
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(argparse.Namespace(
+                fach_cmd="set-pfad", id=1, name=None,
+                pfad=str(desktop), ohne_ordner=False))
+        ausgabe = buf.getvalue()
+    finally:
+        cfgmod.load_config = orig
+
+    # Der Fachordner ist Desktop/Mathe II – und der Desktop selbst bleibt, wie
+    # er war: seine privaten Dateien liegen unangetastet daneben.
+    assert "Ordner verschoben" in ausgabe
+    assert (desktop / "Mathe II" / "Folien" / "w1.pdf").read_text() == "a"
+    assert not alt.exists()
+    assert not (desktop / "Folien").exists()
+    assert (desktop / "Pasted 2026-09-23.txt").read_text() == "privat"
+    assert cfg["fach"][0]["pfad"] == str(desktop)
+
+
+def test_gleichnamiger_fachordner_unter_dem_gewahlten_ordner_kollidiert(tmp_path):
+    """`Desktop/Mathe II` gibt es schon und ist nicht leer -> nichts tun."""
+    dl = tmp_path / "downloads"
+    alt = dl / "Mathe II"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Uebungen").mkdir()
+    (alt / "Folien" / "w1.pdf").write_text("a")
+    desktop = tmp_path / "Desktop"
+    (desktop / "Mathe II").mkdir(parents=True)
+    (desktop / "Mathe II" / "fremd.txt").write_text("wichtig")
+
+    cfg = {"download_dir": str(dl), "fach": [{"id": 1, "name": "Mathe II", "quelle": "ilias"}]}
+    orig = cfgmod.load_config
+    cfgmod.load_config = lambda: cfg
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(argparse.Namespace(
+                fach_cmd="set-pfad", id=1, name=None,
+                pfad=str(desktop), ohne_ordner=False))
+        ausgabe = buf.getvalue()
+    finally:
+        cfgmod.load_config = orig
+
+    assert "nicht leer" in ausgabe
+    assert "behält seinen bisherigen Zielordner" in ausgabe
+    assert "pfad" not in cfg["fach"][0]
+    assert (alt / "Folien" / "w1.pdf").exists()
+    assert (desktop / "Mathe II" / "fremd.txt").read_text() == "wichtig"
+
+
+def test_leerer_gleichnamiger_ordner_darf_belegt_werden(tmp_path):
+    """`Desktop/Mathe II` existiert, ist aber leer: unkritisch, also okay."""
+    dl = tmp_path / "downloads"
+    alt = dl / "Mathe II"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Uebungen").mkdir()
+    (alt / "Folien" / "w1.pdf").write_text("a")
+    (tmp_path / "Desktop" / "Mathe II").mkdir(parents=True)
+
+    cfg = {"download_dir": str(dl), "fach": [{"id": 1, "name": "Mathe II", "quelle": "ilias"}]}
+    orig = cfgmod.load_config
+    cfgmod.load_config = lambda: cfg
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(argparse.Namespace(
+                fach_cmd="set-pfad", id=1, name=None,
+                pfad=str(tmp_path / "Desktop"), ohne_ordner=False))
+        ausgabe = buf.getvalue()
+    finally:
+        cfgmod.load_config = orig
+
+    assert "Ordner verschoben" in ausgabe
+    assert (tmp_path / "Desktop" / "Mathe II" / "Folien" / "w1.pdf").read_text() == "a"
+    assert not alt.exists()
+
+
+def test_wechsel_von_altem_pfad_auf_neuen_verschiebt_richtig(tmp_path):
+    """Bestand mit eingetragenem Pfad -> neuer Speicherort.
+
+    Deckt ab, dass beim *alten* Pfad die Rückwärtskompatibilität greift (er ist
+    selbst der Fachordner) und beim *neuen* die Unterordner-Regel.
+    """
+    dl = tmp_path / "downloads"
+    alt = dl / "extern" / "Mathe II"
+    (alt / "Folien").mkdir(parents=True)
+    (alt / "Uebungen").mkdir()
+    (alt / "Folien" / "w1.pdf").write_text("a")
+    neu = tmp_path / "Dokumente"
+
+    cfg = {"download_dir": str(dl),
+           "fach": [{"id": 1, "name": "Mathe II", "quelle": "ilias", "pfad": str(alt)}]}
+    orig = cfgmod.load_config
+    cfgmod.load_config = lambda: cfg
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(argparse.Namespace(
+                fach_cmd="set-pfad", id=1, name=None,
+                pfad=str(neu), ohne_ordner=False))
+        ausgabe = buf.getvalue()
+    finally:
+        cfgmod.load_config = orig
+
+    assert "Ordner verschoben" in ausgabe
+    assert (neu / "Mathe II" / "Folien" / "w1.pdf").read_text() == "a"
+    assert not alt.exists()
+    assert cfg["fach"][0]["pfad"] == str(neu)

@@ -5,6 +5,7 @@ config.json
 courses_*.json
 lecturers_*.json
 ilias_abgaben_cache.json
+kladaba_katalog_cache.json
 
 # Downloads
 downloads/

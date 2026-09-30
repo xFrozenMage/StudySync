@@ -25,16 +25,50 @@ def sanitize(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "kurs"
 
 
-def course_dir(target_root: Path, fach: dict) -> Path:
-    """Wurzel eines Faches: eigener Zielordner (fach['pfad']) oder Standard.
+def ist_fachordner(ordner: Path, fach: dict) -> bool:
+    """Liegt in `ordner` schon das Ordnergerüst eines Faches?
 
-    Bei gesetztem 'pfad' werden Folien/, Uebungen/ und Sonstiges/ direkt in
-    EXAT in <pfad> angelegt; anderenfalls unter target_root/<Fachname>.
+    Verlangt werden *beide* Sortierordner des Faches. Ein einzelner Ordner
+    namens „Uebungen“ ist kein Beweis – auf einem Desktop oder in „Dokumente“
+    kann so einer zufällig liegen, und dann würde der ganze Desktop für den
+    Fachordner gehalten und `Folien/` landete direkt daneben. Umgekehrt hat ein
+    echter Fachordner immer beide, weil der Sorter sie anlegt.
+
+    Nur als Rückwärtskompatibilität wichtig: In älteren Ständen war der selbst
+    gewählte Pfad **selbst** der Fachordner. Wer einen solchen Pfad noch
+    eingetragen hat, darf nicht plötzlich eine Ebene tiefer landen.
     """
+    if not ordner.is_dir():
+        return False
+    art = build_kind(fach)
+    try:
+        vorhanden = {e.name for e in ordner.iterdir()}
+    except OSError:
+        return False
+    return art["folie"] in vorhanden and art["uebung"] in vorhanden
+
+
+def course_dir(target_root: Path, fach: dict) -> Path:
+    """Wurzel eines Faches: der Ordner, in den `Folien/`, `Uebungen/` und
+    `Sonstiges/` hineingehen.
+
+    * Ohne `fach['pfad']`: `target_root/<Fachname>`.
+    * Mit `fach['pfad']`: `<pfad>/<Fachname>` – der gewählte Ordner ist der
+      übergeordnete. Wer „Desktop“ wählt, bekommt `Desktop/Mathe II/`, und der
+      Desktop bleibt benutzbar. Vorher wäre `Folien/` direkt auf dem Desktop
+      gelandet, was nichts anderes ist als eine Zumutung.
+    * Ausnahme: enthält `fach['pfad']` bereits ein Fachordner-Gerüst, gilt er
+      selbst als Fachordner (Bestand aus älteren Ständen, siehe
+      `ist_fachordner`).
+    """
+    name = sanitize(fach.get("name", ""))
     pfad = fach.get("pfad")
-    if pfad:
-        return Path(pfad)
-    return target_root / sanitize(fach.get("name", ""))
+    if not pfad:
+        return target_root / name
+    ordner = Path(pfad)
+    if ist_fachordner(ordner, fach):
+        return ordner
+    return ordner / name
 
 
 def already_sorted(rel: Path, fach: dict | None = None) -> bool:
@@ -186,3 +220,118 @@ def move_file(src: Path, dst: Path) -> str:
         os.unlink(src)
         return "ok"
     return "fehler"
+
+# --- Zielordner eines Faches verschieben ------------------------------------
+#
+# Wer den Speicherort eines Faches ändert, will die Dateien mitnehmen – sonst
+# lädt die App als Nächstes alles noch einmal in den neuen Ordner und der alte
+# steht als Kopie herum. Die Reihenfolge ist bewusst umgekehrt wie beim
+# Umbenennen: hier wird der Ordner **nicht** gerenommt, wenn ein eigener Pfad
+# gesetzt ist, weil es genau das ist, was der Aufrufer auslöst.
+
+
+def _haenge_symlinks_um(neu_wurzel: Path, alt_wurzel: Path) -> int:
+    """Hängt absolute Symlinks, die in den alten Ordner zeigen, auf den neuen um.
+
+    Der Übersichtsordner der Altklausuren besteht aus Symlinks, die mit
+    `resolve()` auf absolute Pfade zeigen. Nach einem Verschiebevorgang zeigten
+    die alle ins Leere – der Ordner sähe aus wie gefüllt, wäre aber tot.
+    Relative Links wären von einem Verschieben nicht betroffen, wären aber
+    bei einem von Hand verschobenen Fach genauso tot. Deshalb werden hier
+    nur die absoluten Links auf den neuen Stand gebracht.
+
+    Gibt zurück, wie viele Links umgehängt wurden.
+    """
+    # Beide Seiten auflösen, bevor verglichen wird. Die Links zeigen mit
+    # `resolve()` auf den echten Pfad; auf macOS ist schon `/var` ein Link auf
+    # `/private/var`, und jeder Temporary-Ordner liegt darunter. Ohne das
+    # schlägt der Vergleich still fehl und der Link zeigt nachher ins Leere.
+    alt_text = str(alt_wurzel.resolve())
+    neu_text = str(neu_wurzel.resolve())
+    if not alt_wurzel.is_absolute() or not neu_wurzel.is_absolute():
+        return 0
+    if neu_text.startswith(alt_text + os.sep):
+        # Der neue Ort liegt im alten – das kann beim Verschieben nicht
+        # passieren, aber ein unsinniges Ergebnis ist hier billig auszuschließen.
+        return 0
+
+    geaendert = 0
+    for wurzel, ordner, dateien in os.walk(neu_wurzel, followlinks=False):
+        for name in list(ordner) + list(dateien):
+            pfad = Path(wurzel) / name
+            if not pfad.is_symlink():
+                continue
+            try:
+                ziel = os.readlink(pfad)
+            except OSError:
+                continue
+            if not ziel.startswith(alt_text + os.sep):
+                continue
+            try:
+                pfad.unlink()
+                pfad.symlink_to(neu_text + ziel[len(alt_text):])
+                geaendert += 1
+            except OSError:
+                # Ein Link, der sich nicht ersetzen lässt, ist kein Grund,
+                # den ganzen Vorgang abzubrechen – der Ordner steht ja.
+                continue
+    return geaendert
+
+
+def verschiebe_fach_ordner(alt_dir: Path, neu_dir: Path) -> tuple[str, str]:
+    """Verschiebt den kompletten Ordner eines Faches an einen neuen Ort.
+
+    Rückgabe ist `(status, meldung)`. Die Status:
+
+    * `verschoben`  – der Ordner liegt jetzt am neuen Ort.
+    * `nichts`      – am alten Ort gab es nichts zu verschieben.
+    * `gleich`      – alter und neuer Ort sind derselbe.
+    * `belegt`      – am Ziel liegt schon etwas. Nichts angefasst.
+    * `fehler`      – der Vorgang ist gescheitert; der alte Ordner steht
+                      soweit möglich noch.
+
+    Wichtig ist die Reihenfolge im Aufrufer: erst verschieben, dann die
+    Konfiguration schreiben. Schlägt das Verschieben fehl, bleibt `fach.pfad`
+    auf dem alten Wert, sonst lädt die App demnächst in einen leeren Ordner und
+    der Nutzer wundert sich, wo die Dateien geblieben sind.
+    """
+    alt_dir = Path(alt_dir)
+    neu_dir = Path(neu_dir)
+
+    if alt_dir == neu_dir:
+        return "gleich", f"Ziel ist bereits {neu_dir}."
+    if not alt_dir.is_dir():
+        return "nichts", f"Unter {alt_dir} liegt noch kein Ordner – es gab nichts zu verschieben."
+
+    if neu_dir.exists():
+        if not neu_dir.is_dir():
+            return "belegt", (
+                f"Am Ziel {neu_dir} liegt bereits eine Datei. "
+                f"Der Ordner {alt_dir.name} wurde nicht verschoben."
+            )
+        # Ein vorhandenes, leeres Verzeichnis ist kein Konflikt: der neue
+        # Ordner soll ja genau dorthin. Damit `shutil.move` nicht an einem
+        # bereits vorhandenen Ziel scheitert, wird es vorher entfernt – leer,
+        # also geht nichts verloren.
+        try:
+            if any(neu_dir.iterdir()):
+                return "belegt", (
+                    f"Der Zielordner {neu_dir} ist nicht leer. "
+                    f"Der Ordner {alt_dir.name} wurde nicht verschoben."
+                )
+            neu_dir.rmdir()
+        except OSError as e:
+            return "fehler", f"Der leere Zielordner {neu_dir} ließ sich nicht entfernen ({e})."
+
+    try:
+        neu_dir.parent.mkdir(parents=True, exist_ok=True)
+        # `shutil.move` statt `Path.rename`: der neue Ort kann auf einer
+        # anderen Platte liegen, und `rename` scheitert dann mit
+        # "Invalid cross-device link". `move` kopiert in dem Fall und
+        # behält Symlinks bei.
+        shutil.move(str(alt_dir), str(neu_dir))
+    except OSError as e:
+        return "fehler", f"Der Ordner {alt_dir.name} konnte nicht verschoben werden ({e})."
+
+    _haenge_symlinks_um(neu_dir, alt_dir)
+    return "verschoben", f"{alt_dir} → {neu_dir}"
