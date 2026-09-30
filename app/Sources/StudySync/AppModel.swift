@@ -3,6 +3,7 @@ import SwiftUI
 import UserNotifications
 import Network
 import Darwin
+import CryptoKit
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -465,6 +466,169 @@ final class AppModel: ObservableObject {
         let name = neuerName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         runFach(["fach", "umbenennen", "--id", "\(id)", "--neuer-name", name])
+    }
+
+    /// Was das Backend an StudySync-Dateien im Fachordner nachweisen kann.
+    ///
+    /// Die Liste kommt aus dem Hash-Cache des Backends, nicht aus einer
+    /// Namensheuristik: `Folien/` ist ein StudySync-Ordner, kann aber eine Datei
+    /// des Nutzers enthalten. Nur was der Sync selbst geschrieben und dessen
+    /// Inhalt sich seither nicht geändert hat, steht hier.
+    struct FachManifest: Decodable {
+        struct Datei: Decodable {
+            let pfad: String
+            let sha256: String?
+            let groesse: Int
+            let symlink: Bool?
+        }
+        let ordner: String
+        let studysyncOrdner: [String]
+        let dateien: [Datei]
+        /// Dateien in den StudySync-Ordnern ohne Nachweis (Nutzereigenes oder
+        /// Altbestand von vor dem Besitzstand). Sie werden nicht angefasst.
+        let unbekannt: Int
+    }
+
+    /// Fragt das Backend, welche Dateien im Fachordner nachweislich von
+    /// StudySync stammen. `nil`, wenn das Fach nicht existiert.
+    func ladeManifest(fuer fach: Fach) async -> FachManifest? {
+        var roh: String?
+        do {
+            try await engine.runAsync(["fach", "dateien", "--id", "\(fach.id)"]) { zeile in
+                if zeile.hasPrefix("MANIFEST=") {
+                    roh = String(zeile.dropFirst("MANIFEST=".count))
+                }
+            }
+        } catch {
+            Benachrichtigung.logg("fach dateien Fehler: \(error.localizedDescription)")
+            return nil
+        }
+        guard let roh, let daten = roh.data(using: .utf8) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let manifest = try? decoder.decode(FachManifest.self, from: daten) else {
+            return nil
+        }
+        return manifest
+    }
+
+    /// Stimmt der Inhalt der Datei noch mit dem überein, was das Backend
+    /// gesehen hat? Zwischen Manifest und Löschen können Sekunden liegen, und
+    /// eine in der Zwischenzeit ersetzte Datei darf nicht mit weg.
+    private func stimmtHash(_ pfad: URL, erwartet: String) -> Bool {
+        guard !erwartet.isEmpty else { return false }
+        var hasher = SHA256()
+        do {
+            let fh = try FileHandle(forReadingFrom: pfad)
+            defer { try? fh.close() }
+            while true {
+                let block = try fh.read(upToCount: 1 << 20) ?? Data()
+                if block.isEmpty { break }
+                hasher.update(data: block)
+            }
+        } catch {
+            return false
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined() == erwartet
+    }
+
+    /// Entfernt ein Fach aus der App. Mit `mitOrdner` wandern vorher die von
+    /// StudySync nachweislich geschriebenen Dateien in den Papierkorb.
+    ///
+    /// Die Reihenfolge ist bewusst: erst die Dateien, dann der Eintrag. Ein
+    /// Eintrag ohne seinen Ordner sähe aus, als wäre das Fach beim
+    /// Herunterladen kaputtgegangen – und der Ordner stünde als Kopie zurück,
+    /// ohne dass jemand etwas gemerkt hätte. Dasselbe Argument gilt beim
+    /// Wechsel des Speicherorts.
+    ///
+    /// Gelöscht wird dateiweise, nicht ordnerweise: eine Datei des Nutzers in
+    /// `Folien/` bleibt stehen, weil sie im Besitzstand des Backends nicht
+    /// vorkommt. Ordner verschwinden nur, wenn sie danach leer sind.
+    func entferneFach(_ fach: Fach,
+                      mitOrdner: Bool,
+                      manifest: FachManifest? = nil,
+                      onAusgabe: ((String) -> Void)? = nil,
+                      onErgebnis: ((String) -> Void)? = nil,
+                      completion: (() -> Void)? = nil) {
+        if mitOrdner, let manifest {
+            if let problem = legeManifestInDenPapierkorb(manifest) {
+                // Der Ordner steht noch. Das Fach zu entfernen hieße, den
+                // Inhalt zu verlieren, ohne es zu wissen – also bleibt der
+                // Eintrag stehen und der Grund kommt zurück.
+                onAusgabe?("[!] \(problem)")
+                completion?()
+                return
+            }
+            let stehen = manifest.unbekannt
+            if stehen > 0 {
+                onAusgabe?("[i] \(stehen) Datei(en) sind StudySync nicht zuzuordnen "
+                           + "und bleiben im Ordner stehen.")
+            }
+        }
+        runFach(["fach", "remove", "--id", "\(fach.id)"],
+                completion: completion, onAusgabe: onAusgabe)
+    }
+
+    /// Verschiebt genau die Dateien aus dem Manifest in den Papierkorb und
+    /// räumt danach die leeren StudySync-Ordner auf.
+    ///
+    /// Gibt `nil` zurück, wenn alles weg ist, sonst eine Meldung, warum nicht.
+    /// Der Papierkorb statt `removeItem`, weil ein Fehlklick hier Kosten hat und
+    /// `trashItem` der einzige Weg ist, ein Löschen rückholbar zu machen.
+    private func legeManifestInDenPapierkorb(_ manifest: FachManifest) -> String? {
+        let wurzel = URL(fileURLWithPath: manifest.ordner)
+        var stehengeblieben: [String] = []
+        for datei in manifest.dateien {
+            let pfad = URL(fileURLWithPath: datei.pfad)
+            // Symlinks werden nie geprüft und nie aufgelöst: `stat`/`read` auf
+            // einem Link sähe die Zieldatei an, und die stünde als eigene Datei
+            // weiterhin in der Liste.
+            if datei.symlink == true {
+                inDenPapierkorb(pfad, fehlgeschlagen: &stehengeblieben)
+                continue
+            }
+            // Fehlt die Datei inzwischen, ist das kein Fehlschlag: Sie wurde
+            // zwischen Manifest und Löschen etwa in einem anderen Fenster
+            // entfernt. Ohne diese Ausnahme ließe sich ein Fach nicht mehr
+            // entfernen, nur weil eine seiner Dateien fehlt.
+            guard FileManager.default.fileExists(atPath: pfad.path) else { continue }
+            guard stimmtHash(pfad, erwartet: datei.sha256 ?? "") else {
+                // Wurde zwischen Manifest und Löschen ersetzt: dann ist sie
+                // nicht mehr die Datei, die das Backend gesehen hat.
+                stehengeblieben.append(pfad.lastPathComponent)
+                continue
+            }
+            inDenPapierkorb(pfad, fehlgeschlagen: &stehengeblieben)
+        }
+        // StudySync-Ordner, die danach nur noch aus leeren Unterordnern
+        // bestehen, sind ebenfalls überflüssig. Die Liste kommt vom Backend,
+        // damit hier dieselben Namen gelten wie beim Sortieren.
+        for name in manifest.studysyncOrdner {
+            let ordner = wurzel.appendingPathComponent(name)
+            if istOrdnerLeer(ordner) {
+                inDenPapierkorb(ordner, fehlgeschlagen: &stehengeblieben)
+            }
+        }
+        // War danach nichts mehr im Fachordner, ist er selbst nur noch eine
+        // leere Hülle und gehört zum Fach. Liegen private Dateien drin, bleibt
+        // er stehen – die hat der Nutzer dorthin gelegt.
+        if stehengeblieben.isEmpty, istOrdnerLeer(wurzel) {
+            inDenPapierkorb(wurzel, fehlgeschlagen: &stehengeblieben)
+        }
+        guard stehengeblieben.isEmpty else {
+            return "Konnte \(stehengeblieben.count) Datei(en) nicht in den "
+                + "Papierkorb verschieben – das Fach bleibt in der App."
+        }
+        return nil
+    }
+
+    private func inDenPapierkorb(_ url: URL, fehlgeschlagen: inout [String]) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
+            fehlgeschlagen.append(url.lastPathComponent)
+        }
     }
 
     /// Führt einen `fach`-Befehl im Engine aus.

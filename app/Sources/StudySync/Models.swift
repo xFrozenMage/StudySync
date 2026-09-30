@@ -216,4 +216,25 @@ extension Fach {
         return vorhanden.contains(ziel["folie"] ?? "Folien")
             && vorhanden.contains(ziel["uebung"] ?? "Uebungen")
     }
+
+    /// Die festen Ordner, die StudySync im Fachordner anlegt: die beiden
+    /// Sortierordner, `Sonstiges` und den Bestand der Altklausuren.
+    ///
+    /// Für das Entfernen eines Faches ist die Liste nicht zuständig: Welche
+    /// Dateien StudySync geschrieben hat, weiß nur das Backend (Hash-Cache),
+    /// und `run.py fach dateien` liefert sie. Diese Liste hier beschreibt
+    /// Ordner-Namen – sie kann nicht unterscheiden, ob eine Datei in `Folien/`
+    /// vom Sync oder vom Nutzer stammt.
+    ///
+    /// Spiegelt `build_kind()` + `SORTIER_ORDNER` in iliascore/organize.py.
+    /// `Sonstiges` und `Altklausuren & Pruefungsmaterial` sind nicht
+    /// umbenennbar, die beiden Sortierordner schon – deshalb kommen sie aus
+    /// `ziel` und nicht als Konstanten.
+    var sortierOrdner: [String] {
+        var namen = ["Sonstiges", "Altklausuren & Pruefungsmaterial"]
+        for key in ["folie", "uebung"] {
+            if let n = ziel[key], !n.isEmpty { namen.append(n) }
+        }
+        return namen
+    }
 }

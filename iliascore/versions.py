@@ -52,10 +52,44 @@ class DateiHashCache:
         with self._lock:
             return self._daten.get(schluessel)
 
+    def schluessel(self) -> list[str]:
+        """Alle bekannten Zielpfade als Liste (Kopie, threadsicher).
+
+        Der Manifest-Aufbau braucht den ganzen Bestand auf einmal, um zu
+        entscheiden, welche Datei im Fachordner StudySync gehört. `hole()`
+        dafür je Datei aufzurufen gäbe keinen Überblick.
+        """
+        with self._lock:
+            return list(self._daten.keys())
+
     def setze(self, schluessel: str, wert: str) -> None:
         with self._lock:
             self._daten[schluessel] = wert
             self._schreibe()
+
+    def loesche(self, schluessel: str) -> bool:
+        """Einmaliger Eintrag-Entferner. True, wenn es den Eintrag gab."""
+        with self._lock:
+            if schluessel not in self._daten:
+                return False
+            del self._daten[schluessel]
+            self._schreibe()
+            return True
+
+    def loesche_unter(self, praefix: str) -> int:
+        """Entfernt alle Einträge, deren Schlüssel mit `praefix` beginnt.
+
+        Für das Entfernen eines Fachs: der Besitzstand zu einem gelöschten
+        Fachordner ist wertlos, und ohne das Cleanup hielte der Cache Pfade zu
+        Dateien für gültig, die es nicht mehr gibt.
+        """
+        with self._lock:
+            treffer = [k for k in self._daten if str(k).startswith(praefix)]
+            for k in treffer:
+                del self._daten[k]
+            if treffer:
+                self._schreibe()
+            return len(treffer)
 
     def aufraeumen(self) -> int:
         """Entfernt Einträge, deren Zielpfad auf der Platte nicht mehr existiert.
@@ -92,7 +126,14 @@ def standard_pfad() -> Path:
 
     Dieses Modul liegt in <projekt>/iliascore/ -> zwei Ebenen hoch ist das
     Projektverzeichnis, unabhängig vom Arbeitsverzeichnis (cwd) des Prozesses.
+
+    `STUDYSYNC_HASH_CACHE` überschreibt den Ort. Der Cache ist Besitzstand, nicht
+    nur Cache: Tests dürfen ihn nicht in die Datei des Nutzers schreiben, und
+    für Übungsdurchläufe braucht es eine eigene Datei.
     """
+    aus_umgebung = os.environ.get("STUDYSYNC_HASH_CACHE")
+    if aus_umgebung:
+        return Path(aus_umgebung).expanduser()
     return Path(__file__).resolve().parent.parent / ".datei_hashes.json"
 
 
@@ -159,6 +200,53 @@ def aufraeumen() -> int:
     return holen().aufraeumen()
 
 
+def besitz_verschieben(alt_dir: Path, neu_dir: Path, cache=None) -> int:
+    """Hängt den Besitzstand an einen verschobenen Fachordner um.
+
+    Die Cache-Schlüssel sind absolute Pfade. Wird ein Fachordner verschoben
+    (`fach pfad`), zeigen sie danach ins Leere – und StudySync hielte die
+    Dateien am neuen Ort plötzlich für Nutzerdateien: der Sync dürfte sie nicht
+    mehr ersetzen, und beim Entfernen des Faches blieben sie als „nicht
+    zuordenbar“ stehen, obwohl sie heruntergeladen wurden.
+
+    Deshalb werden die Schlüssel hier mitgezogen. Nur Einträge unterhalb des
+    alten Ordners, und nur die Dateien, die am neuen Ort wirklich existieren:
+    ein Eintrag ohne Datei dahinter wäre ohnehin wertlos (siehe `aufraeumen`).
+    """
+    alt_praefix = str(Path(alt_dir)) + os.sep
+    neu_dir = Path(neu_dir)
+    cache = cache if cache is not None else holen()
+    with cache._lock:
+        treffer = [k for k in cache._daten if str(k).startswith(alt_praefix)]
+        umgezogen = 0
+        for schluessel in treffer:
+            ziel = neu_dir / str(schluessel)[len(alt_praefix):]
+            if not (ziel.exists() or ziel.is_symlink()):
+                continue  # Datei ist nicht mitgekommen; `aufraeumen` räumt sie ab
+            wert = cache._daten.pop(schluessel)
+            cache._daten[str(ziel)] = wert
+            umgezogen += 1
+        if treffer:
+            cache._schreibe()
+        return umgezogen
+
+
+def registriere_bestand(pfad: Path, cache=None) -> None:
+    """Trägt eine von uns erzeugte Bestandsdatei in den Besitzstand ein.
+
+    Bewusst ohne Import von `manifest`: `manifest` braucht `versions`, ein
+    Rück-Import wäre ein Zyklus. Die Logik dahinter ist dieselbe.
+    """
+    try:
+        wert = ("symlink:" + os.readlink(pfad)) if pfad.is_symlink() else datei_sha256(pfad)
+    except OSError:
+        return
+    cache = cache if cache is not None else holen()
+    schluessel = hash_schluessel(pfad)
+    if cache.hole(schluessel) != wert:
+        cache.setze(schluessel, wert)
+
+
 def registriere_aktualisierung(cache: DateiHashCache, schluessel: str, neuer_hash: str) -> bool:
     """Speichert den neuen Hash und meldet, ob ein Silent Update vorliegt.
 
@@ -192,7 +280,11 @@ def sichere_vorgaenger(pdf: Path) -> None:
     try:
         shutil.copy2(pdf, backup)
     except Exception:
-        pass
+        return
+    # Die Backup-Datei ist genauso Sync-Eigentum wie das Original, sonst
+    # bliebe sie beim Entfernen des Faches als vermeintliche Nutzerdatei
+    # liegen (siehe iliascore/manifest.py).
+    registriere_bestand(backup)
 
 
 def parallel_pfad(dest: Path) -> Path:

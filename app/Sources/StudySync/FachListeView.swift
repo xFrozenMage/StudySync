@@ -10,6 +10,8 @@ struct FachListeView: View {
     @State private var umbenennText: String = ""
     @State private var zeigeUmbenennenDialog = false
     @State private var vorlageFeedback: String?
+    @State private var entfernenFehler: String?
+    @State private var fachManifest: AppModel.FachManifest?
     @StateObject private var faecherStore = KartenFaecherStore()
     private static let dashboardID = "__dashboard__"
 
@@ -82,6 +84,11 @@ struct FachListeView: View {
                                 Divider()
                                 Button(role: .destructive) {
                                     fachContextMenu = fach
+                                    // Manifest vorab holen, damit der Dialog
+                                    // sagen kann, wie viele Dateien es
+                                    // tatsächlich sind – statt allgemein
+                                    // „den Ordner“ zu versprechen.
+                                    ladeManifest(fach)
                                     zeigeEntfernenDialog = true
                                 } label: {
                                     Label("Fach entfernen", systemImage: "trash")
@@ -150,18 +157,47 @@ struct FachListeView: View {
             isPresented: $zeigeEntfernenDialog,
             titleVisibility: .visible
         ) {
-            Button("Entfernen", role: .destructive) {
-                if let fach = fachContextMenu {
-                    model.runFach(["fach", "remove", "--id", "\(fach.id)"])
+            if fachOrdnerHatInhalt {
+                Button("Fach samt Ordner entfernen", role: .destructive) {
+                    entferne(fachContextMenu, mitOrdner: true)
                 }
-                fachContextMenu = nil
+                // Ohne zweite Wahl wäre der Knopf gefährlich, mit zweiter
+                // Wahl ist er die harmlose Variante – und rot markieren beide
+                // nebeneinander beantwortet die Frage nicht, welcher wie
+                // gefährlich ist.
+                Button("Nur Eintrag entfernen", role: nil) {
+                    entferne(fachContextMenu, mitOrdner: false)
+                }
+            } else {
+                Button("Entfernen", role: .destructive) {
+                    entferne(fachContextMenu, mitOrdner: false)
+                }
             }
             Button("Abbrechen", role: .cancel) { fachContextMenu = nil }
         } message: {
-            Text("Nur der Eintrag wird aus der App entfernt. Die heruntergeladenen Dateien im Zielordner bleiben erhalten.")
+            if fachOrdnerHatInhalt {
+                Text(entfernenText)
+            } else {
+                Text("Nur der Eintrag wird aus der App entfernt. Im Zielordner liegt nichts zum Löschen.")
+            }
         }
         .overlay(alignment: .top) {
-            if let name = vorlageFeedback {
+            if let fehler = entfernenFehler {
+                Text(fehler)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.red.opacity(0.92), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+                    .padding(.top, 12)
+                    .padding(.horizontal, 10)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task(id: fehler) {
+                        try? await Task.sleep(nanoseconds: 6_000_000_000)
+                        withAnimation { if entfernenFehler == fehler { entfernenFehler = nil } }
+                    }
+            } else if let name = vorlageFeedback {
                 Text("\u{201E}\(name)\u{201C} als Vorlage gespeichert.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .padding(.horizontal, 14)
@@ -280,6 +316,68 @@ struct FachListeView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
+        }
+    }
+
+    // MARK: - Entfernen
+
+    /// Liegt im Fachordner überhaupt etwas, das man löschen könnte? Sonst gibt
+    /// es nur die Wahl, und der Dialog braucht keine zweite Zeile.
+    private var fachOrdnerHatInhalt: Bool {
+        guard let fach = fachContextMenu else { return false }
+        return model.enthaeltDateien(model.fachOrdner(fuer: fach))
+    }
+
+    /// Was beim Entfernen mit Ordner tatsächlich passiert. Aus dem Manifest des
+    /// Backends, nicht geraten: es zählt die Dateien, die StudySync
+    /// nachweislich geschrieben hat, und die, die es nicht zuordnen kann.
+    private var entfernenText: String {
+        guard let manifest = fachManifest else {
+            return "Prüfe gerade, welche Dateien StudySync angelegt hat …"
+        }
+        var text = "\(manifest.dateien.count) Datei(en) hat StudySync heruntergeladen. "
+            + "„Fach samt Ordner entfernen“ schickt genau sie in den Papierkorb – "
+            + "von dort ist es wiederherstellbar."
+        if manifest.unbekannt > 0 {
+            text += "\n\n\(manifest.unbekannt) weitere Datei(en) kann StudySync nicht "
+                + "zuordnen – sie bleiben stehen, auch wenn sie in einem der "
+                + "Sortierordner liegen."
+        }
+        text += "\n\nLeere Ordner verschwinden mit. Ist danach noch etwas übrig, "
+            + "bleibt der Fachordner stehen."
+        return text
+    }
+
+    private func ladeManifest(_ fach: Fach) {
+        // Sofort auf `nil`, sonst zeigt der Dialog die Zahlen des zuletzt
+        // geöffneten Kontextmenüs, bis die Antwort da ist.
+        fachManifest = nil
+        Task {
+            let manifest = await model.ladeManifest(fuer: fach)
+            // Zwischen Anfrage und Antwort kann der Nutzer woanders klicken;
+            // ein verspätetes Manifest gehört dann nicht mehr in den Dialog.
+            guard fachContextMenu?.id == fach.id else { return }
+            fachManifest = manifest
+        }
+    }
+
+    private func entferne(_ fach: Fach?, mitOrdner: Bool) {
+        guard let fach else {
+            fachContextMenu = nil
+            fachManifest = nil
+            return
+        }
+        let manifest = fachManifest
+        fachContextMenu = nil
+        fachManifest = nil
+        entfernenFehler = nil
+        model.entferneFach(fach, mitOrdner: mitOrdner, manifest: manifest) { zeile in
+            // Das Engine meldet Probleme mit `[!]`; ohne Rückweg stünden sie
+            // nur im Log und der Nutzer hielte das Fach für entfernt.
+            guard zeile.hasPrefix("[!]") else { return }
+            entfernenFehler = zeile
+                .replacingOccurrences(of: "[!] ", with: "")
+                .trimmingCharacters(in: .whitespaces)
         }
     }
 }

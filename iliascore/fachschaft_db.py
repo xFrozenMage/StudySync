@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tls
+from . import versions
 from .tls import _wartezeit
 
 HOST_DB = "db.fachschaft.tf"
@@ -1298,6 +1299,7 @@ def download_all_for_course(
                 downloaded_files.append(target_file)
                 vorhanden += 1
                 emit("vorhanden", **basis, groesse=target_file.stat().st_size)
+                versions.registriere_bestand(target_file)
                 if on_file_done:
                     on_file_done(f.filename, target_file)
                 continue
@@ -1317,6 +1319,7 @@ def download_all_for_course(
                 neu += 1
                 downloaded_files.append(saved_path)
                 letzter_pfad = saved_path
+                versions.registriere_bestand(saved_path)
                 groesse = saved_path.stat().st_size if saved_path.exists() else 0
                 log(f"    [✓] Gespeichert: {rel}")
                 emit("neu", **basis, groesse=groesse)
@@ -1395,6 +1398,10 @@ def _rebuild_overview_folder(main_dir: Path, log: Callable[[str], None] | None =
             try:
                 link_path.symlink_to(real_file.resolve())
                 linked += 1
+                # Die Übersicht besteht nur aus Links. Ohne Eintrag im
+                # Besitzstand gelten sie beim Entfernen des Faches als Dateien
+                # des Nutzers und die leere Übersicht bliebe zurück.
+                versions.registriere_bestand(link_path)
             except OSError:
                 pass  # Falls das System Symlinks nicht unterstützt, still ignorieren
 

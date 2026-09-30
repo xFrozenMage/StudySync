@@ -1,4 +1,4 @@
-"""Schutzschild: Tests dürfen die echte config.json niemals anfassen.
+"""Schutzschild: Tests dürfen die echten Zustandsdateien niemals anfassen.
 
 `config.json` liegt in .gitignore. Ein Test, der sie überschreibt, fällt
 beim nächsten `git status` nicht auf – die Fächer des Nutzers sind weg und
@@ -12,9 +12,12 @@ es jetzt macht) – oder sie umgehen diesen Wächter bewusst mit
 `touch_real_config`.
 """
 
+import threading
+
 import pytest
 
 from iliascore import config as cfgmod
+from iliascore import versions
 
 
 @pytest.fixture(autouse=True)
@@ -51,8 +54,39 @@ def echte_config_nicht_angreifen(monkeypatch, request):
             echt.write_bytes(vorher)
 
 
+@pytest.fixture(autouse=True)
+def echter_hash_cache_nicht_verschmutzen(monkeypatch, tmp_path, request):
+    """Gleiche Wache für `.datei_hashes.json` – nur rigoroser.
+
+    Der Cache ist der Besitzstand: Er sagt, welche Dateien StudySync geschrieben
+    hat, und er entscheidet damit, was beim Entfernen eines Faches gelöscht wird.
+    Ein Test, der hineinschreibt, hinterlässt Pfade zu Temp-Verzeichnissen, die
+    es beim nächsten Lauf nicht mehr gibt. 172 solcher Einträge hatten sich
+    angesammelt, weil hier niemand hinsah; der Cache wächst dann unbegrenzt und
+    die Aussage "gehört mir" wird unbrauchbar.
+
+    Statt die echte Datei nur zu beschützen, bekommt jeder Test einen eigenen
+    Cache: Verhalten wird ehrlicher geprüft statt nur gemockt. Ein Restore ist
+    dafür nicht nötig – der echte Pfad wird nie erreicht.
+    """
+    if "touch_real_state" in request.keywords:
+        yield
+        return
+
+    monkeypatch.setattr(versions, "standard_pfad", lambda: tmp_path / "datei_hashes.json")
+    # Der Singleton muss neu gebaut werden, sonst zeigt er weiter auf die
+    # Pfade des vorherigen Tests.
+    monkeypatch.setattr(versions, "_CACHE", None)
+    monkeypatch.setattr(versions, "_CACHE_LOCK", threading.Lock())
+    yield
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "touch_real_config: Test darf config.json wirklich schreiben (nur für Handläufe)",
+    )
+    config.addinivalue_line(
+        "markers",
+        "touch_real_state: Test darf .datei_hashes.json wirklich schreiben (nur für Handläufe)",
     )

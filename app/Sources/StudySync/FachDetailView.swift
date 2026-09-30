@@ -564,14 +564,9 @@ struct FachDetailView: View {
 
     /// Die Zielordner, die dieses Fach schon belegt. Ein eigener Ordner darf
     /// keinen dieser Namen verwenden, sonst ist hinterher nicht mehr
-    /// erkennbar, welche Regel gegriffen hat. Spiegelt `belegte_zielordner()`
-    /// in iliascore/config.py.
+    /// erkennbar, welche Regel gegriffen hat.
     private var belegteZielordner: [String] {
-        var namen = ["Sonstiges", "Altklausuren & Pruefungsmaterial"]
-        for key in ["folie", "uebung"] {
-            if let n = fach.ziel[key], !n.isEmpty { namen.append(n) }
-        }
-        return namen
+        fach.sortierOrdner
     }
 
     // MARK: - Body

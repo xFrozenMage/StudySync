@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from iliascore import filetypes, versions
+from iliascore import filetypes, manifest, versions
 from iliascore.config import atomic_write_text
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -1086,7 +1086,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                 # Quelle bekommt ihr eigenes Passwort – nicht das der Nachbarn.
                 "creds": get_stdin_credentials(quelle) if auto_login else ("", ""),
                 "pw": None,
-                "on_file": None,
+                # Jede Datei, die eine Quelle in einen Fachordner legt, wird hier
+                # in den Besitzstand geschrieben – sonst wüsste das Manifest
+                # nichts von Nextcloud/Daphne/Website und deren Dateien blieben
+                # beim Entfernen des Faches liegen.
+                "on_file": lambda name, status, pfad: versions.registriere_bestand(Path(pfad)),
                 "no_browser": no_browser_fallback,
             }
             if not quellen.sync_quelle(quelle_faecher, cfg, opts):
@@ -1278,6 +1282,7 @@ def _loese_kurs_id(mod, angabe: str) -> int | None:
 def cmd_fach(args):
     """Fächer verwalten (neues Schema v2 in iliascore.config)."""
     import iliascore.config as cfgmod
+    import iliascore.organize as org
 
     cfg = cfgmod.load_config()
 
@@ -1368,8 +1373,30 @@ def cmd_fach(args):
         if f is None:
             print("[!] Fach nicht gefunden.")
             return
+        # Der Besitzstand gehört zum Fach: Dateien, die er noch führt, sind
+        # entweder weg oder behalten worden. In beiden Fällen ist die
+        # Eintragung falsch und würde beim nächsten Sync eine verwaiste Datei
+        # für StudySync-Eigentum halten.
+        manifest.verwerfe(org.course_dir(Path(cfg.get("download_dir", "downloads")), f))
         cfgmod.save_config(cfg)
         print(f"[ok] Fach entfernt: {f['name']}")
+
+    elif args.fach_cmd == "dateien":
+        # Löschkandidaten für die App: StudySync hat sie nachweislich geschrieben,
+        # der Hash passt noch. Die App verschiebt sie in den Papierkorb – das
+        # Löschen selbst bleibt hier, damit es rückholbar ist.
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        cdir = org.course_dir(Path(cfg.get("download_dir", "downloads")), f)
+        eigene, unbekannt = manifest.eigene_dateien(f, cdir)
+        print("MANIFEST=" + json.dumps({
+            "fach": f["name"],
+            "ordner": str(cdir),
+            "studysync_ordner": manifest.studysync_ordner(f),
+            "dateien": eigene,
+            "unbekannt": unbekannt,
+        }, ensure_ascii=False))
 
     elif args.fach_cmd == "set-regeln":
         f = _find_fach_arg(cfgmod, cfg, args)
@@ -1444,6 +1471,12 @@ def cmd_fach(args):
                 return
             if status == "verschoben":
                 print(f"[ok] Ordner verschoben: {meldung}")
+                # Der Besitzstand hängt an absoluten Pfaden; ohne dieses
+                # Umschreiben hielte der Sync die Dateien am neuen Ort für
+                # Nutzerdateien (kein Ersetzen, kein Aufräumen beim Entfernen).
+                mitgezogen = versions.besitz_verschieben(alt_dir, neu_dir)
+                if mitgezogen:
+                    print(f"[i] Besitzstand umgezogen: {mitgezogen} Datei(en)")
             elif status == "nichts":
                 print(f"[i] {meldung}")
             elif status == "fehler":
@@ -1714,7 +1747,13 @@ def _freier_pfad(dst: Path) -> Path:
 
 
 def cmd_sortieren(args):
-    """Bereitstehende Download-Dateien nach Stichworten sortieren (dry-run oder echt)."""
+    """Bereitstehende Download-Dateien nach Stichworten sortieren (dry-run oder echt).
+
+    Der Einzeldatei-Pfad (`--datei`) registriert seine Datei bewusst NICHT als
+    StudySync-Eigentum: da kommt eine Datei rein, die der Nutzer aus Finder
+    gezogen hat. Sie zuordenbar zu machen hieße, beim Entfernen des Faches
+    seine eigene Datei mitzulöschen.
+    """
     import iliascore.config as cfgmod
     import iliascore.organize as org
 
@@ -1798,6 +1837,11 @@ def cmd_sortieren(args):
         for src, dst in plan:
             status = org.move_file(src, dst)
             if status == "ok":
+                # Die Datei lag vorher lose im Fachordner und kam vom Sync –
+                # jetzt gehört sie zum Sorter-Ordner und wird als StudySync-
+                # Eigentum festgehalten (sonst bliebe sie beim Entfernen des
+                # Faches als vermeintliche Nutzerdatei liegen).
+                versions.registriere_bestand(dst)
                 print(f"  [ok] {src.name} -> {dst.relative_to(cdir).as_posix()}")
                 moved_total += 1
             elif status == "skip":
@@ -1840,6 +1884,7 @@ def cmd_daphne(args):
 
 def cmd_altklausuren(args):
     """KlaDaBa (db.fachschaft.tf) CLI-Befehle: Suchen, Auflisten, Downloaden."""
+    import iliascore.organize as org
     from iliascore import fachschaft_db
 
     if args.alt_cmd == "search":
@@ -2015,15 +2060,20 @@ def cmd_altklausuren(args):
             cfg = load_config()
             root_dl = Path(cfg.get("download_dir", str(HERE / "downloads")))
             matching_fach = None
-            for f in cfg.get("faecher", []):
+            # Der Schlüssel heißt `fach` (v2-Schema). Mit `faecher` fand die
+            # Schleife nie etwas und die Altklausuren landeten in
+            # `downloads/<Klausurname>` außerhalb jedes Fachordners – wo sie
+            # beim Entfernen des Faches nicht wieder auftauchen.
+            for f in cfg.get("fach", []):
                 fn = f.get("name", "").lower()
                 if fn == course_name.lower() or course_arg.lower() in fn or fn in course_name.lower():
                     matching_fach = f
                     break
-            if matching_fach and matching_fach.get("pfad"):
-                target_dir = Path(matching_fach["pfad"])
-            elif matching_fach:
-                target_dir = root_dl / matching_fach["name"]
+            if matching_fach:
+                # `course_dir` statt `pfad`: `pfad` ist der übergeordnete
+                # Ordner, nicht der Fachordner. Ohne den Aufruf landete der
+                # Bestand direkt im Download-Wurzelverzeichnis.
+                target_dir = org.course_dir(root_dl, matching_fach)
             else:
                 target_dir = root_dl / course_name
 
@@ -2278,6 +2328,11 @@ def main():
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
     p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")
     p_rm.add_argument("--name", help="Fach per Name entfernen")
+    p_dt = fsub.add_parser(
+        "dateien",
+        help="Liste der Dateien, die StudySync nachweislich in den Fachordner geschrieben hat")
+    p_dt.add_argument("--id", type=int, help="Fach per ID")
+    p_dt.add_argument("--name", help="Fach per Name")
     p_regeln = fsub.add_parser("set-regeln", help="Stichwortregeln setzen")
     p_regeln.add_argument("--id", type=int, help="Fach per ID")
     p_regeln.add_argument("--name", help="Fach per Name")
