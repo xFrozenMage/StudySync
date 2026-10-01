@@ -20,6 +20,7 @@ logs/
 
 # Versions-Erkennung (SHA-256-Hash-Cache)
 .datei_hashes.json
+.datei_hashes.json.lock
 
 # Abgabetermin-Bestätigungen / Vorschläge
 .abgaben_bestaetigt.json

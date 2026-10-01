@@ -7,11 +7,17 @@ schiefgehen kann – zu wenig löschen, zu viel löschen, das Falsche löschen.
 """
 
 import json
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
 from iliascore import manifest, versions
 from iliascore.config import add_fach, remove_fach
+
+PROJEKT = Path(__file__).resolve().parent.parent
 
 
 def _fach(name="Testfach", **felder):
@@ -298,3 +304,113 @@ class TestUmzug:
 
         assert versions.besitz_verschieben(alt, neu) == 0
         assert not [k for k in _cache().schluessel() if str(neu) in k]
+
+    def test_symlink_wert_wandert_mit(self, tmp_path):
+        """Beim Umzug wandert auch das Ziel im Cache-Wert mit, nicht nur der Schlüssel.
+
+        Der Übersichtsordner der Altklausuren besteht aus Symlinks mit absolutem
+        Ziel. Bliebe der Wert stehen, behauptete der Besitzstand, der Link zeige
+        auf eine Datei, die es nicht mehr gibt.
+        """
+        alt = tmp_path / "downloads" / "Testfach"
+        neu = tmp_path / "downloads" / "Umbenannt"
+        ziel = _datei(alt / "Altklausuren & Pruefungsmaterial" / "WiSe 2021-22" / "Klausur.pdf")
+        alt.rename(neu)
+        neu_ziel = neu / "Altklausuren & Pruefungsmaterial" / "WiSe 2021-22" / "Klausur.pdf"
+        link = neu / "Altklausuren & Pruefungsmaterial" / "Uebersicht" / "Klausur.pdf"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(neu_ziel)
+        versions.registriere_bestand(link)
+        alt_neu_ziel = alt / "Altklausuren & Pruefungsmaterial" / "WiSe 2021-22" / "Klausur.pdf"
+
+        versions.besitz_verschieben(alt_neu_ziel.parent.parent.parent, neu)
+
+        wert = _cache().hole(str(link))
+        assert wert == "symlink:" + str(neu_ziel)
+
+    def test_relativer_symlink_wert_bleibt_unangetastet(self, tmp_path):
+        """Ein relatives Linkziel bezieht sich auf den Nachbarn und bleibt gültig.
+
+        Es wandert mit dem Link mit – ein „Korrigieren“ auf den neuen
+        Fachordnerpfad würde es nur kaputt machen.
+        """
+        alt = tmp_path / "downloads" / "Testfach"
+        neu = tmp_path / "downloads" / "Umbenannt"
+        (alt / "Folien").mkdir(parents=True)
+        alt.rename(neu)
+        link = neu / "Folien" / "Verweis.pdf"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to("vorlesung-01.pdf")
+        versions.registriere_bestand(link)
+        alt_links = alt / "Folien" / "Verweis.pdf"
+
+        versions.besitz_verschieben(alt_links.parent.parent, neu)
+
+        assert _cache().hole(str(link)) == "symlink:vorlesung-01.pdf"
+
+    def test_zwei_prozesse_verlieren_sich_keine_eintraege(self, tmp_path):
+        """Zwei Prozesse auf einer Cache-Datei dürfen sich nicht überschreiben.
+
+        Die App startet für jeden Schritt einen eigenen `run.py`-Prozess:
+        Altklausuren-Download und ILIAS-Sync, aber auch `fach dateien` und
+        `fach remove`. Jeder liest den Cache einmal beim Start. Ohne Merge
+        gewinnt der zuletzt schreibende Prozess, und der andere verliert
+        seinen ganzen Bestand – die Dateien gelten danach als fremd und
+        bleiben beim Entfernen des Faches stehen. Genau das ist der Grund,
+        warum frisch geladene Altklausuren nicht mit wegging.
+        """
+        datei = tmp_path / ".datei_hashes.json"
+        alt = tmp_path / "altklausuren"
+        neu = tmp_path / "ilias"
+
+        # Prozess A: legt an und wartet, schreibt also zuletzt.
+        a = subprocess.Popen(
+            [sys.executable, "-c", f"""
+import os, sys, time
+sys.path.insert(0, {str(PROJEKT)!r})
+os.environ["STUDYSYNC_HASH_CACHE"] = {str(datei)!r}
+from iliascore import versions
+c = versions.holen()
+for i in range(3):
+    c.setze({str(alt)!r} + f"/folie-{{i}}.pdf", f"hashA{{i}}")
+time.sleep(1.0)
+c.setze({str(alt)!r} + "/spaeter.pdf", "hashA-late")
+"""])
+        time.sleep(0.4)
+        # Prozess B: liest die Datei, bevor A geschrieben hat, und ergänzt.
+        b = subprocess.Popen(
+            [sys.executable, "-c", f"""
+import os, sys
+sys.path.insert(0, {str(PROJEKT)!r})
+os.environ["STUDYSYNC_HASH_CACHE"] = {str(datei)!r}
+from iliascore import versions
+c = versions.holen()
+for i in range(2):
+    c.setze({str(neu)!r} + f"/blatt-{{i}}.pdf", f"hashB{{i}}")
+"""])
+        b.wait()
+        a.wait()
+
+        daten = json.loads(datei.read_text(encoding="utf-8"))
+        assert all(k.startswith(str(alt)) for k in daten if k.startswith(str(alt))), \
+            "Altklausuren-Einträge von A fehlen"
+        assert sum(1 for k in daten if k.startswith(str(neu))) == 2, \
+            "Die ILIAS-Einträge von B wurden von A überschrieben"
+        assert f"{alt}/spaeter.pdf" in daten, "A hat seinen späteren Eintrag verloren"
+
+    def test_geloeschter_eintrag_bleibt_geloescht(self, tmp_path):
+        """Der Merge darf eine Löschung nicht durch einen alten Stand zurückholen."""
+        datei = tmp_path / ".datei_hashes.json"
+        datei.write_text(json.dumps({
+            "/dl/Testfach/alt.pdf": "h1",
+            "/dl/Testfach/bleibt.pdf": "h2",
+        }), encoding="utf-8")
+        cache = versions.DateiHashCache(datei)
+
+        cache.loesche("/dl/Testfach/alt.pdf")
+        cache.setze("/dl/Testfach/neu.pdf", "h3")
+
+        daten = json.loads(datei.read_text(encoding="utf-8"))
+        assert "/dl/Testfach/alt.pdf" not in daten
+        assert daten["/dl/Testfach/bleibt.pdf"] == "h2"
+        assert daten["/dl/Testfach/neu.pdf"] == "h3"

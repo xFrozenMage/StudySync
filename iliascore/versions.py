@@ -19,6 +19,8 @@ Cache-Datei wird atomar geschrieben (Temp + os.replace).
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -29,14 +31,50 @@ from pathlib import Path
 _CACHE: "DateiHashCache | None" = None
 _CACHE_LOCK = threading.Lock()
 
+# Marke im Cache-Wert eines Symlinks (der Übersichtsordner der Altklausuren).
+# Steht hier und nicht in `manifest`, weil `manifest` dieses Modul braucht und
+# ein Rück-Import ein Zyklus wäre. `manifest.SYMLINK_MARKE` ist derselbe Wert.
+SYMLINK_MARKE = "symlink:"
+
+
+@contextlib.contextmanager
+def _datei_sperre(pfad: Path):
+    """Exklusiver Dateisperr über eine eigene `.lock`-Datei.
+
+    `flock` gehört zum Dateideskriptor, nicht zum Pfad – deshalb die separate
+    Lockdatei statt der Cache-Datei selbst: die wird per `os.replace` atomisch
+    getauscht und ein Lock auf dem alten Inode würde ins Leere halten.
+    """
+    lock = pfad.with_name(pfad.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
 
 class DateiHashCache:
-    """Thread-sicherer JSON-Hash-Cache: Zielpfad -> SHA-256 des geladenen Inhalts."""
+    """Thread-sicherer JSON-Hash-Cache: Zielpfad -> SHA-256 des geladenen Inhalts.
+
+    Mehrere Prozesse teilen sich eine Cache-Datei. Jeder liest sie einmal beim
+    Start und hält danach seinen eigenen Stand im Speicher – ein Schreiben, das
+    nur diesen Stand zurückschreibt, überschreibt alles, was ein anderer
+    Prozess seitdem eingetragen hat. Deshalb sammelt `_schreibe` die
+    Änderungen als Operationen und legt sie über den aktuellen Plattenstand:
+    ein Altklausuren-Download und ein ILIAS-Sync dürfen sich nicht gegenseitig
+    den Besitzstand wegwerfen, sonst gelten frisch geladene Dateien später
+    als fremd und bleiben beim Entfernen des Faches stehen.
+    """
 
     def __init__(self, pfad: Path):
         self._pfad = Path(pfad)
         self._lock = threading.Lock()
         self._daten: dict[str, str] = {}
+        # Seit dem letzten Schreiben nicht auf der Platte gewesene Änderungen:
+        # Schlüssel -> Wert, geschweiften -> None.
+        self._offen: dict[str, str | None] = {}
         self._laden()
 
     def _laden(self) -> None:
@@ -47,6 +85,12 @@ class DateiHashCache:
                 self._daten = daten
         except Exception:
             self._daten = {}
+
+    def _merk(self, schluessel: str, wert: str | None) -> None:
+        self._daten[schluessel] = wert  # type: ignore[assignment]
+        if wert is None:
+            self._daten.pop(schluessel, None)
+        self._offen[schluessel] = wert
 
     def hole(self, schluessel: str) -> str | None:
         with self._lock:
@@ -64,7 +108,7 @@ class DateiHashCache:
 
     def setze(self, schluessel: str, wert: str) -> None:
         with self._lock:
-            self._daten[schluessel] = wert
+            self._merk(schluessel, wert)
             self._schreibe()
 
     def loesche(self, schluessel: str) -> bool:
@@ -72,7 +116,7 @@ class DateiHashCache:
         with self._lock:
             if schluessel not in self._daten:
                 return False
-            del self._daten[schluessel]
+            self._merk(schluessel, None)
             self._schreibe()
             return True
 
@@ -86,7 +130,7 @@ class DateiHashCache:
         with self._lock:
             treffer = [k for k in self._daten if str(k).startswith(praefix)]
             for k in treffer:
-                del self._daten[k]
+                self._merk(k, None)
             if treffer:
                 self._schreibe()
             return len(treffer)
@@ -101,24 +145,45 @@ class DateiHashCache:
         with self._lock:
             tote = [k for k in self._daten if not _ziel_ist_vorhanden(k)]
             for k in tote:
-                del self._daten[k]
+                self._merk(k, None)
             if tote:
                 self._schreibe()
             return len(tote)
 
     def _schreibe(self) -> None:
-        tmp = self._pfad.with_name(self._pfad.name + ".tmp")
-        try:
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(self._daten, fh, ensure_ascii=False, sort_keys=True, indent=2)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, self._pfad)
-        except Exception:
+        """Legt die offenen Änderungen über den aktuellen Plattenstand.
+
+        Ganz ohne Merge wären zwei Prozesse, die dieselbe Datei pflegen,
+        gegenseitig Datenverluste: der zuletzt schreibende gewinnt und
+        überschreibt die Einträge des anderen. Die Sperre macht Lesen und
+        Schreiben zu einem Schritt, das Merge rettet die dazwischen
+        geschriebenen Zeilen.
+        """
+        if not self._offen:
+            return
+        offen, self._offen = self._offen, {}
+        with _datei_sperre(self._pfad):
+            self._laden()
+            for schluessel, wert in offen.items():
+                if wert is None:
+                    self._daten.pop(schluessel, None)
+                else:
+                    self._daten[schluessel] = wert
+            tmp = self._pfad.with_name(self._pfad.name + ".tmp")
             try:
-                tmp.unlink()
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(self._daten, fh, ensure_ascii=False, sort_keys=True, indent=2)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, self._pfad)
             except Exception:
-                pass
+                try:
+                    tmp.unlink()
+                except Exception:
+                    pass
+                # Schreiben ging schief: die Änderungen wieder vormerken, damit
+                # der nächste Versuch sie nicht verliert.
+                self._offen = offen
 
 
 def standard_pfad() -> Path:
@@ -212,9 +277,24 @@ def besitz_verschieben(alt_dir: Path, neu_dir: Path, cache=None) -> int:
     Deshalb werden die Schlüssel hier mitgezogen. Nur Einträge unterhalb des
     alten Ordners, und nur die Dateien, die am neuen Ort wirklich existieren:
     ein Eintrag ohne Datei dahinter wäre ohnehin wertlos (siehe `aufraeumen`).
+
+    Bei Symlinks wandert auch der *Wert* mit: er enthält das absolute Ziel, das
+    nach dem Verschieben genauso veraltet wäre wie der Schlüssel. Relative Links
+    bleiben unangetastet – sie beziehen sich auf ihren Nachbarn und wandern mit
+    dem Link selbst mit.
+
+    Der Pfad kann in zwei Schreibweisen im Cache stehen: `haenge_symlinks_um` legt
+    die Links mit `resolve()` an (also `/private/tmp/…` statt `/tmp/…`), sonst
+    rechnet der Aufrufer mit dem Pfad, wie er ihn bekommen hat. `praefix_varianten`
+    sammelt beide, sonst bliebe der Wert unter macOS stehen – praktisch folgenlos,
+    weil das Manifest bei Symlinks ohnehin nur die Marke prüft, aber eben doch ein
+    Eintrag, der beim nächsten `aufraeumen` als Waise auffällt.
     """
-    alt_praefix = str(Path(alt_dir)) + os.sep
+    alt_dir = Path(alt_dir)
     neu_dir = Path(neu_dir)
+    alt_varianten = praefix_varianten(alt_dir)
+    neu_varianten = praefix_varianten(neu_dir)
+    alt_praefix = alt_varianten[0]
     cache = cache if cache is not None else holen()
     with cache._lock:
         treffer = [k for k in cache._daten if str(k).startswith(alt_praefix)]
@@ -223,22 +303,52 @@ def besitz_verschieben(alt_dir: Path, neu_dir: Path, cache=None) -> int:
             ziel = neu_dir / str(schluessel)[len(alt_praefix):]
             if not (ziel.exists() or ziel.is_symlink()):
                 continue  # Datei ist nicht mitgekommen; `aufraeumen` räumt sie ab
-            wert = cache._daten.pop(schluessel)
-            cache._daten[str(ziel)] = wert
+            wert = cache._daten[schluessel]
+            if wert.startswith(SYMLINK_MARKE):
+                wert = SYMLINK_MARKE + _tausche_praefix(
+                    wert[len(SYMLINK_MARKE):], alt_varianten, neu_varianten)
+            # Über `_merk`, nicht direkt auf `_daten`: sonst bliebe der Umzug
+            # unangemerkt und der Merge würde ihn verwerfen.
+            cache._merk(schluessel, None)
+            cache._merk(str(ziel), wert)
             umgezogen += 1
         if treffer:
             cache._schreibe()
         return umgezogen
 
 
-def registriere_bestand(pfad: Path, cache=None) -> None:
+def praefix_varianten(pfad: Path) -> list[str]:
+    """Der Pfad als Präfix, mit und – falls abweichend – ohne `resolve()`.
+
+    Die Varianten stehen paarweise in derselben Reihenfolge, damit
+    `praefix_varianten(alt)[i]` zu `praefix_varianten(neu)[i]` gehört und
+    `_tausche_praefix` sie gegeneinander stellen kann.
+    """
+    pfad = Path(pfad)
+    varianten = [str(pfad) + os.sep]
+    aufgeloest = str(pfad.resolve()) + os.sep
+    if aufgeloest != varianten[0]:
+        varianten.append(aufgeloest)
+    return varianten
+
+
+def _tausche_praefix(ziel: str, alt_varianten: list[str], neu_varianten: list[str]) -> str:
+    """Ersetzt in einem Pfad den alten Fachordner durch den neuen, wenn darin."""
+    for alt, neu in zip(alt_varianten, neu_varianten):
+        if ziel.startswith(alt):
+            return neu + ziel[len(alt):]
+    return ziel
+
+
+def registriere_bestand(pfad: Path | str, cache=None) -> None:
     """Trägt eine von uns erzeugte Bestandsdatei in den Besitzstand ein.
 
     Bewusst ohne Import von `manifest`: `manifest` braucht `versions`, ein
     Rück-Import wäre ein Zyklus. Die Logik dahinter ist dieselbe.
     """
+    pfad = Path(pfad)
     try:
-        wert = ("symlink:" + os.readlink(pfad)) if pfad.is_symlink() else datei_sha256(pfad)
+        wert = (SYMLINK_MARKE + os.readlink(pfad)) if pfad.is_symlink() else datei_sha256(pfad)
     except OSError:
         return
     cache = cache if cache is not None else holen()
