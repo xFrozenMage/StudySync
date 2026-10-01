@@ -2251,6 +2251,17 @@ def cmd_abgabe(args):
 
 
 def main():
+    # Die App liest unsere Ausgabe über eine Pipe. Python puffert stdout
+    # blockweise, sobald es kein Terminal ist – ohne das hier kämen alle
+    # Fortschrittszeilen erst am Prozessende an, und die UI würde den Sync
+    # als Stillstand zeigen und die Liste auf einmal zeigen. Zeilenweise
+    # gepuffert kostet bei diesen Volumina nichts und macht den Verlauf live.
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+        sys.stderr.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass  # umgeleitetes stdout ohne reconfigure – dann eben nicht
+
     ap = argparse.ArgumentParser(description="ILIAS Uni Freiburg Downloader")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("login", help="Einmalig im Browser einloggen (Session speichern)")
