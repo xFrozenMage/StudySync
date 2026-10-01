@@ -373,6 +373,9 @@ struct FachDetailView: View {
     @StateObject private var edit = FachEditiertState()
     @State private var ausgewaehlterTab: FachTab = .uebersicht
     @State private var syncEintraege: [SyncEintrag] = []
+    /// Räumt den Sync-Verlauf nach dem Abschluss von selbst ab (siehe
+    /// `planeSyncZuruecksetzen`).
+    @State private var syncZuruecksetzen: Task<Void, Never>?
     @State private var zeigeOrdnerPicker = false
     /// Neuer Speicherort, auf den der Nutzer gerade zeigt – noch nicht gesetzt.
     /// Leerer String heißt „zurücksetzen auf den Standardordner“.
@@ -1454,12 +1457,29 @@ struct FachDetailView: View {
     private func sync() {
         let id = fach.id
         syncEintraege = []
+        // Ein alter Rückräum-Task würde den frischen Verlauf wegräumen.
+        syncZuruecksetzen?.cancel()
         speichern {
             self.model.syncFach(id: id, onLine: { zeile in
                 if let eintrag = self.parseSyncZeile(zeile) {
                     self.syncEintraege.append(eintrag)
                 }
-            }, completion: { _ in })
+            }, completion: { _ in
+                self.planeSyncZuruecksetzen()
+            })
+        }
+    }
+
+    /// Lässt den Sync-Verlauf noch eine Minute stehen und räumt ihn dann ab.
+    ///
+    /// Nach dem Sync ist die Liste das Erste, was man lesen will; für immer
+    /// im Weg stehen darf sie danach nicht. Ein neuer Sync hebt das auf.
+    private func planeSyncZuruecksetzen() {
+        syncZuruecksetzen?.cancel()
+        syncZuruecksetzen = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            self.syncEintraege = []
         }
     }
 

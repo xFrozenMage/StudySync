@@ -837,6 +837,8 @@ struct AltklausurenPanel: View {
 
     private func starteDownload() {
         guard !zustand.laeuft, !ausgewaehlteEintraege.isEmpty else { return }
+        // Ein alter Rückräum-Task würde die gerade aufgefüllte Liste leeren.
+        zustand.brecheVerlaufZuruecksetzenAb()
         zustand.laeuft = true
         zustand.verlauf = []
         zustand.bilanz = Bilanz()
@@ -858,6 +860,9 @@ struct AltklausurenPanel: View {
             }
             zustand.laeuft = false
             zustand.aktuelleAufgabe = nil
+            // Der Verlauf bleibt noch eine Minute stehen und räumt sich dann
+            // selbst ab, damit die Kiste nicht für immer das halbe Fenster füllt.
+            zustand.planeVerlaufZuruecksetzen()
         }
     }
 
@@ -971,6 +976,36 @@ final class AltklausurenZustand: ObservableObject {
     @Published var verlauf: [AltklausurenPanel.VerlaufsEintrag] = []
     @Published var bilanz = AltklausurenPanel.Bilanz()
     @Published var aktuelleAufgabe: String?
+
+    /// Wie lange der Verlauf nach dem Abschluss stehenbleibt.
+    ///
+    /// Er results beim Nachlesen stören, wenn er für immer bleibt – und nach
+    /// einer Minute sagt er nichts Neues mehr.
+    static let verlaufStandzeit: Duration = .seconds(60)
+
+    /// Räumt Verlauf und Bilanz nach dem Abschluss von selbst ab.
+    ///
+    /// Ein neuer Download vor Ablauf der Frist hebt das auf: Sonst würde der
+    /// laufende Vorgang nach einer Minute die gerade erst aufgefüllte Liste
+    /// wieder wegräumen.
+    func planeVerlaufZuruecksetzen() {
+        verlaufZuruecksetzen?.cancel()
+        verlaufZuruecksetzen = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.verlaufStandzeit)
+            guard !Task.isCancelled, let self, !self.laeuft else { return }
+            self.verlauf = []
+            self.bilanz = AltklausurenPanel.Bilanz()
+            self.aktuelleAufgabe = nil
+        }
+    }
+
+    private var verlaufZuruecksetzen: Task<Void, Never>?
+
+    /// Bricht ein laufendes Aufräumen ab, ohne ein neues zu planen.
+    func brecheVerlaufZuruecksetzenAb() {
+        verlaufZuruecksetzen?.cancel()
+        verlaufZuruecksetzen = nil
+    }
 
     /// Nach einem erfolgreichen Download sind die Einträge, die schon auf der
     /// Platte lagen, nicht mehr "neu" – sonst würde der nächste Sync sie erneut
