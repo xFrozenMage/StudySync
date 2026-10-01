@@ -63,9 +63,11 @@ final class AppUpdate {
         let repo = Selbst.projektOrdner()
         let escRepo = repo.replacingOccurrences(of: "\"", with: "\\\"")
         let statusPfad = UpdateStatus.pfad.path.replacingOccurrences(of: "\"", with: "\\\"")
+        let shutdownPfad = ShutdownMarke.pfad.path.replacingOccurrences(of: "\"", with: "\\\"")
         let script = """
         REPO="\(escRepo)"
         STATUS="\(statusPfad)"
+        SHUTDOWN="\(shutdownPfad)"
         LOG="/tmp/studysync-update.log"
         {
           mkdir -p "$(dirname "$STATUS")"
@@ -88,6 +90,15 @@ final class AppUpdate {
           if [ "$ROLLBACK" = 0 ]; then
             if bash "$REPO/app/build_app.sh"; then
               echo "== $(date +%H:%M:%S) Build ok, alte App beenden …"
+              # Läuft der Mac gerade herunter oder startet neu? Dann die App
+              # weder beenden noch wieder aufstarten – sonst steht sie mitten
+              # im Shutdown nochmal auf. Der neue Stand ist installiert und
+              # kommt beim nächsten Anmelden automatisch zum Tragen.
+              if [ -f "$SHUTDOWN" ]; then
+                echo "== $(date +%H:%M:%S) HERUNTERFAHREN läuft – kein App-Neustart =="
+                printf '{"status":"ok","zeit":"%s","meldung":"Update installiert, aber nicht neu gestartet – der Mac fuhr gerade herunter. StudySync startet beim nächsten Anmelden mit dem neuen Stand."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
+                exit 0
+              fi
               pkill -x StudySync || true
               echo "== $(date +%H:%M:%S) pkill exit=$? =="
               sleep 2

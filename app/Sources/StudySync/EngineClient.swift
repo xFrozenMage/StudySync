@@ -51,6 +51,9 @@ struct EngineClient {
         proc.standardInput = inPipe
 
         try proc.run()
+        // Fürs Beenden vormerken: wenn die App gerade beendet wird, sammelt
+        // `LaufendeProzesse` diesen Prozess samt Chromium-Kindern ein.
+        LaufendeProzesse.shared.registriere(proc)
 
         // Zugangsdaten (Auto-Login) nur über stdin übergeben – niemals als Argument.
         if let stdinText {
@@ -134,6 +137,7 @@ struct EngineClient {
             usleep(200_000)
         }
         proc.waitUntilExit()
+        LaufendeProzesse.shared.abmelde(proc)
         out.readabilityHandler = nil
 
         // Nach dem Abmelden des Handlers könnte noch Text im Kernel-Pipe-Puffer

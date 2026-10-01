@@ -293,11 +293,37 @@ enum AppSyncFehler {
     }
 }
 
-/// Erlaubt das ECHTE Beenden über „App beenden“ unten in den Einstellungen.
-/// `applicationShouldTerminate` lässt nur für genau diesen einen Aufruf durch –
-/// ⌘Q und alle anderen Beenden-Wege bleiben weiterhin blockiert.
+/// Erlaubt das ECHTE Beenden über „App beenden“ in den Einstellungen bzw.
+/// „Beenden…“ im Menüleisten-Menü. `applicationShouldTerminate` lässt nur für
+/// genau diesen einen Aufruf durch – ⌘Q und die anderen Beenden-Wege bleiben
+/// blockiert. Ausgenommen ist nur das System selbst: Herunterfahren, Neustart
+/// und Abmeldung werden immer durchgelassen (siehe `AppDelegate`).
 enum AppQuit {
     static var erlaubt = false
+}
+
+/// Marker-Datei, die gesetzt wird, sobald macOS Herunterfahren, Neustart oder
+/// Abmeldung ankündigt. Der Selbstupdate-Prozess liest sie, bevor er die App
+/// beendet und neu startet – läuft gerade ein Shutdown, darf er sie nicht
+/// wieder aufspringen lassen. Beim App-Start wird sie gelöscht, damit sie nach
+/// einem harten Kill nicht als Altlast hängen bleibt.
+enum ShutdownMarke {
+    static var pfad: URL {
+        FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("StudySync", isDirectory: true)
+            .appendingPathComponent("shutdown_laeuft")
+    }
+
+    static func setzen() {
+        let dir = pfad.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? Data().write(to: pfad)
+    }
+
+    static func loeschen() {
+        try? FileManager.default.removeItem(at: pfad)
+    }
 }
 
 extension Notification.Name {

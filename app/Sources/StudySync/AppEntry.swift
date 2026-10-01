@@ -24,6 +24,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private var syncFrames: [NSImage] = []
     private var syncFrameIndex = 0
 
+    // Beenden-Steuerung: `systemBeendet` merkt sich, dass macOS gerade
+    // herunterfährt/neustartet/abmeldet. `terminateWarteTask` hält die
+    // ausstehende Antwort auf einen Beenden-Befehl offen, während wir klären,
+    // ob es ⌘Q oder das System war.
+    private var systemBeendet = false
+    private var terminateWarteTask: Task<Void, Never>?
+
+    /// Test-Schalter: Verhält sich beim Beenden wie beim Herunterfahren, ohne
+    /// dass der Rechner wirklich ausgeschaltet werden muss. Nur für die
+    /// Prüfung, dass der Shutdown-Pfad die App tatsächlich durchlässt –
+    /// im Normalbetrieb nie gesetzt.
+    var simuliereShutdown = false
+
     // Drop & Ask: Zustand, Popover und Auto-Schließ-Watchdog.
     private var dropFlow: DropFlowModel?
     private var dropPopover: NSPopover?
@@ -39,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         Benachrichtigung.anfragen()
         Benachrichtigung.registriereKategorien()
         UNUserNotificationCenter.current().delegate = self
+        // Altlose Shutdown-Marke löschen (kann nach einem harten Kill zurückbleiben).
+        ShutdownMarke.loeschen()
         baueHauptfenster()
         baueStatusItem()
         DispatchQueue.main.async { [weak self] in
@@ -78,6 +93,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         NotificationCenter.default.addObserver(forName: .updateStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.aktualisiereStatus()
+            }
+        }
+        // System-Signale, mit denen sich „Nutzer drückt ⌘Q“ von „macOS fährt
+        // herunter / startet neu / meldet ab“ unterscheiden lässt. Ohne diese
+        // Beobachter würde die App auch das Herunterfahren blockieren.
+        // `willPowerOff` = Herunterfahren/Neustart, `sessionDidResignActive` =
+        // Abmeldung bzw. Benutzerwechsel.
+        let wsZentrale = NSWorkspace.shared.notificationCenter
+        wsZentrale.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.markiereSystemBeendet(setztMarker: true)
+            }
+        }
+        wsZentrale.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.markiereSystemBeendet(setztMarker: false)
             }
         }
         NotificationCenter.default.addObserver(forName: .seitenleistenBreiteGeaendert, object: nil, queue: .main) { [weak self] _ in
@@ -272,29 +303,109 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // App-Status ruhig beenden; Erinnerungen bleiben bestehen.
+        // Letzte Gelegenheit, die gestarteten run.py-Prozesse (samt Playwright-
+        // Chromium) einzusammeln, damit sie nicht als Waisen zurückbleiben und
+        // beim Herunterfahren noch Dateien/Sockets offen halten. Das Warten
+        // fällt bewusst aus: der Shutdown soll nicht zusätzlich hängen.
+        LaufendeProzesse.shared.beendeAlle()
+        // Erinnerungen in der Apple-Reminders-App bestehen unabhängig weiter.
     }
 
-    /// „Immer im Hintergrund“-Schutz: Auch ⌘Q beendet die App NICHT mehr.
-    /// Stattdessen wird nur das Fenster versteckt (+ Hinweis), die App läuft
-    /// unter dem Menüleisten-Symbol weiter. Ein echtes Beenden ist damit nur
-    /// noch per `killall StudySync` möglich (z. B. vor Update/Deinstall).
+    /// macOS fährt herunter / startet neu / meldet ab: alles blockierende
+    /// fallen lassen. `willPowerOff` kommt beim Herunterfahren & Neustarten,
+    /// `sessionDidResignActive` bei der Abmeldung bzw. beim Benutzerwechsel.
+    /// Der Marker informiert das Selbstupdate darüber, dass es die App nicht
+    /// wieder neu starten darf – bei einem Benutzerwechsel will man das Update
+    /// dagegen ganz normal durchlaufen lassen, deshalb ist er abschaltbar.
+    private func markiereSystemBeendet(setztMarker: Bool) {
+        systemBeendet = true
+        if setztMarker {
+            ShutdownMarke.setzen()
+        }
+        // Lief bereits ein Beenden-Befehl und wartet auf unsere Antwort? Dann
+        // ist die Antwort jetzt eindeutig: beenden.
+        guard terminateWarteTask != nil else { return }
+        terminateWarteTask?.cancel()
+        terminateWarteTask = nil
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    /// „Immer im Hintergrund“-Schutz – aber ausdrücklich NIE gegen das System.
+    ///
+    /// ⌘Q, das App-Menü und sonstige Beenden-Aufrufe des Nutzers bleiben
+    /// abgefangen: Die App versteckt sich und läuft unter dem Menüleisten-Symbol
+    /// weiter. Herunterfahren, Neustart und Abmeldung werden dagegen immer
+    /// durchgelassen – blockiert eine App ihr eigenes Beenden, weigert sich
+    /// macOS, den Rechner auszuschalten.
+    ///
+    /// Wie wird unterschieden? Beim Shutdown schickt das System den
+    /// Beenden-Befehl und meldet unmittelbar danach `willPowerOff` bzw.
+    /// `sessionDidResignActive`. Deshalb wird der Befehl mit `.terminateLater`
+    /// zunächst angehalten und kurz abgewartet: Kommt eines der Systemsignale,
+    /// wird sofort beendet. Bleibt es aus, war es ⌘Q – und die App versteckt
+    /// sich wie bisher. Das Abwarten ist für den Nutzer nicht spürbar, weil die
+    /// App währenddessen normal weiterläuft.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Einzige Ausnahme: der Nutzer hat in den Einstellungen bewusst
-        // „App beenden“ gewählt (mit Warnung). Dann wirklich beenden.
+        // 1. Ausdrücklich über „App beenden“ / „Beenden…“ erlaubt.
         if AppQuit.erlaubt {
             AppQuit.erlaubt = false
             return .terminateNow
         }
-        // ⌘Q / sonstige Beenden-Aufrufe: Fenster nur verstecken, App läuft
-        // unter dem Menüleisten-Symbol im Hintergrund weiter.
-        NSApp.setActivationPolicy(.accessory)
-        hauptFenster?.orderOut(nil)
-        Benachrichtigung.senden(
-            titel: "StudySync läuft weiter",
-            body: "Die App bleibt im Hintergrund aktiv. Beenden geht in den Einstellungen ganz unten über „App beenden“."
-        )
-        return .terminateCancel
+        // 2. Shutdown war bereits angekündigt → sofort durchlassen.
+        if systemBeendet || simuliereShutdown {
+            return .terminateNow
+        }
+        // 3. Kurz abwarten, ob das System doch noch nachlegt.
+        terminateWarteTask?.cancel()
+        terminateWarteTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.terminateWarteTask = nil
+            // Während der Wartezeit wurde das Beenden über „Beenden…“ doch noch
+            // ausdrücklich erlaubt → dieses Votum hat Vorrang.
+            if AppQuit.erlaubt {
+                AppQuit.erlaubt = false
+                NSApp.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            if self.systemBeendet {
+                NSApp.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            // Es war ⌘Q: Fenster verstecken, App läuft weiter.
+            NSApp.setActivationPolicy(.accessory)
+            self.hauptFenster?.orderOut(nil)
+            Benachrichtigung.senden(
+                titel: "StudySync läuft weiter",
+                body: "Die App bleibt im Hintergrund aktiv. Beenden geht über „Beenden…“ im Menüleisten-Symbol oder in den Einstellungen ganz unten."
+            )
+            NSApp.reply(toApplicationShouldTerminate: false)
+        }
+        return .terminateLater
+    }
+
+    /// „Beenden…“ aus dem Menüleisten-Menü: Rückfrage, dann echtes Beenden.
+    /// Die Warnung ist hier Pflicht, weil die App sonst still weiterläuft und
+    /// ein Versehen unbemerkt den Auto-Sync abschaltet.
+    @objc private func appBeendenFragen() {
+        let alert = NSAlert()
+        alert.messageText = "StudySync wirklich beenden?"
+        alert.informativeText = "Danach laufen kein Auto-Sync und keine Abgabe-Erinnerungen mehr. Beim nächsten Anmelden startet die App wieder – oder du öffnest sie jederzeit über das Menüleisten-Symbol."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Beenden").hasDestructiveAction = true
+        alert.addButton(withTitle: "Abbrechen")
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        let antwort = alert.runModal()
+        if antwort == .alertFirstButtonReturn {
+            AppQuit.erlaubt = true
+            NSApp.terminate(nil)
+            return
+        }
+        // Abgebrochen: zurück in den reinen Hintergrundbetrieb.
+        if hauptFenster?.isVisible != true {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     // MARK: - Menüleisten-Icon (NSStatusItem, auf macOS 26 zuverlässig)
@@ -350,6 +461,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
         menue.addItem(.separator())
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
+        menue.addItem(.separator())
+        // Ohne diesen Eintrag bliebe nur ⌘Q – und genau das fängt die App ab.
+        // Eine Menüleisten-App ohne Beenden-Eintrag wirkt wie eine Sackgasse.
+        menue.addItem(menueEintrag(#selector(appBeendenFragen), titel: "Beenden…", taste: "q"))
 
         menue.delegate = self
         item.menu = menue
@@ -720,6 +835,12 @@ struct StudySyncApp: App {
                 try? SMAppService.mainApp.unregister()
             }
             exit(0)
+        }
+        // Test-Schalter: `… --simulate-shutdown` verhält sich beim nächsten
+        // Beenden-Befehl wie beim Herunterfahren. Nur zum Prüfen des Shutdown-
+        // Pfades, ohne den Rechner wirklich auszuschalten.
+        if CommandLine.arguments.contains("--simulate-shutdown") {
+            appDelegate.simuliereShutdown = true
         }
     }
 
