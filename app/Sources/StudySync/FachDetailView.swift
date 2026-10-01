@@ -1112,7 +1112,7 @@ struct FachDetailView: View {
 
     private var altklausurenTab: some View {
         ScrollView {
-            AltklausurenPanel(fach: fach)
+            AltklausurenPanel(fach: fach, zustand: model.altklausurenZustand(fuer: fach))
                 .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

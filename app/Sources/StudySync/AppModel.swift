@@ -58,6 +58,13 @@ final class AppModel: ObservableObject {
     /// und einander nicht verdecken dürfen.
     private var altklausurenCache: [String: KlaDaBaAntwort] = [:]
 
+    /// Zustand des Altklausuren-Tabs, pro Fach-ID.
+    ///
+    /// Liegt hier statt in der Ansicht, weil ein Tab-Wechsel die View neu
+    /// aufbaut: mit `@State` wäre der geladene Katalog nach dem Zurückkommen
+    /// weg und die Ansicht müsste erneut zur Fachschafts-Datenbank connecten.
+    private var altklausurenZustaende: [Int: AltklausurenZustand] = [:]
+
     /// Rate-Limit für Auto-Login-Schlüsselbund-Zugriffe: Bei wiederholtem
     /// Scheitern (kaputter Eintrag) nicht bei jedem 30s-Timer erneut `security`
     /// aufrufen, sondern kurz pausieren und den Nutzer benachrichtigen.
@@ -226,6 +233,11 @@ final class AppModel: ObservableObject {
     func reloadAll() {
         do {
             let cfg = try engine.loadConfig()
+            // Zustände zu Fächern, die es nicht mehr gibt, gehören entfernt:
+            // sonst hält das Modell Kataloge und Verläufe entfernter Fächer
+            // bis zum Programmende fest.
+            let vorhandeneIDs = Set(cfg.fach.map(\.id))
+            altklausurenZustaende = altklausurenZustaende.filter { vorhandeneIDs.contains($0.key) }
             faecher = cfg.fach
             kurse = cfg.kurse
             aktualisiereAutoInfo()
@@ -551,7 +563,8 @@ final class AppModel: ObservableObject {
                       onErgebnis: ((String) -> Void)? = nil,
                       completion: (() -> Void)? = nil) {
         if mitOrdner, let manifest {
-            if let problem = legeManifestInDenPapierkorb(manifest) {
+            let ergebnis = legeManifestInDenPapierkorb(manifest)
+            if let problem = ergebnis.problem {
                 // Der Ordner steht noch. Das Fach zu entfernen hieße, den
                 // Inhalt zu verlieren, ohne es zu wissen – also bleibt der
                 // Eintrag stehen und der Grund kommt zurück.
@@ -564,6 +577,9 @@ final class AppModel: ObservableObject {
                 onAusgabe?("[i] \(stehen) Datei(en) sind StudySync nicht zuzuordnen "
                            + "und bleiben im Ordner stehen.")
             }
+            if ergebnis.aufgeraeumt > 0 {
+                onAusgabe?("[i] \(ergebnis.aufgeraeumt) leere Ordner mitgenommen.")
+            }
         }
         runFach(["fach", "remove", "--id", "\(fach.id)"],
                 completion: completion, onAusgabe: onAusgabe)
@@ -572,12 +588,17 @@ final class AppModel: ObservableObject {
     /// Verschiebt genau die Dateien aus dem Manifest in den Papierkorb und
     /// räumt danach die leeren StudySync-Ordner auf.
     ///
-    /// Gibt `nil` zurück, wenn alles weg ist, sonst eine Meldung, warum nicht.
+    /// Gibt `(nil, n)` zurück, wenn alles weg ist, sonst `(meldung, n)`. `n` ist
+    /// die Zahl der leeren Ordner, die dabei mitgenommen wurden – nur für die
+    /// Ausgabe, damit sichtbar bleibt, dass aufgeräumt und nicht nur gelöscht wurde.
+    ///
     /// Der Papierkorb statt `removeItem`, weil ein Fehlklick hier Kosten hat und
     /// `trashItem` der einzige Weg ist, ein Löschen rückholbar zu machen.
-    private func legeManifestInDenPapierkorb(_ manifest: FachManifest) -> String? {
+    private func legeManifestInDenPapierkorb(
+        _ manifest: FachManifest) -> (problem: String?, aufgeraeumt: Int) {
         let wurzel = URL(fileURLWithPath: manifest.ordner)
         var stehengeblieben: [String] = []
+        var aufgeraeumt = 0
         for datei in manifest.dateien {
             let pfad = URL(fileURLWithPath: datei.pfad)
             // Symlinks werden nie geprüft und nie aufgelöst: `stat`/`read` auf
@@ -605,8 +626,16 @@ final class AppModel: ObservableObject {
         // damit hier dieselben Namen gelten wie beim Sortieren.
         for name in manifest.studysyncOrdner {
             let ordner = wurzel.appendingPathComponent(name)
+            // Erst die leeren Unterordner **unterhalb** des StudySync-Ordners.
+            // `studysyncOrdner` benennt nur die oberste Ebene, die Woche- und
+            // Semesterordner darunter standen damit nie auf der Liste und wurden
+            // nie angesehen: weil `Uebungen` die Nutzerdatei enthält, gilt er
+            // als nicht leer, und `Woche 01`…`Woche 12` blieben als leeres
+            // Gerippe stehen.
+            aufgeraeumt += raeumeLeereUnterordner(ordner, fehlgeschlagen: &stehengeblieben)
             if istOrdnerLeer(ordner) {
                 inDenPapierkorb(ordner, fehlgeschlagen: &stehengeblieben)
+                aufgeraeumt += 1
             }
         }
         // War danach nichts mehr im Fachordner, ist er selbst nur noch eine
@@ -614,12 +643,13 @@ final class AppModel: ObservableObject {
         // er stehen – die hat der Nutzer dorthin gelegt.
         if stehengeblieben.isEmpty, istOrdnerLeer(wurzel) {
             inDenPapierkorb(wurzel, fehlgeschlagen: &stehengeblieben)
+            aufgeraeumt += 1
         }
         guard stehengeblieben.isEmpty else {
-            return "Konnte \(stehengeblieben.count) Datei(en) nicht in den "
-                + "Papierkorb verschieben – das Fach bleibt in der App."
+            return ("Konnte \(stehengeblieben.count) Datei(en) nicht in den "
+                + "Papierkorb verschieben – das Fach bleibt in der App.", aufgeraeumt)
         }
-        return nil
+        return (nil, aufgeraeumt)
     }
 
     private func inDenPapierkorb(_ url: URL, fehlgeschlagen: inout [String]) {
@@ -629,6 +659,40 @@ final class AppModel: ObservableObject {
         } catch {
             fehlgeschlagen.append(url.lastPathComponent)
         }
+    }
+
+    /// Nimmt leere Unterordner von `ordner` mit – `ordner` selbst bleibt stehen.
+    ///
+    /// Rekursiv von unten nach oben: wird ein Kind leer und mitgenommen, kann
+    /// dadurch der Elternordner im selben Durchgang leer werden, und der fällt
+    /// dann beim nächsten Schritt durch. Genau so verschwindet
+    /// `Uebungen/Woche 01/…/Woche 12`, ohne dass `Uebungen` selbst drankommen
+    /// müsste – die Nutzerdatei darin bleibt ja.
+    ///
+    /// Symlinks gelten dabei als Eintrag und werden nie aufgelöst: `stat` auf
+    /// einem Link sähe das Ziel an, und ein Link auf einen leeren Ordner
+    /// würde als leerer Ordner behandelt und mitgenommen.
+    ///
+    /// Gibt zurück, wie viele Ordner im Papierkorb gelandet sind.
+    private func raeumeLeereUnterordner(_ ordner: URL,
+                                        fehlgeschlagen: inout [String]) -> Int {
+        var entfernt = 0
+        let inhalt = (try? FileManager.default.contentsOfDirectory(
+            at: ordner, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        for eintrag in inhalt {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: eintrag.path, isDirectory: &isDir),
+                  isDir.boolValue else { continue }  // Datei gefunden: alles hier bleibt
+            if (try? eintrag.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+                continue
+            }
+            entfernt += raeumeLeereUnterordner(eintrag, fehlgeschlagen: &fehlgeschlagen)
+            if istOrdnerLeer(eintrag) {
+                inDenPapierkorb(eintrag, fehlgeschlagen: &fehlgeschlagen)
+                entfernt += 1
+            }
+        }
+        return entfernt
     }
 
     /// Führt einen `fach`-Befehl im Engine aus.
@@ -1411,6 +1475,14 @@ final class AppModel: ObservableObject {
     func altklausurenOrdner(fach: Fach) -> URL {
         fachOrdner(fachId: fach.id)
             .appendingPathComponent("Altklausuren & Pruefungsmaterial")
+    }
+
+    /// Der gehaltene Zustand des Altklausuren-Tabs, einmalig je Fach.
+    func altklausurenZustand(fuer fach: Fach) -> AltklausurenZustand {
+        if let vorhanden = altklausurenZustaende[fach.id] { return vorhanden }
+        let neu = AltklausurenZustand()
+        altklausurenZustaende[fach.id] = neu
+        return neu
     }
 
     func hatLokaleAltklausuren(fach: Fach) -> Bool {

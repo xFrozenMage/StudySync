@@ -15,32 +15,30 @@ import SwiftUI
 struct AltklausurenPanel: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
+    /// Der vom Modell gehaltene Zustand. Er überlebt den Tab-Wechsel, ein
+    /// `@State` hier nicht: Die Ansicht wird neu aufgebaut und der geladene
+    /// Katalog wäre weg, obwohl er im `AppModel` noch stünde.
+    @ObservedObject var zustand: AltklausurenZustand
 
     // MARK: Kurs
-    @State private var gewaehlterKurs: KlaDaBaKurs?
+    // Nur die Eingabefelder liegen in der Ansicht: eine offene Suche ist ein
+    // nebenbei-Spiel und soll den nächsten Tab nicht als Restschleppe begrüßen.
     @State private var kursWaehlenAktiv = false
     @State private var kursSuche = ""
     @State private var kursVorschlaege: [KlaDaBaKurs] = []
     @State private var kursSucheLaeuft = false
 
-    // MARK: Daten
-    @State private var daten: KlaDaBaAntwort?
-    @State private var laedtKatalog = false
-    @State private var meldung: String?
-
     // MARK: Auswahl & Filter
-    @State private var auswahl: Set<Int> = []
-    @State private var kategorie: Kategorie = .alle
     @State private var suchText = ""
     /// Laufende Verzögerung, bevor die Auswahl dem Suchbegriff folgt.
     @State private var suchTask: Task<Void, Never>?
 
-    // MARK: Download
-    @State private var laeuft = false
-    @State private var verlauf: [VerlaufsEintrag] = []
-    @State private var bilanz = Bilanz()
-    @State private var aktuelleAufgabe: String?
-
+    // MARK: Datengrundlage
+    //
+    // Katalog, Auswahl und Verlauf liegen in `zustand` und nicht als `@State`
+    // hier: Die Ansicht wird beim Tab-Wechsel neu aufgebaut, ein `@State` wäre
+    // danach weg. Über die Referenz geschrieben wird direkt – deshalb können
+    // `zustand.auswahl` und `zustand.bilanz` auch an Ort und Stelle verändert werden.
     private static let kategorien: [Kategorie] = [.alle, .altklausuren, .protokolle, .material]
 
     enum Kategorie: String, CaseIterable, Identifiable {
@@ -84,7 +82,7 @@ struct AltklausurenPanel: View {
 
     /// Ein Schritt des laufenden Downloads – dieselbe Form wie der Sync-Verlauf
     /// im Fach, damit sich beides gleich anfühlt.
-    private struct VerlaufsEintrag: Identifiable {
+    struct VerlaufsEintrag: Identifiable {
         enum Status {
             case geladen, vorhanden, fehler, uebersprungen
 
@@ -122,7 +120,7 @@ struct AltklausurenPanel: View {
         let zusatz: String?
     }
 
-    private struct Bilanz {
+    struct Bilanz {
         var geladen = 0
         var vorhanden = 0
         var fehler = 0
@@ -134,7 +132,7 @@ struct AltklausurenPanel: View {
     // MARK: - Datengrundlage
 
     private var alleEintraege: [KlaDaBaSubmission] {
-        daten?.submissions.sorted { lhs, rhs in
+        zustand.daten?.submissions.sorted { lhs, rhs in
             if lhs.semesterFolder != rhs.semesterFolder {
                 return lhs.semesterFolder > rhs.semesterFolder
             }
@@ -146,7 +144,7 @@ struct AltklausurenPanel: View {
     /// Filterwechsel nicht unbemerkt die Auswahl leert.
     private var sichtbareEintraege: [KlaDaBaSubmission] {
         alleEintraege.filter { sub in
-            guard kategorie.passt(sub) else { return false }
+            guard zustand.kategorie.passt(sub) else { return false }
             let begriff = suchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !begriff.isEmpty else { return true }
             return sub.suchbegriff.contains(begriff)
@@ -156,7 +154,7 @@ struct AltklausurenPanel: View {
     private var ausgewaehlteEintraege: [KlaDaBaSubmission] {
         // Reihenfolge wie in der Liste, nicht wie im Set – so ist die Anzeige
         // „N Einträge“ auch in der Reihenfolge abzählbar, die man sieht.
-        alleEintraege.filter { auswahl.contains($0.id) }
+        alleEintraege.filter { zustand.auswahl.contains($0.id) }
     }
 
     /// Anzahl Dateien der Auswahl. Ohne Detailabruf kennt die Oberfläche die
@@ -164,7 +162,7 @@ struct AltklausurenPanel: View {
     private var ausgewaehlteDateien: Int { 0 }
 
     private var kursName: String {
-        gewaehlterKurs?.name ?? daten?.courseName ?? fach.name
+        zustand.gewaehlterKurs?.name ?? zustand.daten?.courseName ?? fach.name
     }
 
     // MARK: - Körper
@@ -177,12 +175,12 @@ struct AltklausurenPanel: View {
                 kursKarte
             }
 
-            if daten != nil {
+            if zustand.daten != nil {
                 werkzeugleiste
                 eintragsKarte
             }
 
-            if laeuft || !verlauf.isEmpty {
+            if zustand.laeuft || !zustand.verlauf.isEmpty {
                 fortschrittsKarte
             }
         }
@@ -225,10 +223,10 @@ struct AltklausurenPanel: View {
     private var quelleZeile: some View {
         HStack(spacing: 6) {
             LiquidGlassPill(text: "db.fachschaft.tf", systemImage: "building.columns", tint: .indigo)
-            if laedtKatalog {
+            if zustand.laedtKatalog {
                 LiquidGlassPill(text: "Katalog wird geladen …", systemImage: "arrow.triangle.2.circlepath")
-            } else if let daten {
-                LiquidGlassPill(text: "\(daten.count) Dokumente", systemImage: "tray.full")
+            } else if zustand.daten != nil {
+                LiquidGlassPill(text: "\(zustand.daten!.count) Dokumente", systemImage: "tray.full")
             }
         }
     }
@@ -250,7 +248,7 @@ struct AltklausurenPanel: View {
                     .font(.system(size: 11, weight: .medium, design: .rounded))
             }
             .buttonStyle(.bordered)
-            .disabled(laeuft)
+            .disabled(zustand.laeuft)
 
             Button {
                 model.oeffneImFinder(ordner: model.altklausurenOrdner(fach: fach))
@@ -263,10 +261,10 @@ struct AltklausurenPanel: View {
             Button {
                 starteDownload()
             } label: {
-                if laeuft {
+                if zustand.laeuft {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
-                        Text(aktuelleAufgabe ?? "lädt …")
+                        Text(zustand.aktuelleAufgabe ?? "lädt …")
                             .lineLimit(1)
                             .frame(maxWidth: 190, alignment: .leading)
                     }
@@ -277,7 +275,7 @@ struct AltklausurenPanel: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(laeuft || ausgewaehlteEintraege.isEmpty)
+            .disabled(zustand.laeuft || ausgewaehlteEintraege.isEmpty)
             .help(ausgewaehlteEintraege.isEmpty
                   ? "Erst Dokumente auswählen"
                   : "Lädt die \(ausgewaehlteEintraege.count) ausgewählten Dokumente"
@@ -313,7 +311,7 @@ struct AltklausurenPanel: View {
                 waehleAlle(sichtbareEintraege.map(\.id))
             }
             auswahlKnopf("Keine", hilfe: "Auswahl aufheben") {
-                withAnimation(.easeOut(duration: 0.15)) { auswahl.removeAll() }
+                withAnimation(.easeOut(duration: 0.15)) { zustand.auswahl.removeAll() }
             }
         }
         // Feste Höhe: die Zeile ist immer da, auch wenn sie leer ist. Sonst
@@ -348,9 +346,9 @@ struct AltklausurenPanel: View {
     /// ohne Rückfrage. `Alle` baut die Auswahl für den neuen Filter neu auf.
     private func beschränkeAuswahlAufSichtbares() {
         let sichtbar = Set(sichtbareEintraege.map(\.id))
-        guard !auswahl.subtracting(sichtbar).isEmpty else { return }
+        guard !zustand.auswahl.subtracting(sichtbar).isEmpty else { return }
         withAnimation(.easeOut(duration: 0.15)) {
-            auswahl.formIntersection(sichtbar)
+            zustand.auswahl.formIntersection(sichtbar)
         }
     }
 
@@ -375,7 +373,7 @@ struct AltklausurenPanel: View {
 
     private func waehleAlle(_ ids: [Int]) {
         withAnimation(.easeOut(duration: 0.15)) {
-            auswahl = Set(ids)
+            zustand.auswahl = Set(ids)
         }
     }
 
@@ -404,13 +402,15 @@ struct AltklausurenPanel: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
 
-            if gewaehlterKurs != nil {
+            if zustand.gewaehlterKurs != nil {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                     Text("Gewählt: \(kursName)").font(.system(size: 11, weight: .semibold, design: .rounded))
                     Spacer()
                     Button("Zurücksetzen") {
-                        gewaehlterKurs = nil
+                        zustand.gewaehlterKurs = nil
+                        zustand.daten = nil
+                        zustand.geladeneKursId = nil
                         Task { await ladeKatalog() }
                     }
                     .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -427,7 +427,7 @@ struct AltklausurenPanel: View {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(kursVorschlaege) { kurs in
                             Button {
-                                gewaehlterKurs = kurs
+                                zustand.gewaehlterKurs = kurs
                                 kursWaehlenAktiv = false
                                 Task { await ladeKatalog() }
                             } label: {
@@ -496,9 +496,9 @@ struct AltklausurenPanel: View {
 
             LiquidGlassCapsuleSlider(items: Self.kategorien,
                                      selection: Binding(
-                                        get: { kategorie },
+                                        get: { zustand.kategorie },
                                         set: { neu in
-                                            kategorie = neu
+                                            zustand.kategorie = neu
                                             // Klick ist eine bewusste Aktion:
                                             // hier darf die Auswahl sofort
                                             // dem Filter folgen.
@@ -560,17 +560,17 @@ struct AltklausurenPanel: View {
 
     private var leererZustand: some View {
         VStack(spacing: 8) {
-            Image(systemName: daten == nil ? "tray" : "line.3.horizontal.decrease.circle")
+            Image(systemName: zustand.daten == nil ? "tray" : "line.3.horizontal.decrease.circle")
                 .font(.system(size: 26))
                 .foregroundStyle(.secondary)
-            Text(daten == nil
-                 ? (laedtKatalog ? "Katalog wird geladen …" : "Katalog nicht erreichbar.")
+            Text(zustand.daten == nil
+                 ? (zustand.laedtKatalog ? "Katalog wird geladen …" : "Katalog nicht erreichbar.")
                  : "Kein Dokument passt zum Filter.")
                 .font(.system(size: 12, design: .rounded))
                 .foregroundStyle(.secondary)
-            if daten != nil {
+            if zustand.daten != nil {
                 Button("Filter zurücksetzen") {
-                    kategorie = .alle
+                    zustand.kategorie = .alle
                     suchText = ""
                 }
                 .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -585,12 +585,12 @@ struct AltklausurenPanel: View {
     /// Welche Dateien ein Eintrag hat, steht in der Detailseite; wer das
     /// wissen will, nimmt den Weg über den Katalog.
     private func eintragsZeile(_ sub: KlaDaBaSubmission) -> some View {
-        let gewaehlt = auswahl.contains(sub.id)
+        let gewaehlt = zustand.auswahl.contains(sub.id)
         let wurzel = model.altklausurenOrdner(fach: fach)
 
         return Button {
             withAnimation(.easeOut(duration: 0.12)) {
-                if gewaehlt { auswahl.remove(sub.id) } else { auswahl.insert(sub.id) }
+                if gewaehlt { zustand.auswahl.remove(sub.id) } else { zustand.auswahl.insert(sub.id) }
             }
         } label: {
             HStack(spacing: 10) {
@@ -640,7 +640,7 @@ struct AltklausurenPanel: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Nur dieses Dokument auswählen") {
-                withAnimation(.easeOut(duration: 0.12)) { auswahl = [sub.id] }
+                withAnimation(.easeOut(duration: 0.12)) { zustand.auswahl = [sub.id] }
             }
             Button("Im Finder zeigen") {
                 model.oeffneImFinder(ordner: sub.zielordner(in: wurzel))
@@ -653,15 +653,15 @@ struct AltklausurenPanel: View {
     private var fortschrittsKarte: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                KartenKopf(systemImage: laeuft ? "arrow.down.circle" : "checkmark.seal",
-                           tint: laeuft ? .blue : (bilanz.fehler > 0 ? .orange : .green),
-                           titel: laeuft ? "Wird geladen" : "Abgeschlossen")
+                KartenKopf(systemImage: zustand.laeuft ? "arrow.down.circle" : "checkmark.seal",
+                           tint: zustand.laeuft ? .blue : (zustand.bilanz.fehler > 0 ? .orange : .green),
+                           titel: zustand.laeuft ? "Wird geladen" : "Abgeschlossen")
 
-                if laeuft {
+                if zustand.laeuft {
                     ProgressView().controlSize(.small)
                 }
                 Spacer()
-                if !laeuft, let ordner = letzterOrdner {
+                if !zustand.laeuft, let ordner = letzterOrdner {
                     Button {
                         model.oeffneImFinder(ordner: ordner)
                     } label: {
@@ -675,19 +675,19 @@ struct AltklausurenPanel: View {
 
             HStack(spacing: 8) {
                 bilanzKachel(icon: "arrow.down.circle.fill", farbe: .green,
-                             zahl: bilanz.geladen, label: "Geladen")
+                             zahl: zustand.bilanz.geladen, label: "Geladen")
                 bilanzKachel(icon: "checkmark.circle.fill", farbe: .secondary,
-                             zahl: bilanz.vorhanden, label: "Bereits da")
+                             zahl: zustand.bilanz.vorhanden, label: "Bereits da")
                 bilanzKachel(icon: "minus.circle.fill", farbe: .orange,
-                             zahl: bilanz.uebersprungen, label: "Ohne Datei")
+                             zahl: zustand.bilanz.uebersprungen, label: "Ohne Datei")
                 bilanzKachel(icon: "xmark.circle.fill", farbe: .red,
-                             zahl: bilanz.fehler, label: "Fehler")
+                             zahl: zustand.bilanz.fehler, label: "Fehler")
             }
 
-            if !verlauf.isEmpty {
+            if !zustand.verlauf.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(verlauf.reversed()) { eintrag in
+                        ForEach(zustand.verlauf.reversed()) { eintrag in
                             HStack(spacing: 8) {
                                 Image(systemName: eintrag.status.symbol)
                                     .font(.system(size: 11))
@@ -720,7 +720,7 @@ struct AltklausurenPanel: View {
                 .liquidGlassGruppe()
             }
 
-            if let meldung {
+            if let meldung = zustand.meldung {
                 Text(meldung)
                     .font(.system(size: 11, design: .rounded))
                     .foregroundStyle(.orange)
@@ -751,7 +751,7 @@ struct AltklausurenPanel: View {
     }
 
     private var letzterOrdner: URL? {
-        guard !verlauf.isEmpty else { return nil }
+        guard !zustand.verlauf.isEmpty else { return nil }
         return model.altklausurenOrdner(fach: fach)
     }
     // MARK: - Aktionen
@@ -783,14 +783,23 @@ struct AltklausurenPanel: View {
     /// Was schon geladen ist, meldet der Engine beim Herunterladen als
     /// Ereignis; die Dateinamen stehen im Zielordner.
     private func ladeKatalog() async {
-        laedtKatalog = true
-        meldung = nil
+        // Beim Zurückkommen in den Tab ist der Katalog noch da – dann wird
+        // nichts neu geholt. Sonst schickt jeder Tab-Wechsel eine Anfrage an
+        // die Fachschafts-Datenbank und der Nutzer sieht die Liste kurz
+        // verschwinden, obwohl sie die ganze Zeit da war.
+        if zustand.daten != nil, zustand.geladeneKursId == zustand.gewaehlterKurs?.id {
+            return
+        }
+
+        zustand.laedtKatalog = true
+        zustand.meldung = nil
 
         // Merkt sich, ob schon ein Stand gemalt wurde: danach darf der
         // frische nachkommen, ohne den Ladezustand noch einmal zu zeigen.
         var ersteAntwortMalt = false
 
-        daten = await model.ladeAltklausuren(
+        let kursId = zustand.gewaehlterKurs?.id
+        zustand.daten = await model.ladeAltklausuren(
             fuer: fach,
             kladabaKursId: aktiveKursId,
             onZwischenstand: { antwort in
@@ -800,9 +809,9 @@ struct AltklausurenPanel: View {
                 Task { @MainActor in
                     if !ersteAntwortMalt {
                         ersteAntwortMalt = true
-                        laedtKatalog = false
+                        zustand.laedtKatalog = false
                     }
-                    daten = antwort
+                    zustand.daten = antwort
                     // Einträge, die der frische Stand nicht mehr kennt,
                     // dürfen nicht angehakt bleiben.
                     beschränkeAuswahlAufSichtbares()
@@ -810,22 +819,29 @@ struct AltklausurenPanel: View {
             }
         )
 
-        laedtKatalog = false
-        if daten == nil {
-            meldung = "Die Fachschafts-Datenbank ist gerade nicht erreichbar."
+        zustand.laedtKatalog = false
+        // Nur eine Antwort, die wirklich zu diesem Kurs gehört, merkt sich
+        // ihren Kurs. Sonst hielte ein fehlgeschlagener Versuch den alten
+        // Katalog eines anderen Kurses für „geladen“ und der Tab zeigte beim
+        // Zurückkommen Daten, die gar nicht mehr zum gewählten Kurs passen.
+        if zustand.daten != nil {
+            zustand.geladeneKursId = kursId
+        }
+        if zustand.daten == nil {
+            zustand.meldung = "Die Fachschafts-Datenbank ist gerade nicht erreichbar."
         }
     }
 
 
-    private var aktiveKursId: Int? { gewaehlterKurs?.id }
+    private var aktiveKursId: Int? { zustand.gewaehlterKurs?.id }
 
     private func starteDownload() {
-        guard !laeuft, !ausgewaehlteEintraege.isEmpty else { return }
-        laeuft = true
-        verlauf = []
-        bilanz = Bilanz()
-        aktuelleAufgabe = nil
-        meldung = nil
+        guard !zustand.laeuft, !ausgewaehlteEintraege.isEmpty else { return }
+        zustand.laeuft = true
+        zustand.verlauf = []
+        zustand.bilanz = Bilanz()
+        zustand.aktuelleAufgabe = nil
+        zustand.meldung = nil
 
         let ids = ausgewaehlteEintraege.map(\.id)
         Task {
@@ -838,10 +854,10 @@ struct AltklausurenPanel: View {
                     verarbeite(ereignis)
                 }
             } catch {
-                meldung = error.localizedDescription
+                zustand.meldung = error.localizedDescription
             }
-            laeuft = false
-            aktuelleAufgabe = nil
+            zustand.laeuft = false
+            zustand.aktuelleAufgabe = nil
         }
     }
 
@@ -849,36 +865,36 @@ struct AltklausurenPanel: View {
     private func verarbeite(_ e: AltklausurEreignis) {
         switch e.event {
         case .neu:
-            bilanz.geladen += 1
-            verlauf.append(VerlaufsEintrag(status: .geladen,
+            zustand.bilanz.geladen += 1
+            zustand.verlauf.append(VerlaufsEintrag(status: .geladen,
                                            datei: e.datei ?? "?",
                                            zusatz: pfadKurz(e.pfad)))
         case .vorhanden:
-            bilanz.vorhanden += 1
-            verlauf.append(VerlaufsEintrag(status: .vorhanden,
+            zustand.bilanz.vorhanden += 1
+            zustand.verlauf.append(VerlaufsEintrag(status: .vorhanden,
                                            datei: e.datei ?? "?",
                                            zusatz: pfadKurz(e.pfad)))
         case .fehler:
-            bilanz.fehler += 1
-            verlauf.append(VerlaufsEintrag(status: .fehler,
+            zustand.bilanz.fehler += 1
+            zustand.verlauf.append(VerlaufsEintrag(status: .fehler,
                                            datei: e.datei ?? "Eintrag",
                                            zusatz: e.text))
         case .leer:
-            bilanz.uebersprungen += 1
-            verlauf.append(VerlaufsEintrag(status: .uebersprungen,
+            zustand.bilanz.uebersprungen += 1
+            zustand.verlauf.append(VerlaufsEintrag(status: .uebersprungen,
                                            datei: "\(e.semester ?? "") / \(e.typ ?? "")",
                                            zusatz: "keine Datei hinterlegt"))
         case .laedt:
-            aktuelleAufgabe = e.datei
+            zustand.aktuelleAufgabe = e.datei
         case .auswahl:
             if let fehlend = e.fehlend, !fehlend.isEmpty {
-                meldung = "\(fehlend.count) ausgewählte Dokumente sind nicht mehr in der Datenbank."
+                zustand.meldung = "\(fehlend.count) ausgewählte Dokumente sind nicht mehr in der Datenbank."
             }
         case .abbruch:
-            meldung = e.grund ?? e.text
+            zustand.meldung = e.grund ?? e.text
         case .start:
             if (e.gesamt ?? 0) == 0 {
-                meldung = "Für die Auswahl gibt es keine Dokumente mehr."
+                zustand.meldung = "Für die Auswahl gibt es keine Dokumente mehr."
             }
         case .kurs, .katalog, .gefiltert, .fertig:
             break
@@ -924,4 +940,40 @@ private extension KlaDaBaSubmission {
             .appendingPathComponent(semesterFolder)
     }
 
+}
+
+/// Der Zustand des Altklausuren-Tabs eines Faches.
+///
+/// Bewusst nicht `@State` in der Ansicht: Die Tabs werden bei jedem Wechsel neu
+/// aufgebaut, und ein `@State` überlebt das nicht. Der Katalog, die Auswahl und
+/// der Download-Verlauf stecken hier stattdessen im `AppModel` – ein Fach, das
+/// man kurz verlässt, um in den Folien nachzusehen, ist danach nicht wieder leer,
+/// ohne dass erneut zur Fachschafts-Datenbank geconnectet werden muss.
+@MainActor
+final class AltklausurenZustand: ObservableObject {
+    /// Der gewählte KlaDaBa-Kurs. Ohne ihn liefert die Engine eine andere
+    /// Antwort, der gespeicherte Stand wäre nach dem Tab-Wechsel nutzlos.
+    @Published var gewaehlterKurs: KlaDaBaKurs?
+    @Published var daten: KlaDaBaAntwort?
+    /// Für welchen Kurs `daten` geholt wurde. Ohne das könnte der Tab nicht
+    /// unterscheiden zwischen „schon geladen, einfach nur wieder da“ und
+    /// „anderer Kurs, also neu holen“.
+    @Published var geladeneKursId: Int?
+    @Published var laedtKatalog = false
+    @Published var meldung: String?
+
+    @Published var auswahl: Set<Int> = []
+    @Published var kategorie: AltklausurenPanel.Kategorie = .alle
+
+    // MARK: Download
+
+    @Published var laeuft = false
+    @Published var verlauf: [AltklausurenPanel.VerlaufsEintrag] = []
+    @Published var bilanz = AltklausurenPanel.Bilanz()
+    @Published var aktuelleAufgabe: String?
+
+    /// Nach einem erfolgreichen Download sind die Einträge, die schon auf der
+    /// Platte lagen, nicht mehr "neu" – sonst würde der nächste Sync sie erneut
+    /// als frisch heruntergeladen melden.
+    var geladeneIDs: Set<Int> = []
 }
