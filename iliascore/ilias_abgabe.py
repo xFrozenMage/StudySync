@@ -471,6 +471,25 @@ def inspect_course_abgaben(page, course_ref_id: int, target_group_id_or_name: in
     return info
 
 
+def _sichere_quittung(page, screenshot_path: Path, meldung: str) -> None:
+    """Screenshot der Abgabe-Bestätigung sichern und in den Besitzstand eintragen.
+
+    Die Quittung landet in `file_path.parent` – das ist bei einer lokalen Abgabe
+    genau der Fachordner (`Uebungen/Woche NN/`). StudySync hat sie geschrieben,
+    also gehört sie in den Besitzstand: sonst stünde sie beim Entfernen des
+    Faches als „nicht zuzuordenbar" zurück, obwohl sie niemand sonst angelegt
+    hat. Fehlschlägt der Screenshot, ist das kein Grund für einen Abbruch.
+    """
+    from . import versions
+
+    try:
+        page.screenshot(path=str(screenshot_path))
+    except Exception:
+        return
+    log(f"[✓] {meldung}: {screenshot_path.name}")
+    versions.registriere_bestand(screenshot_path)
+
+
 def submit_assignment(
     page,
     course_ref_id: int,
@@ -525,11 +544,7 @@ def submit_assignment(
             receipt_dir = file_path.parent
             timestamp_str = time.strftime("%Y%m%d_%H%M%S")
             screenshot_path = receipt_dir / f"quittung_trockenlauf_semesterpause_{timestamp_str}.png"
-            try:
-                page.screenshot(path=str(screenshot_path))
-                log(f"[✓] Status-Screenshot gesichert: {screenshot_path.name}")
-            except Exception:
-                pass
+            _sichere_quittung(page, screenshot_path, "Status-Screenshot gesichert")
             return {
                 "status": "dry_run_closed",
                 "message": f"Trockenlauf erfolgreich: Navigation zum Abgabeobjekt '{info.exercise_title or 'Gruppe'}' verifiziert! ILIAS meldet 'Keine Übungseinheiten vorhanden' (Semesterpause). Screenshot gesichert.",
@@ -572,11 +587,7 @@ def submit_assignment(
     # Fall 1: Abgabefrist ist abgelaufen oder kein File-Input vorhanden
     if not file_input or not target_ass.is_open:
         log("[i] Abgabefrist ist abgelaufen oder aktuell geschlossen (Semesterpause).")
-        try:
-            page.screenshot(path=str(screenshot_path))
-            log(f"[✓] Status-Screenshot gesichert: {screenshot_path.name}")
-        except Exception:
-            pass
+        _sichere_quittung(page, screenshot_path, "Status-Screenshot gesichert")
 
         if dry_run:
             return {
@@ -594,11 +605,7 @@ def submit_assignment(
 
     if dry_run:
         log("[*] DRY-RUN aktiv: Datei ausgewählt, Formular bereit – finaler Klick wird übersprungen.")
-        try:
-            page.screenshot(path=str(screenshot_path))
-            log(f"[✓] Trockenlauf-Screenshot gesichert: {screenshot_path.name}")
-        except Exception:
-            pass
+        _sichere_quittung(page, screenshot_path, "Trockenlauf-Screenshot gesichert")
         return {
             "status": "dry_run_ready",
             "message": f"Trockenlauf erfolgreich: Datei {file_path.name} für '{target_ass.title}' ausgewählt. Formular bereit für echten Upload.",
@@ -618,11 +625,7 @@ def submit_assignment(
     except Exception:
         pass
 
-    try:
-        page.screenshot(path=str(screenshot_path))
-        log(f"[✓] Abgabe-Quittung gesichert: {screenshot_path.name}")
-    except Exception:
-        pass
+    _sichere_quittung(page, screenshot_path, "Abgabe-Quittung gesichert")
 
     log("[+] Abgabe erfolgreich übermittelt!")
     return {
