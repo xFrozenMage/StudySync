@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 
 from iliascore import organize
+from iliascore import versions
 
 FACH = {
     "name": "Test/Mathe",
@@ -106,7 +107,7 @@ def test_verschiebt_den_ordner_mitsamt_inhalt(tmp_path):
     (alt / "Uebungen").mkdir()
     neu = tmp_path / "Uni" / "Mathe"
 
-    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+    status, _, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "verschoben"
     assert not alt.exists(), "der alte Ordner darf nicht als Kopie zurückbleiben"
@@ -120,14 +121,14 @@ def test_verschiebt_auch_wenn_der_zielordner_noch_nicht_existiert(tmp_path):
     (alt / "x.pdf").write_text("a")
     neu = tmp_path / "tief" / "versteckt" / "Mathe"
 
-    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+    status, _, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "verschoben"
     assert (neu / "x.pdf").read_text() == "a"
 
 
 def test_ohne_inhalt_gibt_es_nichts_zu_tun(tmp_path):
-    status, meldung = organize.verschiebe_fach_ordner(tmp_path / "gibtsnicht", tmp_path / "hier")
+    status, meldung, _ = organize.verschiebe_fach_ordner(tmp_path / "gibtsnicht", tmp_path / "hier")
     assert status == "nichts"
     assert "nichts zu verschieben" in meldung
 
@@ -137,7 +138,7 @@ def test_gleiches_ziel_ist_kein_vorgang(tmp_path):
     d.mkdir()
     (d / "x.pdf").write_text("a")
 
-    status, _ = organize.verschiebe_fach_ordner(d, d)
+    status, _, _ = organize.verschiebe_fach_ordner(d, d)
 
     assert status == "gleich"
     assert (d / "x.pdf").exists(), "nichts anfassen, wenn das Ziel das Quellverzeichnis ist"
@@ -157,7 +158,7 @@ def test_belegter_zielordner_bleibt_unangetastet(tmp_path):
     neu.mkdir()
     (neu / "wichtig.txt").write_text("fremd")
 
-    status, meldung = organize.verschiebe_fach_ordner(alt, neu)
+    status, meldung, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "belegt"
     assert "nicht leer" in meldung
@@ -175,7 +176,7 @@ def test_leerer_zielordner_ist_kein_konflikt(tmp_path):
     neu = tmp_path / "Uni"
     neu.mkdir()
 
-    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+    status, _, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "verschoben"
     assert (neu / "Folien" / "w1.pdf").read_text() == "a"
@@ -188,7 +189,7 @@ def test_zieldatei_statt_ordner_ist_auch_ein_konflikt(tmp_path):
     neu = tmp_path / "Uni"
     neu.write_text("ich bin eine Datei")
 
-    status, meldung = organize.verschiebe_fach_ordner(alt, neu)
+    status, meldung, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "belegt"
     assert "liegt bereits eine Datei" in meldung
@@ -212,7 +213,7 @@ def test_absolute_symlinks_werden_umgehaengt(tmp_path):
     link.symlink_to(echt.resolve())
     neu = tmp_path / "Uni" / "Mathe"
 
-    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+    status, _, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "verschoben"
     neuer_link = neu / "Altklausuren & Pruefungsmaterial" / "Alle Altklausuren (Übersicht)" / "klausur.pdf"
@@ -255,7 +256,7 @@ def test_verschiebung_ueber_laufwerksgrenzen_wird_versucht(tmp_path, monkeypatch
         return echtes_move(src, dst, *a, **k)
 
     monkeypatch.setattr(organize.shutil, "move", beobachte)
-    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+    status, _, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "verschoben"
     assert aufrufe == [(str(alt), str(neu))]
@@ -272,7 +273,7 @@ def test_fehlschlag_liefert_status_und_ruest_nicht_auf(tmp_path, monkeypatch):
         raise OSError("Read-only volume")
 
     monkeypatch.setattr(organize.shutil, "move", scheitern)
-    status, meldung = organize.verschiebe_fach_ordner(alt, tmp_path / "Neu")
+    status, meldung, _ = organize.verschiebe_fach_ordner(alt, tmp_path / "Neu")
 
     assert status == "fehler"
     assert "Read-only volume" in meldung
@@ -304,7 +305,7 @@ def test_symlinks_ueber_einen_verweisenden_pfad(tmp_path):
     (uebersicht / "k.pdf").symlink_to(echt_datei.resolve())
 
     neu = link_wurzel / "Uni" / "Mathe"
-    status, _ = organize.verschiebe_fach_ordner(alt, neu)
+    status, _, _ = organize.verschiebe_fach_ordner(alt, neu)
 
     assert status == "verschoben"
     neuer_link = neu / "Altklausuren & Pruefungsmaterial" / "Alle Altklausuren (Übersicht)" / "k.pdf"
@@ -312,6 +313,77 @@ def test_symlinks_ueber_einen_verweisenden_pfad(tmp_path):
     # Ohne die Auflösung wäre `read_text` hier mit FileNotFoundError abgebrochen.
     assert neuer_link.read_text() == "pdf"
     assert neuer_link.resolve().exists()
+
+
+def test_besitzstand_wandert_mit_ohne_zweiten_aufrufer(tmp_path):
+    """Der Besitzstand ist Teil des Verschiebens, nicht Sache des Aufrufers.
+
+    Er hängt an absoluten Pfaden. Musste ihn der Aufrufer zusätzlich
+    umschreiben, wäre das nur eine Sache, die man vergessen kann – und genau
+    das Vergessen ist beim Umbenennen eines Faches lange passiert: die Dateien
+    blieben liegen, galten aber als Nutzerdateien. Dieser Test ruft deshalb
+    bewusst nur `verschiebe_fach_ordner` auf, ohne `run.py` drumherum.
+    """
+    alt = tmp_path / "downloads" / "Mathe"
+    blatt = alt / "Folien" / "w1.pdf"
+    blatt.parent.mkdir(parents=True)
+    blatt.write_text("a")
+    versions.registriere_bestand(blatt)
+    neu = tmp_path / "Uni" / "Mathe"
+
+    status, _, umzug = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert status == "verschoben"
+    assert umzug.besitz_verschoben == 1
+    assert versions.holen().hole(str(neu / "Folien" / "w1.pdf")), (
+        "die verschobene Datei muss am neuen Ort als StudySync-Eigentum gelten"
+    )
+    assert not [k for k in versions.holen().schluessel() if "downloads" in k]
+
+
+def test_umzug_meldet_auch_umgehaengte_links(tmp_path):
+    """Die Zahl der nachgezogenen Links gehört in die Rückgabe.
+
+    `run.py` gibt sie aus. Vorher war sie nur im Rücksprungwert von
+    `haenge_symlinks_um` zu sehen, den `verschiebe_fach_ordner` verwarf – beim
+    Wechsel des Speicherorts blieb das still: der Nutzer sah keine Meldung,
+    obwohl die Altklausuren-Links umgehängt wurden.
+    """
+    alt = tmp_path / "downloads" / "Mathe"
+    klausur = alt / "Altklausuren & Pruefungsmaterial" / "Altklausuren" / "SoSe 2024" / "k.pdf"
+    klausur.parent.mkdir(parents=True)
+    klausur.write_text("pdf")
+    uebersicht = alt / "Altklausuren & Pruefungsmaterial" / "Uebersicht"
+    uebersicht.mkdir(parents=True)
+    (uebersicht / "k.pdf").symlink_to(klausur.resolve())
+    neu = tmp_path / "Uni" / "Mathe"
+
+    _, _, umzug = organize.verschiebe_fach_ordner(alt, neu)
+
+    assert umzug.links_umgehaengt == 1
+
+
+def test_fehlgeschlagener_umzug_aendert_den_besitzstand_nicht(tmp_path, monkeypatch):
+    """Scheitert das Verschieben, bleibt der alte Ordner samt Eintrag stehen.
+
+    Ein Besitzstand, der auf einen Pfad zeigt, den es nicht gibt, wäre die
+    schlechtere Wahl: die Datei existiert ja noch, nur eben woanders.
+    """
+    alt = tmp_path / "downloads" / "Mathe"
+    blatt = alt / "Folien" / "w1.pdf"
+    blatt.parent.mkdir(parents=True)
+    blatt.write_text("a")
+    versions.registriere_bestand(blatt)
+
+    def scheitern(src, dst, *a, **k):
+        raise OSError("Read-only volume")
+
+    monkeypatch.setattr(organize.shutil, "move", scheitern)
+    status, _, umzug = organize.verschiebe_fach_ordner(alt, tmp_path / "Uni" / "Mathe")
+
+    assert status == "fehler"
+    assert umzug.besitz_verschoben == 0
+    assert versions.holen().hole(str(blatt)), "der Eintrag zeigt weiter auf die alte Stelle"
 
 
 # --- course_dir mit Unterordner ---------------------------------------------

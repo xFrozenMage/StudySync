@@ -9,6 +9,7 @@ from pathlib import Path
 
 import iliascore.config as cfgmod
 import iliascore.organize as organize
+from iliascore import versions
 
 import run
 
@@ -484,6 +485,72 @@ class UmbenennenTest(unittest.TestCase):
 
             self.assertEqual(cfg["fach"][0]["name"], "Fach")
             self.assertIn("darf nicht leer sein", ausgabe)
+
+    def test_besitzstand_wandert_beim_umbenennen_mit(self):
+        """Regression: umbenennen muss den Besitzstand mitschieben.
+
+        Der Ordner wandert über `Path.rename`, die Cache-Schlüssel sind absolute
+        Pfade. Ohne Nachziehen zeigten sie ins Leere, und dann galt jede Datei
+        am neuen Ort als Nutzerdatei: `fach dateien` lieferte eine leere Liste und
+        das Entfernen des Faches löschte **gar nichts** – genau das ist gemeldet
+        worden. Nebenbei wäre auch das Ersetzen beim nächsten Sync ausgefallen.
+        """
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = dl / "Altes Fach"
+            blatt = alt / "Folien" / "Blatt.pdf"
+            blatt.parent.mkdir(parents=True)
+            blatt.write_text("%PDF-1.4 inhalte")
+            versions.registriere_bestand(blatt)
+            cfg = self._cfg(dl, "Altes Fach")
+
+            self._aufrufen(cfg, "Mathe II")
+
+            neu = dl / "Mathe II" / "Folien" / "Blatt.pdf"
+            self.assertTrue(neu.exists())
+            self.assertIsNotNone(
+                versions.holen().hole(str(neu)),
+                "die verschobene Datei muss am neuen Ort als StudySync-Eigentum gelten",
+            )
+            self.assertEqual(
+                [k for k in versions.holen().schluessel() if "Altes Fach" in k], [],
+                "es darf kein Eintrag auf den alten Ordner zeigen",
+            )
+
+    def test_symlinks_werden_beim_umbenennen_nachgezogen(self):
+        """Die Übersichts-Links der Altklausuren zeigen absolut – sonst tote Links."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = dl / "Altes Fach"
+            klausur = alt / "Altklausuren & Pruefungsmaterial" / "WiSe 2021-22" / "K.pdf"
+            klausur.parent.mkdir(parents=True)
+            klausur.write_text("klausur")
+            uebersicht = alt / "Altklausuren & Pruefungsmaterial" / "Uebersicht"
+            uebersicht.mkdir()
+            (uebersicht / "K.pdf").symlink_to(klausur)
+            cfg = self._cfg(dl, "Altes Fach")
+
+            ausgabe = self._aufrufen(cfg, "Mathe II")
+
+            link = dl / "Mathe II" / "Altklausuren & Pruefungsmaterial" / "Uebersicht" / "K.pdf"
+            self.assertTrue(link.exists(), "der Link muss nach dem Umbenennen gültig sein")
+            self.assertIn("Verweis", ausgabe)
+
+    def test_umbenennen_bei_eigenem_zielordner_aendert_den_besitzstand_nicht(self):
+        """Mit gesetztem `pfad` wird nichts verschoben – also auch nichts umgehängt."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            alt = dl / "Altes Fach"
+            blatt = alt / "Folien" / "Blatt.pdf"
+            blatt.parent.mkdir(parents=True)
+            blatt.write_text("x")
+            versions.registriere_bestand(blatt)
+            cfg = self._cfg(dl, "Altes Fach", pfad=str(dl / "eigen"))
+
+            self._aufrufen(cfg, "Mathe II")
+
+            self.assertIsNotNone(versions.holen().hole(str(blatt)),
+                                 "der Ordner blieb stehen, also bleibt der Eintrag")
 
 
 class MedienFruehausstiegTest(unittest.TestCase):

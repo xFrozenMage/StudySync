@@ -12,8 +12,10 @@ import os
 import re
 import shutil
 from pathlib import Path
+from typing import NamedTuple
 
 from . import classify
+from . import versions
 from . import weekdetect
 
 SONSTIGES = "Sonstiges"
@@ -230,7 +232,7 @@ def move_file(src: Path, dst: Path) -> str:
 # gesetzt ist, weil es genau das ist, was der Aufrufer auslöst.
 
 
-def _haenge_symlinks_um(neu_wurzel: Path, alt_wurzel: Path) -> int:
+def haenge_symlinks_um(neu_wurzel: Path, alt_wurzel: Path) -> int:
     """Hängt absolute Symlinks, die in den alten Ordner zeigen, auf den neuen um.
 
     Der Übersichtsordner der Altklausuren besteht aus Symlinks, die mit
@@ -240,16 +242,22 @@ def _haenge_symlinks_um(neu_wurzel: Path, alt_wurzel: Path) -> int:
     bei einem von Hand verschobenen Fach genauso tot. Deshalb werden hier
     nur die absoluten Links auf den neuen Stand gebracht.
 
+    Öffentlich, weil zwei Aufrufer dasselbe brauchen: `verschiebe_fach_ordner`
+    (Speicherort gewechselt) und das Umbenennen eines Faches, wo der Ordner
+    über `Path.rename` wandert.
+
     Gibt zurück, wie viele Links umgehängt wurden.
     """
-    # Beide Seiten auflösen, bevor verglichen wird. Die Links zeigen mit
-    # `resolve()` auf den echten Pfad; auf macOS ist schon `/var` ein Link auf
-    # `/private/var`, und jeder Temporary-Ordner liegt darunter. Ohne das
-    # schlägt der Vergleich still fehl und der Link zeigt nachher ins Leere.
-    alt_text = str(alt_wurzel.resolve())
-    neu_text = str(neu_wurzel.resolve())
     if not alt_wurzel.is_absolute() or not neu_wurzel.is_absolute():
         return 0
+    # Alle drei Seiten vor dem Vergleich auflösen: die Wurzeln UND das Ziel des
+    # Links. Nur die Wurzeln aufzulösen genügt nicht – auf macOS ist `/var` ein
+    # Link auf `/private/var`, und jeder Temporary-Ordner liegt darunter. Ein
+    # Link, der mit dem nicht aufgelösten Pfad angelegt wurde (`symlink_to("/var/…")`),
+    # fiele dann durch den Vergleich und zeigte nachher ins Leere, ohne dass
+    # jemand es merkte: der Übersichtsordner sähe weiterhin gefüllt aus.
+    alt_text = str(alt_wurzel.resolve())
+    neu_text = str(neu_wurzel.resolve())
     if neu_text.startswith(alt_text + os.sep):
         # Der neue Ort liegt im alten – das kann beim Verschieben nicht
         # passieren, aber ein unsinniges Ergebnis ist hier billig auszuschließen.
@@ -265,11 +273,19 @@ def _haenge_symlinks_um(neu_wurzel: Path, alt_wurzel: Path) -> int:
                 ziel = os.readlink(pfad)
             except OSError:
                 continue
-            if not ziel.startswith(alt_text + os.sep):
+            if not os.path.isabs(ziel):
+                # Ein relativer Link bezieht sich auf seinen Nachbarn und wandert
+                # mit dem Link selbst mit – ihn umzuhängen hieße, ihn zu zerstören.
+                continue
+            try:
+                aufgeloest = str(Path(ziel).resolve())
+            except OSError:
+                continue
+            if not aufgeloest.startswith(alt_text + os.sep):
                 continue
             try:
                 pfad.unlink()
-                pfad.symlink_to(neu_text + ziel[len(alt_text):])
+                pfad.symlink_to(neu_text + aufgeloest[len(alt_text):])
                 geaendert += 1
             except OSError:
                 # Ein Link, der sich nicht ersetzen lässt, ist kein Grund,
@@ -278,17 +294,36 @@ def _haenge_symlinks_um(neu_wurzel: Path, alt_wurzel: Path) -> int:
     return geaendert
 
 
-def verschiebe_fach_ordner(alt_dir: Path, neu_dir: Path) -> tuple[str, str]:
+class Verschiebung(NamedTuple):
+    """Was beim Verschieben mitgekommen ist.
+
+    Beide Zahlen braucht der Aufrufer für die Ausgabe, und beide sind das
+    Einzige, was nach dem Verschieben noch nicht von selbst stimmt: der
+    Ordner ist zwar unten angekommen, aber der Besitzstand und die Links
+    zeigen noch auf den alten Pfad.
+    """
+
+    besitz_verschoben: int = 0  # Dateien, deren Cache-Eintrag mitgewandert ist
+    links_umgehaengt: int = 0  # Symlinks, die auf den neuen Ort zeigen
+
+
+def verschiebe_fach_ordner(alt_dir: Path, neu_dir: Path) -> tuple[str, str, Verschiebung]:
     """Verschiebt den kompletten Ordner eines Faches an einen neuen Ort.
 
-    Rückgabe ist `(status, meldung)`. Die Status:
+    Rückgabe ist `(status, meldung, umzug)`. Die Status:
 
     * `verschoben`  – der Ordner liegt jetzt am neuen Ort.
     * `nichts`      – am alten Ort gab es nichts zu verschieben.
     * `gleich`      – alter und neuer Ort sind derselbe.
-    * `belegt`      – am Ziel liegt schon etwas. Nichts angefasst.
+    * `belegt`      – am Ziel liegt schon etwas. Nichts angefast.
     * `fehler`      – der Vorgang ist gescheitert; der alte Ordner steht
                       soweit möglich noch.
+
+    Der Besitzstand wandert hier mit, nicht beim Aufrufer: er hängt an
+    absoluten Pfaden, und vergisst ihn jemand, gelten die Dateien am neuen
+    Ort als Nutzerdateien – kein Ersetzen beim Sync, und beim Entfernen des
+    Faches bleiben sie als „nicht zuordenbar" liegen, statt mit wegzu gehen.
+    Genau so ist es beim Umbenennen eines Faches lange gelaufen.
 
     Wichtig ist die Reihenfolge im Aufrufer: erst verschieben, dann die
     Konfiguration schreiben. Schlägt das Verschieben fehl, bleibt `fach.pfad`
@@ -299,16 +334,17 @@ def verschiebe_fach_ordner(alt_dir: Path, neu_dir: Path) -> tuple[str, str]:
     neu_dir = Path(neu_dir)
 
     if alt_dir == neu_dir:
-        return "gleich", f"Ziel ist bereits {neu_dir}."
+        return "gleich", f"Ziel ist bereits {neu_dir}.", Verschiebung()
     if not alt_dir.is_dir():
-        return "nichts", f"Unter {alt_dir} liegt noch kein Ordner – es gab nichts zu verschieben."
+        return "nichts", (f"Unter {alt_dir} liegt noch kein Ordner – "
+                         f"es gab nichts zu verschieben."), Verschiebung()
 
     if neu_dir.exists():
         if not neu_dir.is_dir():
             return "belegt", (
                 f"Am Ziel {neu_dir} liegt bereits eine Datei. "
                 f"Der Ordner {alt_dir.name} wurde nicht verschoben."
-            )
+            ), Verschiebung()
         # Ein vorhandenes, leeres Verzeichnis ist kein Konflikt: der neue
         # Ordner soll ja genau dorthin. Damit `shutil.move` nicht an einem
         # bereits vorhandenen Ziel scheitert, wird es vorher entfernt – leer,
@@ -318,10 +354,11 @@ def verschiebe_fach_ordner(alt_dir: Path, neu_dir: Path) -> tuple[str, str]:
                 return "belegt", (
                     f"Der Zielordner {neu_dir} ist nicht leer. "
                     f"Der Ordner {alt_dir.name} wurde nicht verschoben."
-                )
+                ), Verschiebung()
             neu_dir.rmdir()
         except OSError as e:
-            return "fehler", f"Der leere Zielordner {neu_dir} ließ sich nicht entfernen ({e})."
+            return "fehler", (f"Der leere Zielordner {neu_dir} ließ sich "
+                              f"nicht entfernen ({e})."), Verschiebung()
 
     try:
         neu_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +368,9 @@ def verschiebe_fach_ordner(alt_dir: Path, neu_dir: Path) -> tuple[str, str]:
         # behält Symlinks bei.
         shutil.move(str(alt_dir), str(neu_dir))
     except OSError as e:
-        return "fehler", f"Der Ordner {alt_dir.name} konnte nicht verschoben werden ({e})."
+        return "fehler", (f"Der Ordner {alt_dir.name} konnte nicht verschoben "
+                          f"werden ({e})."), Verschiebung()
 
-    _haenge_symlinks_um(neu_dir, alt_dir)
-    return "verschoben", f"{alt_dir} → {neu_dir}"
+    links = haenge_symlinks_um(neu_dir, alt_dir)
+    besitz = versions.besitz_verschieben(alt_dir, neu_dir)
+    return "verschoben", f"{alt_dir} → {neu_dir}", Verschiebung(besitz, links)

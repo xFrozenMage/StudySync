@@ -31,7 +31,7 @@ from pathlib import Path
 from . import organize
 from . import versions
 
-SYMLINK_MARKE = "symlink:"
+SYMLINK_MARKE = versions.SYMLINK_MARKE
 
 # Bestandsordner der Altklausuren. Steht hier fest, weil er der einzige
 # StudySync-Ordner ohne Gegenstück in `ziel` ist – umbenennen kann der Nutzer

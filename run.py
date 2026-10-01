@@ -1461,7 +1461,7 @@ def cmd_fach(args):
             neu_dir = org.course_dir(ziel_root, ziel_ohne_pfad)
 
         if not getattr(args, "ohne_ordner", False):
-            status, meldung = org.verschiebe_fach_ordner(alt_dir, neu_dir)
+            status, meldung, umzug = org.verschiebe_fach_ordner(alt_dir, neu_dir)
             if status == "belegt":
                 # Bewusst **vor** dem Schreiben der Konfiguration abbrechen: ein
                 # gesetzter Pfad ohne Dateien hieße, dass der nächste Sync alles
@@ -1470,13 +1470,14 @@ def cmd_fach(args):
                 print(f"[!] '{f['name']}' behält seinen bisherigen Zielordner: {alt_dir}")
                 return
             if status == "verschoben":
+                # Besitzstand und Links sind Teil des Verschiebens – siehe
+                # `verschiebe_fach_ordner`. Hier kommt nur noch die Ausgabe hin.
                 print(f"[ok] Ordner verschoben: {meldung}")
-                # Der Besitzstand hängt an absoluten Pfaden; ohne dieses
-                # Umschreiben hielte der Sync die Dateien am neuen Ort für
-                # Nutzerdateien (kein Ersetzen, kein Aufräumen beim Entfernen).
-                mitgezogen = versions.besitz_verschieben(alt_dir, neu_dir)
-                if mitgezogen:
-                    print(f"[i] Besitzstand umgezogen: {mitgezogen} Datei(en)")
+                if umzug.links_umgehaengt:
+                    print(f"[i] {umzug.links_umgehaengt} Verweis(e) im "
+                          f"Übersichtsordner der Altklausuren nachgezogen.")
+                if umzug.besitz_verschoben:
+                    print(f"[i] Besitzstand umgezogen: {umzug.besitz_verschoben} Datei(en)")
             elif status == "nichts":
                 print(f"[i] {meldung}")
             elif status == "fehler":
@@ -1560,6 +1561,7 @@ def _umbenenne_fach(cfgmod, cfg, args):
 
     # Ungültige Ordnernamen (Schrägstriche) würden einen neuen Ordner an
     # unerwarteter Stelle anlegen - sanitize() macht daraus "_", wie beim Sync.
+    from iliascore import organize as org
     from iliascore.organize import sanitize
     if sanitize(neuer_name) != neuer_name:
         print(f"[!] Unzulässige Zeichen im Namen - StudySync würde daraus "
@@ -1574,6 +1576,8 @@ def _umbenenne_fach(cfgmod, cfg, args):
     # Nur mitnehmen, was wirklich im Standardordner lag. Ein selbst gewählter
     # Zielordner (fach['pfad']) gehört dem Nutzer und bleibt, wo er ist.
     ordner_verschoben = None
+    mitgezogen = 0
+    links_umgehaengt = 0
     if not f.get("pfad"):
         ziel_root = Path(os.path.expanduser(cfg.get("download_dir", str(HERE / "downloads"))))
         alt_dir = ziel_root / sanitize(alter_name)
@@ -1591,6 +1595,19 @@ def _umbenenne_fach(cfgmod, cfg, args):
                     print(f"[!] Ordner konnte nicht verschoben werden ({e}) - "
                           f"der Name wird geändert, der Ordner bleibt unter "
                           f"„{alt_dir.name}“.")
+                else:
+                    # Beides Erst-Nach-dem-Rename: der Ordner ist jetzt am neuen
+                    # Ort, aber zwei Dinge zeigen noch auf den alten.
+                    #
+                    # Der Übersichtsordner der Altklausuren besteht aus
+                    # Symlinks mit absolutem Ziel – die wären jetzt tote Links.
+                    links_umgehaengt = org.haenge_symlinks_um(neu_dir, alt_dir)
+                    # Der Besitzstand hängt an absoluten Pfaden. Ohne dieses
+                    # Umschreiben fielen die Dateien am neuen Ort auf Nutzerdatei
+                    # zurück: kein Ersetzen mehr, und beim Entfernen des Faches
+                    # blieben sie als „nicht zuordenbar" stehen, statt mit wegzu-
+                    # gehen. `fach pfad` macht es seit dem Manifest genauso.
+                    mitgezogen = versions.besitz_verschieben(alt_dir, neu_dir)
 
     f["name"] = neuer_name
     # 'ziel'-Pfade enthalten den alten Namen; ohne sie landeten Unterordner
@@ -1606,6 +1623,11 @@ def _umbenenne_fach(cfgmod, cfg, args):
     print(f"[ok] '{alter_name}' umbenannt in '{neuer_name}'.")
     if ordner_verschoben:
         print(f"     Ordner mitverschoben: {ordner_verschoben[0]} → {ordner_verschoben[1]}")
+        if links_umgehaengt:
+            print(f"     {links_umgehaengt} Verweis(ung/en) im Übersichtsordner "
+                  f"der Altklausuren nachgezogen.")
+        if mitgezogen:
+            print(f"     Besitzstand umgezogen: {mitgezogen} Datei(en)")
     elif not f.get("pfad"):
         print(f"     Zielordner: downloads/{neuer_name}")
     if f.get("pfad"):
@@ -1848,6 +1870,13 @@ def cmd_sortieren(args):
                 print(f"  [überspringen] bereits vorhanden: {dst.name}")
             else:
                 print(f"  [fehler] {src.name}")
+            # `move_file` hat die Quelle in jedem dieser Fälle weggeräumt
+            # (verschoben oder als Duplikat gelöscht). Ohne das bliebe ihr
+            # Eintrag als Waise stehen und der Cache wüchse über die Jahre:
+            # `aufraeumen` räumt ihn zwar beim nächsten Sync ab, aber bis
+            # dahin behauptet der Besitzstand, StudySync hätte dort etwas
+            # geschrieben, was es nicht (mehr) gibt.
+            versions.holen().loesche(versions.hash_schluessel(src))
 
     print(f"\nFertig. {moved_total} Datei(en) verschoben.")
 
