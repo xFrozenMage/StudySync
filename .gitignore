@@ -2,6 +2,8 @@
 session.json
 session_*.json
 config.json
+config.json.bak
+config.json.lock
 courses_*.json
 lecturers_*.json
 ilias_abgaben_cache.json

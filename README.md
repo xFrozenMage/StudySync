@@ -247,3 +247,41 @@ Für eine Standardquelle: **nichts**. Nur wenn du über den Vertrag hinauswillst
 | eigener Feldtyp im Formular (z. B. Semester, Dozent) | `QuellenEintrag.Feld.Typ` + Formular in `FachHinzufuegenView` |
 | neue Fähigkeit mit eigener UI (z. B. Upload zu einer Nicht-ILIAS-Plattform) | `FachDetailView` + Upload-Pfad in `run.py` |
 | neue Auth-Art | `auth` in `_AUTH_ARTEN`, Sitzungsaufbau, Keychain-Zuordnung |
+
+### Eigene Abgabe-Plattform hinzufügen
+
+Abgabe-Plattformen sind bewusst von Download-Quellen getrennt: Ein Fach kann
+Materialien etwa über DaphneTF laden und eine Lösung über ILIAS, Moodle oder
+eine spätere Plattform einreichen. Eine Plattform ist eine Datei unter
+`iliascore/abgaben/` mit einem `ABGABE`-Dict und einer `Abgabe`-Klasse, die
+von `AbgabeAdapter` erbt. Das Muster entspricht den Quellen:
+
+```python
+ABGABE = {
+    "abgabe": "moodle", "label": "Moodle",
+    "symbol": "tray.and.arrow.up.fill", "farbe": "orange",
+    "quelle": "moodle", "reihenfolge": 1,
+    "dateitypen": [".pdf"],
+    "felder": [{"typ": "kurs_id", "platzhalter": "Moodle-Kurs-ID"}],
+}
+```
+
+Implementiere dazu `einheiten(...)` und `hochladen(...)`; die Registry prüft
+den Vertrag beim Start.
+
+Beides wird in der Fachdetailansicht unter **Regeln & Sync** verwaltet, in zwei
+getrennten Karten:
+
+* **Material-Quellen** – mehrere Quellen an einem Fach, pro Quelle ihre
+  Dateiregeln. Über die Kopf-Aktion der Karte kommt eine weitere dazu.
+* **Abgabe-Ort** – eine Liste der Möglichkeiten, aus der **gewählt** wird.
+  Einen Knopf zum Hinzufügen gibt es absichtlich nicht: Eine Möglichkeit
+  wählen *ist* das Anlegen, und zwar genau einmal. Sie entsteht auf einem von
+  zwei Wegen, und welches, steht deklarativ in `ABGABE`:
+
+  | `"quelle"` in `ABGABE` | Woher die Möglichkeit kommt |
+  |---|---|
+  | `"ilias"` (ein Quellentyp) | Über eine Material-Quelle genau dieses Typs. Der Abgabe-Ort erbt deren Kurs – für ILIAS ist es damit immer der Kurs, aus dem geladen wird. Ohne passende Quelle erscheint die Plattform gar nicht erst. |
+  | `""` | Eigenständig. Die Karte fragt dafür die Felder aus `ABGABE["felder"]` ab (`--feld typ=wert` ans CLI). |
+
+  Neue Plattformen erscheinen dadurch von selbst, ohne Änderung an der App.
