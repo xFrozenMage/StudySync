@@ -69,31 +69,59 @@ struct QuellenEintrag: Identifiable, Codable, Equatable {
     /// einen eigenen Eintrag mit Benutzer/Passwort.
     var brauchtAnmeldung: Bool { auth != "keine" }
 
-    var hatFeldName: Bool { felder.contains { $0.typ == .name } }
-    var hatFeldLink: Bool { felder.contains { $0.typ == .link } }
-    var hatKursliste: Bool { felder.contains { $0.typ == .kursliste } }
+    var hatFeldName: Bool { felder.contains { $0.typ == "name" } }
+    var hatFeldLink: Bool { felder.contains { $0.typ == "link" } }
+    var hatKursliste: Bool { felder.contains { $0.typ == "kursliste" } }
     var brauchtLink: Bool { hatFeldLink }
 
     var kannAbgabe: Bool { faehigkeiten.contains("abgabe") }
 
     /// Felder, die der Add-Dialog zusätzlich zum Namen abfragt.
-    var optionaleFelder: [Feld] { felder.filter { $0.typ != .name } }
+    var optionaleFelder: [Feld] { felder.filter { $0.typ != "name" } }
 
     /// Alle Felder, die der Add-Dialog als Formular zeigt – in der Reihenfolge
     /// des Plugins. Ohne `.name` wäre das Formular leer und der Button bliebe
     /// immer aus, weil die Prüfung einen Namen verlangt.
-    var formularFelder: [Feld] { felder.filter { $0.typ != .kursliste } }
+    var formularFelder: [Feld] { felder.filter { $0.typ != "kursliste" } }
 
     struct Feld: Codable, Equatable, Identifiable {
-        let typ: Typ
+        /// Der Feldtyp, wie die Quelle ihn deklariert.
+        ///
+        /// Bewusst *kein* Enum: Eine neue Quelle mit einem Feld, das die App
+        /// nie gesehen hat (Nextcloud: `host`, `benutzer`, `token`) darf die
+        /// ganze Quellenliste nicht kaputt machen. Die App zeigt dann den
+        /// Typen selbst an – ungeschminkt, aber lesbar – statt still auf
+        /// die Offline-Fallbackliste zurückzufallen, die erfundene Quellen
+        /// zeigen würde. `beschriftet` mappt bekannte Typen auf saubere
+        /// Titel, die der Add-Dialog verwendet.
+        let typ: String
         let platzhalter: String?
         let pflicht: Bool?
 
-        enum Typ: String, Codable {
-            case name, link, kursliste, passwort
+        /// Ob der Add-Dialog einen Kurs aus einer Liste abfragen soll.
+        var istKursliste: Bool { typ == "kursliste" }
+
+        /// Ein schöner Titel fürs Formular. Bekannte Typen haben deutsche
+        /// Namen; alle anderen fallen auf eine geräুমte Variante des
+        /// Rohen zurück, damit eine frische Quelle ohne App-Update
+        /// funktionsfähig bleibt.
+        var beschriftet: String {
+            switch typ {
+            case "name": return "Name des Fachs"
+            case "link": return "Link"
+            case "kursliste": return "Kurs"
+            case "passwort": return "Passwort"
+            case "host": return "Server-Adresse"
+            case "benutzer": return "Benutzername"
+            case "pfad": return "Pfad"
+            case "token": return "Zugangstoken"
+            default:
+                let grob = typ.prefix(1).uppercased() + typ.dropFirst()
+                return grob
+            }
         }
 
-        var id: String { typ.rawValue }
+        var id: String { typ }
     }
 
     /// Schlüssel des Credentials im Keychain-Accountnamen.
@@ -114,30 +142,30 @@ enum Quellen {
             quelle: "ilias", label: "ILIAS", symbol: "books.vertical.fill",
             farbe: "blue", reihenfolge: 0, auth: "browser_login",
             oeffentlicherZugriff: false,
-            felder: [.init(typ: .name, platzhalter: nil, pflicht: nil),
-                     .init(typ: .kursliste, platzhalter: nil, pflicht: nil)],
+            felder: [.init(typ: "name", platzhalter: nil, pflicht: nil),
+                     .init(typ: "kursliste", platzhalter: nil, pflicht: nil)],
             faehigkeiten: ["download", "abgabe", "kursliste"],
             fehler: nil, fallback: nil),
         QuellenEintrag(
             quelle: "daphne", label: "DaphneTF", symbol: "network",
             farbe: "indigo", reihenfolge: 1, auth: "form_login",
             oeffentlicherZugriff: true,
-            felder: [.init(typ: .name, platzhalter: "z. B. Algorithmentheorie", pflicht: nil),
-                     .init(typ: .link, platzhalter: "https://daphne.tf.uni-freiburg.de/…", pflicht: nil)],
+            felder: [.init(typ: "name", platzhalter: "z. B. Algorithmentheorie", pflicht: nil),
+                     .init(typ: "link", platzhalter: "https://daphne.tf.uni-freiburg.de/…", pflicht: nil)],
             faehigkeiten: ["download"],
             fehler: nil, fallback: nil),
         QuellenEintrag(
             quelle: "web", label: "Nextcloud", symbol: "arrow.down.doc.fill",
             farbe: "blue", reihenfolge: 2, auth: "keine", oeffentlicherZugriff: true,
-            felder: [.init(typ: .name, platzhalter: "z. B. Übungsblätter", pflicht: nil),
-                     .init(typ: .link, platzhalter: "https://host/index.php/s/<Token>", pflicht: nil)],
+            felder: [.init(typ: "name", platzhalter: "z. B. Übungsblätter", pflicht: nil),
+                     .init(typ: "link", platzhalter: "https://host/index.php/s/<Token>", pflicht: nil)],
             faehigkeiten: ["download"],
             fehler: nil, fallback: nil),
         QuellenEintrag(
             quelle: "html", label: "Website", symbol: "globe",
             farbe: "teal", reihenfolge: 3, auth: "keine", oeffentlicherZugriff: true,
-            felder: [.init(typ: .name, platzhalter: "z. B. Vorlesungsseite", pflicht: nil),
-                     .init(typ: .link, platzhalter: "https://beispiel.de/vorlesung", pflicht: nil)],
+            felder: [.init(typ: "name", platzhalter: "z. B. Vorlesungsseite", pflicht: nil),
+                     .init(typ: "link", platzhalter: "https://beispiel.de/vorlesung", pflicht: nil)],
             faehigkeiten: ["download"],
             fehler: nil, fallback: true),
     ]

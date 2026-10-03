@@ -742,7 +742,7 @@ struct QuelleHinzufuegenSheet: View {
     /// Kursliste sind nicht dabei: der Name steht am Fach, der Kurs wählt
     /// sich über die Trefferliste.
     private var bindungsFelder: [QuellenEintrag.Feld] {
-        (quelle?.formularFelder ?? []).filter { $0.typ != .name }
+        (quelle?.formularFelder ?? []).filter { $0.typ != "name" }
     }
 
     /// Ohne Ziel kann die Quelle nichts liefern. Der Knopf bleibt dann aus,
@@ -750,7 +750,7 @@ struct QuelleHinzufuegenSheet: View {
     private var zielFehlt: Bool {
         guard let quelle else { return true }
         if quelle.hatKursliste { return gewaehlterKurs == nil }
-        let link = werte[QuellenEintrag.Feld.Typ.link.rawValue]?
+        let link = werte["link"]?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return quelle.hatFeldLink ? link.isEmpty : false
     }
@@ -809,7 +809,7 @@ struct QuelleHinzufuegenSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Hinzufügen") {
                     guard let quelle else { return }
-                    let link = (werte[QuellenEintrag.Feld.Typ.link.rawValue] ?? "")
+                    let link = (werte["link"] ?? "")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     model.haengeQuelleAn(fach: fach, quelle: quelle,
                                          kursId: gewaehlterKurs,
@@ -841,17 +841,18 @@ struct QuelleHinzufuegenSheet: View {
 
     private func bindung(_ feld: QuellenEintrag.Feld) -> Binding<String> {
         Binding(
-            get: { werte[feld.typ.rawValue] ?? "" },
-            set: { werte[feld.typ.rawValue] = $0 }
+            get: { werte[feld.typ] ?? "" },
+            set: { werte[feld.typ] = $0 }
         )
     }
 
     private func titelFuer(_ feld: QuellenEintrag.Feld, quelle: QuellenEintrag) -> String {
         switch feld.typ {
-        case .name: return "Name des Fachs"
-        case .link: return "\(quelle.label)-Link"
-        case .kursliste: return "Kurs"
-        case .passwort: return "Passwort"
+        case "name": return "Name des Fachs"
+        case "link": return "\(quelle.label)-Link"
+        case "kursliste": return "Kurs"
+        case "passwort": return "Passwort"
+        default: return feld.beschriftet
         }
     }
 }

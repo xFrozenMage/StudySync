@@ -194,8 +194,8 @@ struct FachHinzufuegenView: View {
     /// Quellenwechsel (`werte = [:]`) alle Felder auf einmal leert.
     private func bindung(_ feld: QuellenEintrag.Feld) -> Binding<String> {
         Binding(
-            get: { werte[feld.typ.rawValue] ?? "" },
-            set: { werte[feld.typ.rawValue] = $0 }
+            get: { werte[feld.typ] ?? "" },
+            set: { werte[feld.typ] = $0 }
         )
     }
 
@@ -238,7 +238,7 @@ struct FachHinzufuegenView: View {
     /// gibt.
     private var speicherortText: String {
         let name = gewaehlterKursEintrag?.name
-            ?? (werte[QuellenEintrag.Feld.Typ.name.rawValue] ?? "")
+            ?? (werte["name"] ?? "")
         let fach = Fach(id: 0, name: name.isEmpty ? "Fachname" : name,
                         plan: [:],
                         regeln: .init(folie: [], uebung: [], ausschluss: []),
@@ -250,10 +250,11 @@ struct FachHinzufuegenView: View {
 
     private func titelFuer(_ feld: QuellenEintrag.Feld, quelle: QuellenEintrag) -> String {
         switch feld.typ {
-        case .name: return "Name des Fachs"
-        case .link: return "\(quelle.label)-Link"
-        case .kursliste: return "Kurs"
-        case .passwort: return "Passwort"
+        case "name": return "Name des Fachs"
+        case "link": return "\(quelle.label)-Link"
+        case "kursliste": return "Kurs"
+        case "passwort": return "Passwort"
+        default: return feld.beschriftet
         }
     }
 
@@ -328,9 +329,9 @@ struct FachHinzufuegenView: View {
     /// Quellen ohne Kursliste: der Name wird im Formular getippt, ein
     /// Bestätigungsdialog wäre nur ein Klick ohne Nutzen.
     private func fuegeDirektHinzu(quelle: QuellenEintrag) {
-        let name = (werte[QuellenEintrag.Feld.Typ.name.rawValue] ?? "")
+        let name = (werte["name"] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let link = (werte[QuellenEintrag.Feld.Typ.link.rawValue] ?? "")
+        let link = (werte["link"] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         model.addFach(quelle: quelle, name: name, link: link.isEmpty ? nil : link,
                       pfad: gewaehlterPfad)
@@ -345,11 +346,11 @@ struct FachHinzufuegenView: View {
         if quelle.hatKursliste {
             return gewaehlterKurs != nil
         }
-        let name = (werte[QuellenEintrag.Feld.Typ.name.rawValue] ?? "")
+        let name = (werte["name"] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return false }
         if quelle.hatFeldLink {
-            let link = (werte[QuellenEintrag.Feld.Typ.link.rawValue] ?? "")
+            let link = (werte["link"] ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return !link.isEmpty
         }
