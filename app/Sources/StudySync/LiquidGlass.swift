@@ -14,6 +14,8 @@ struct LiquidGlassCardModifier: ViewModifier {
     /// beim Drücken mit, statt nur statisch zu sein.
     var interaktiv: Bool = false
 
+    @Environment(\.colorScheme) private var colorScheme
+
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
@@ -40,17 +42,26 @@ struct LiquidGlassCardModifier: ViewModifier {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .stroke(
                             LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.18),
-                                    Color.primary.opacity(0.06)
-                                ],
+                                colors: colorScheme == .dark
+                                    ? [
+                                        Color.white.opacity(0.14),
+                                        Color.white.opacity(0.04)
+                                    ]
+                                    : [
+                                        Color.white.opacity(0.6),
+                                        Color.primary.opacity(0.06)
+                                    ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
                             lineWidth: 0.8
                         )
                 )
-                .shadow(color: Color.black.opacity(0.04), radius: 6, y: 2)
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.04),
+                    radius: colorScheme == .dark ? 8 : 6,
+                    y: 2
+                )
         }
     }
 }
