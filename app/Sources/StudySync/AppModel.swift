@@ -22,6 +22,11 @@ final class AppModel: ObservableObject {
     @Published var vorlageVorhanden = false
     /// Verfügbare Quellen, aus dem Python-Backend gelesen (Fallback: eingebaut).
     @Published var quellen: [QuellenEintrag] = Quellen.offline
+    /// Plattformen, die Dateien entgegennehmen (Fallback: eingebaut).
+    @Published var abgabeorte: [AbgabeortEintrag] = Abgabeorte.offline
+    /// Die Endungen nach Typ. `nil` = keine Liste; die Auswahl blendet sich dann
+    /// aus, statt eine eigene zu führen (siehe `DateitypAntwort`).
+    @Published var dateitypen: DateitypAntwort?
 
     let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
@@ -92,6 +97,7 @@ final class AppModel: ObservableObject {
         Benachrichtigung.logPfad = engine.projectDir.appendingPathComponent(".abgaben_log.txt")
         reloadAll()
         ladeQuellen()
+        ladeAbgabeorte()
         AppEinstellungen.stellSicherLoginItem()
         leseAutoState()
         startAutoTimer()
@@ -253,11 +259,19 @@ final class AppModel: ObservableObject {
             // nicht reparieren, ohne zu wissen, welche Datei gemeint ist.
             let pfad = engine.configUrl.path
             let grund: String
-            if case EngineError.configBeschädigt = error {
-                grund = "Die Datei ist unvollständig oder beschädigt."
+            if case EngineError.configBeschädigt(let was, let ursache) = error {
+                // Der technische Grund gehört in die Meldung: „kein gültiges
+                // JSON" allein kann ein Read-Fehler im falschen Augenblick sein
+                // und nicht eine kaputte Datei. Ohne ihn läge der Unterschied
+                // zwischen „warten“ und „Datei retten“ beim Raten.
+                grund = was + (ursache.map { "\n\($0)" } ?? "")
             } else {
                 grund = error.localizedDescription
             }
+            // Die Sicherung, die der Schreibvorgang anlegt – sie ist das, was
+            // die alte Meldung versprach, ohne dass es sie gab.
+            let sicherung = engine.configUrl
+                .deletingPathExtension().appendingPathExtension("json.bak").path
             errorMessage = """
             \(grund)
 
@@ -266,10 +280,12 @@ final class AppModel: ObservableObject {
             StudySync startet trotzdem weiter – deine heruntergeladenen Dateien \
             sind nicht betroffen, nur die Liste der Fächer ist gerade nicht lesbar.
 
-            • Existiert die Datei nicht mehr: Fächer über „Fach hinzufügen“ neu anlegen.
-            • Ist sie beschädigt: In einem Texteditor öffnen und prüfen, ob die \
-            geschweiften Klammern stimmen; notfalls aus einer Sicherung zurückkopieren.
-            • Danach genügt ein Neustart.
+            • Meistens ist das nicht die Datei, sondern ein Schreibvorgang, der \
+            genau jetzt lief: kurz warten und neu starten, dann ist sie wieder da.
+            • Wirklich unlesbar: neben der Datei liegt \(sicherung) – die \
+            Fassung von eben. Einziges manuelles Eingreifen: die Sicherung über \
+            die Datei zurückkopieren.
+            • Fehlt die Datei ganz: Fächer über „Fach hinzufügen“ neu anlegen.
             """
         }
         aktualisiereVorlageFlag()
@@ -287,15 +303,221 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Holt Abgabeorte und Dateityp-Liste. Zwei weitere Engine-Aufrufe – beide
+    /// sind einzelne JSON-Ausgaben im Millisekundenbereich, und sie werden nur
+    /// beim Start gebraucht.
+    func ladeAbgabeorte() {
+        Task { @MainActor in
+            abgabeorte = await engine.holeAbgabeorte()
+            dateitypen = await engine.holeDateitypen()
+        }
+    }
+
+    // MARK: - Quellen-Bindungen eines Faches
+
+    /// Der aktive Abgabe-Ort eines Fachs aus der unabhängigen Registry.
+    func abgabeort(fuer fach: Fach) -> AbgabeortEintrag? {
+        guard let bindung = fach.abgabeBindung else { return nil }
+        return abgabeorte.first { $0.abgabe == bindung.abgabe && $0.fehler == nil }
+    }
+
+    /// Alle installierten Upload-Plugins – nicht nur solche, die auch Dateien
+    /// herunterladen. Ein ILIAS-Abgabeort darf zu einem Daphne-Fach gehören.
+    func moeglicheAbgabeorte(fuer fach: Fach) -> [AbgabeortEintrag] {
+        abgabeorte.filter { $0.fehler == nil }
+    }
+
+    /// Wohin dieses Fach abgegeben werden **kann** – nicht, was gespeichert ist.
+    ///
+    /// Die Karte zeigt Möglichkeiten, keine Einträge. Jede entsteht aus dem,
+    /// was das Fach schon hat, und jeder hat einen Schlüssel, der im Backend
+    /// wiedererkannt wird:
+    ///
+    /// * Über eine Material-Quelle, die hochladen kann (ILIAS-Kurs) – ohne
+    ///   jede Eingabe, weil Kurs und Anmeldung an der Quelle stehen.
+    /// * Über ein Upload-Plugin, zu dem das Fach keine passende Quelle hat
+    ///   (SVN, Jupyter, Mail an ein Tutorat) – dafür werden die Felder des
+    ///   Plugins abgefragt.
+    ///
+    /// Eine neue Plattform erscheint hier, sobald sie installiert ist: es gibt
+    /// keine Liste im Code, die ergänzt werden müsste.
+    func abgabeMoeglichkeiten(fuer fach: Fach) -> [AbgabeMoeglichkeit] {
+        var moeglichkeiten: [AbgabeMoeglichkeit] = []
+        var gedeckt: Set<String> = []
+
+        // 1. Über die Material-Quellen. Eine Quelle, die hochladen kann,
+        //    trägt den Abgabe-Ort – das ist der Normalfall und der Grund, warum
+        //    es dafür kein Formular gibt.
+        for bindung in fach.bindungen {
+            guard let ort = abgabeorte.first(where: { $0.passtZu(quelle: bindung.quelle) }),
+                  ort.fehler == nil else { continue }
+            // Ohne Kurs und ohne Freitext-Adresse kann die Quelle den
+            // Abgabe-Ort nicht adressieren – dann ist sie keine Möglichkeit.
+            guard bindung.kursId != nil || bindung.link?.isEmpty == false else { continue }
+            let titel = kursTitel(fuer: bindung) ?? ort.label
+            moeglichkeiten.append(AbgabeMoeglichkeit(
+                plattform: ort.abgabe,
+                quelleBindung: bindung.kennung,
+                titel: "\(ort.label)-Kurs · \(titel)",
+                detail: "Derselbe Kurs wie beim Laden – nicht erneut einzurichten.",
+                symbol: ort.symbol,
+                farbe: ort.farbe,
+                felder: ort.offeneFelder(mit: bindung),
+                kursId: bindung.kursId))
+            gedeckt.insert(ort.abgabe)
+        }
+
+        // 2. Eigenständige Upload-Plattformen. Die arbeiten ohne Material-Quelle,
+        //    also fragt die Karte ihre Felder ab. Eine Plattform, die eine
+        //    bestimmte Quelle *braucht* (ILIAS: der Kurs), ist ohne eine
+        //    solche Quelle keine Möglichkeit – sie würde beim Wählen abgelehnt
+        //    und damit nur Ärger machen. Das steht deklarativ im Plugin, nicht
+        //    hier: `quelle` sagt, was dafür herangingen muss.
+        for ort in moeglicheAbgabeorte(fuer: fach) where !gedeckt.contains(ort.abgabe) {
+            if !ort.quelle.isEmpty && !fach.bindungen.contains(where: { $0.quelle == ort.quelle }) {
+                continue
+            }
+            moeglichkeiten.append(AbgabeMoeglichkeit(
+                plattform: ort.abgabe,
+                quelleBindung: nil,
+                titel: ort.label,
+                detail: ort.label,
+                symbol: ort.symbol,
+                farbe: ort.farbe,
+                felder: ort.offeneFelder(mit: nil),
+                kursId: nil))
+        }
+        return moeglichkeiten
+    }
+
+    /// Wählt eine Abgabe-Möglichkeit – und legt sie an, falls sie noch nicht
+    /// eingetragen ist.
+    ///
+    /// Der Schlüssel macht das idempotent: dieselbe Möglichkeit ein zweites Mal
+    /// zu wählen aktualisiert nur `aktiv`, statt eine zweite Zeile anzulegen.
+    func waehleAbgabeMoeglichkeit(fach: Fach, moeglichkeit: AbgabeMoeglichkeit,
+                                   felder: [String: String]) {
+        var args = ["fach", "abgabe-hinzu", "--id", "\(fach.id)",
+                    "--plattform", moeglichkeit.plattform, "--aktiv"]
+        if let quelleBindung = moeglichkeit.quelleBindung {
+            args += ["--quelle-binding", quelleBindung]
+        }
+        if let kursId = moeglichkeit.kursId {
+            args += ["--kurs-id", "\(kursId)"]
+        }
+        for (typ, wert) in felder where !wert.isEmpty {
+            args += ["--feld", "\(typ)=\(wert)"]
+        }
+        runFach(args)
+    }
+
+    private func kursTitel(fuer bindung: QuellenBindung) -> String? {
+        guard let id = bindung.kursId else { return bindung.link }
+        return kurse.first { $0.id == id }?.name ?? "Kurs #\(id)"
+    }
+
+    /// Setzt den Abgabe-Ort eines Fachs (oder entfernt ihn mit `nil`).
+    func setzeAbgabeort(fach: Fach, bindung: AbgabeBindung?) {
+        var args = ["fach", "set-abgabe", "--id", "\(fach.id)"]
+        if let bindung {
+            args += ["--bindung", bindung.kennung]
+        } else {
+            args += ["--keine"]
+        }
+        runFach(args)
+    }
+
+    /// Setzt Endungs-Auswahl und Stichwort-Ausschluss einer Bindung.
+    ///
+    /// `endungen: nil` heißt „keine Auswahl" und wird als `--standard`
+    /// gesendet, nicht als leere Liste: eine leere Liste bedeutet im Backend
+    /// „keine Dateien", das wäre ein stiller Datenverlust.
+    func setzeDateiregeln(fach: Fach, bindung: QuellenBindung,
+                          endungen: [String]?, stichworte: [String]) {
+        var args = ["fach", "set-dateiregeln", "--id", "\(fach.id)",
+                    "--bindung", bindung.kennung]
+        if let endungen {
+            args += ["--endungen", endungen.joined(separator: ",")]
+        } else {
+            args += ["--standard"]
+        }
+        if !stichworte.isEmpty {
+            args += ["--ausschluss-stichworte", stichworte.joined(separator: ",")]
+        }
+        runFach(args)
+    }
+
+    /// Hängt eine weitere Quelle an ein Fach an.
+    ///
+    /// Kurs-ID und Link gehen beide mit, wenn sie vorliegen: `_quelle_und_kurs`
+    /// prüft im Backend, ob die Quelle den Link überhaupt annimmt – die App
+    /// muss diese Prüfung nicht nachbauen.
+    func haengeQuelleAn(fach: Fach, quelle: QuellenEintrag, kursId: Int?, link: String?,
+                        abgabe: Bool) {
+        var args = ["fach", "quelle-hinzu", "--id", "\(fach.id)", "--quelle", quelle.quelle]
+        if let kursId { args += ["--kurs-id", "\(kursId)"] }
+        if let link { args += ["--link", link] }
+        if abgabe { args += ["--abgabe"] }
+        runFach(args)
+    }
+
+    /// Nimmt eine Bindung vom Fach. Die letzte Quelle bleibt stehen – ein Fach
+    /// ohne Quelle kann nicht syncen.
+    func entferneBindung(fach: Fach, bindung: QuellenBindung) {
+        runFach(["fach", "quelle-weg", "--id", "\(fach.id)",
+                 "--bindung", bindung.kennung])
+    }
+
+    /// Nimmt einen Abgabe-Ort vom Fach. Das Fach bleibt danach quellen- und
+    /// abgabeseitig nutzbar: ohne Abgabe-Ort gibt es nur keine Uploads mehr.
+    func entferneAbgabeAn(fach: Fach, bindung: AbgabeBindung) {
+        runFach(["fach", "abgabe-weg", "--id", "\(fach.id)",
+                 "--bindung", bindung.kennung])
+    }
+
+    /// Schreibt die Reihenfolge der Bindungen zurück.
+    ///
+    /// Die Kennungen gehen als ganze Liste raus, nicht als „tausche 0 und 1":
+    /// das Backend prüft damit, dass keine Quelle verschwindet – ein
+    /// verschwundener Download fällt erst Wochen später auf.
+    func ordneQuellen(fach: Fach, in reihenfolge: [QuellenBindung]) {
+        guard !reihenfolge.isEmpty else { return }
+        runFach(["fach", "quellen-ordnen", "--id", "\(fach.id)",
+                 "--reihenfolge", reihenfolge.map(\.kennung).joined(separator: ",")])
+    }
+
     /// Quelle eines Fachs aus der Registry – nil, wenn das Plugin entfernt wurde.
     func quelle(fuer fach: Fach) -> QuellenEintrag? {
         guard let kennung = fach.quelle else { return nil }
         return Quellen.eintrag(kennung, in: quellen)
     }
 
-    /// Unterstützt die Quelle dieses Fachs Abgaben (Upload auf ILIAS)?
+    /// Dasselbe für eine Quellen-Kennung – der Weg, den die Bindungen brauchen:
+    /// `fach.quelle` ist bei mehreren Quellen nur noch der erste Eintrag.
+    func quelle(fur kennung: String) -> QuellenEintrag? {
+        Quellen.eintrag(kennung, in: quellen)
+    }
+
+    /// Gibt es für dieses Fach einen konfigurierten Abgabe-Ort?
+    ///
+    /// Getrennt von `kannAbgabe`, weil „eingerichtet“ und „möglich“ zwei
+    /// verschiedene Fragen sind. Nur mit einem eingerichteten Ort lohnen sich
+    /// Fristen, Aufgabenliste und Upload – ohne ihn gäbe es dort nichts zu
+    /// zeigen, und eine Kachel „Alle Blätter abgegeben ✓" wäre eine Lüge.
+    func hatAbgabeZiel(fuer fach: Fach) -> Bool {
+        abgabeort(fuer: fach) != nil
+    }
+
+    /// Braucht dieses Fach den Abgabe-Reiter?
+    ///
+    /// Sobald eine Abgabe-Plattform installiert ist – auch ohne eingerichteten
+    /// Ort. Der Knopf zum Einrichten liegt nämlich in diesem Reiter; wäre er
+    /// nur sichtbar, wenn schon ein Ort da ist, könnte man den ersten nie
+    /// anlegen. Und weil ein Abgabe-Ort nichts mit den Download-Quellen zu
+    /// tun hat, gilt das für jedes Fach: wer von Daphne lädt, gibt in ILIAS ab.
     func kannAbgabe(fuer fach: Fach) -> Bool {
-        quelle(fuer: fach)?.kannAbgabe ?? (fach.quelle == "ilias")
+        if hatAbgabeZiel(fuer: fach) { return true }
+        return abgabeorte.contains { $0.fehler == nil }
     }
 
     /// Quellen, die eine Anmeldung brauchen, von denen der Nutzer mindestens ein
@@ -448,8 +670,12 @@ final class AppModel: ObservableObject {
     /// - Parameter kursId: bei Quellen mit Kursliste die echte Kurs-ID. Nötig,
     ///   sobald der Name frei wählbar ist: run.py löst `--kurs` sonst über den
     ///   Namen auf, und der ist jetzt einer, den ILIAS nie gesehen hat.
+    /// - Parameter pfad: eigener Zielordner, direkt beim Anlegen. Leer bedeutet
+    ///   „Standard“ und wird gar nicht erst mitgeschickt – sonst würde der
+    ///   Standardpfad als gespeicherte Ausnahme dastehen.
     func addFach(quelle: QuellenEintrag, name: String, link: String?,
-                 felder: [String: String] = [:], kursId: Int? = nil) {
+                 felder: [String: String] = [:], kursId: Int? = nil, pfad: String? = nil,
+                 fertig: (() -> Void)? = nil) {
         Task {
             do {
                 var args = ["fach", "add", "--quelle", quelle.quelle, "--name", name]
@@ -463,8 +689,14 @@ final class AppModel: ObservableObject {
                 where !wert.isEmpty {
                     args += ["--feld", "\(schluessel)=\(wert)"]
                 }
+                if let pfad, !pfad.isEmpty {
+                    args += ["--pfad", pfad]
+                }
                 try await engine.runAsync(args) { _ in }
                 reloadAll()
+                // Erst danach: `fertig` sucht das neue Fach in der Liste, und
+                // die ist ohne reloadAll noch leer.
+                fertig?()
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -1495,18 +1727,18 @@ final class AppModel: ObservableObject {
 
     /// Liefert die sofortigen, lokal im Cache liegenden Abgabedaten (< 1 ms), ohne Netzwerk-Aufruf.
     func gecachteIliasAbgaben(fuer fach: Fach, gruppeId: Int? = nil) -> IliasCourseAbgabeResponse? {
-        engine.gecachteIliasAbgabenDirekt(kursId: fach.id, gruppeId: gruppeId)
+        engine.gecachteIliasAbgabenDirekt(kursId: fach.abgabeBindung?.kursId ?? fach.id, gruppeId: gruppeId)
     }
 
     /// Prüft, ob der Cache abgelaufen ist (unter Berücksichtigung der Benutzereinstellung und Semesterpause).
     func istIliasAbgabeCacheStale(fuer fach: Fach) -> Bool {
-        engine.istIliasAbgabeCacheStale(kursId: fach.id, maxAlterStunden: AppEinstellungen.abgabeCacheStunden)
+        engine.istIliasAbgabeCacheStale(kursId: fach.abgabeBindung?.kursId ?? fach.id, maxAlterStunden: AppEinstellungen.abgabeCacheStunden)
     }
 
     func ladeIliasAbgaben(fuer fach: Fach, gruppeId: Int? = nil, refresh: Bool = false) async -> IliasCourseAbgabeResponse? {
         do {
             return try await engine.holeIliasAbgaben(
-                kursId: fach.id,
+                kursId: fach.abgabeBindung?.kursId ?? fach.id,
                 gruppeId: gruppeId,
                 refresh: refresh,
                 stdinText: stdinZugangsdaten()
@@ -1525,7 +1757,7 @@ final class AppModel: ObservableObject {
         onZeile: @escaping (String) -> Void
     ) async throws -> IliasUploadResult? {
         return try await engine.uploadIliasAbgabe(
-            kursId: fach.id,
+            kursId: fach.abgabeBindung?.kursId ?? fach.id,
             woche: woche,
             dateiPfad: dateiPfad,
             gruppeId: gruppeId,

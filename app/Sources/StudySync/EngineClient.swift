@@ -197,20 +197,37 @@ struct EngineClient {
                 kurse: []
             )
         }
-        let data = try Data(contentsOf: configUrl)
-        do {
-            return try JSONDecoder().decode(Konfig.self, from: data)
-        } catch {
-            // „is missing“ sagt nichts darüber, was fehlt. Für die Meldung in der
-            // App ist aber genau das die entscheidende Frage: fehlt ein Schlüssel
-            // (dann zeigt man ihn) oder ist die Datei Müll?
-            if let key = fehlenderSchluessel(in: data) {
-                throw EngineError.configBeschädigt(
-                    "In der Konfiguration fehlt der Eintrag „\(key)“.")
+        // Mehrfach lesen, nicht einmal urteilen. Python schreibt die Datei
+        // atomar, aber zwischen dem Feststellen der Dateigröße und dem Lesen
+        // kann ein `os.replace` dazwischenkommen – dann passt die
+        // angekündigte Länge nicht mehr zum Inhalt, und die Meldung „ist
+        // beschädigt“ wäre falsch. Genau so ist sie in der Praxis entstanden:
+        // im Hintergrund wurde ein Fach gespeichert.
+        var letzterFehler: Error?
+        for versuch in 0..<3 {
+            if versuch > 0 {
+                // Das Ersetzen der Datei dauert keine Millisekunden; kurz
+                // warten und neu lesen genügt.
+                Thread.sleep(forTimeInterval: 0.15 * Double(versuch))
             }
-            throw EngineError.configBeschädigt(
-                "Die Datei ist kein gültiges JSON.")
+            do {
+                let data = try Data(contentsOf: configUrl)
+                return try JSONDecoder().decode(Konfig.self, from: data)
+            } catch {
+                letzterFehler = error
+            }
         }
+        let data = (try? Data(contentsOf: configUrl)) ?? Data()
+        // „is missing“ sagt nichts darüber, was fehlt. Für die Meldung in der
+        // App ist aber genau das die entscheidende Frage: fehlt ein Schlüssel
+        // (dann zeigt man ihn) oder ist die Datei Müll?
+        if let key = fehlenderSchluessel(in: data) {
+            throw EngineError.configBeschädigt(
+                "In der Konfiguration fehlt der Eintrag „\(key)“.")
+        }
+        throw EngineError.configBeschädigt(
+            "Die Datei ist kein gültiges JSON.",
+            ursache: letzterFehler?.localizedDescription)
     }
 
     /// Findet den ersten Schlüssel, den `Konfig` erwartet, aber der nicht da ist.
@@ -290,7 +307,7 @@ struct EngineClient {
         }
         // Die Ausgabe kann Logzeilen enthalten – erst ab der ersten Zeile, die
         // mit "{" beginnt, ist es das JSON.
-        guard let start = gesamt.firstIndex(of: "{"),
+        guard let start = gesamt.indices.filter({ gesamt[$0] == "{" || gesamt[$0] == "[" }).first,
               let data = String(gesamt[start...]).data(using: .utf8) else {
             return Quellen.offline
         }
@@ -301,6 +318,46 @@ struct EngineClient {
         } catch {
             return Quellen.offline
         }
+    }
+
+    /// Holt die verfügbaren Abgabe-Plattformen (`run.py abgabe orte --json`).
+    ///
+    /// Fällt auf `Abgabeorte.offline` zurück – ein Fach ohne funktionierenden
+    /// Engine soll trotzdem seinen Abgabe-Reiter behalten, nur ohne Auswahl.
+    func holeAbgabeorte() async -> [AbgabeortEintrag] {
+        await holeJSON(["abgabe", "orte", "--json"]) { (orte: [AbgabeortEintrag]) in
+            orte.isEmpty ? Abgabeorte.offline : orte
+        } ?? Abgabeorte.offline
+    }
+
+    /// Holt die Endungen nach Typ (`run.py dateitypen --json`).
+    ///
+    /// `nil` heißt: keine Liste, die Oberfläche blendet dann die Endungsauswahl
+    /// aus, statt eine eigene zu bauen. Lieber eine fehlende Auswahl als eine,
+    /// die der Sync nicht versteht.
+    func holeDateitypen() async -> DateitypAntwort? {
+        await holeJSON(["dateitypen", "--json"]) { (antwort: DateitypAntwort) in antwort }
+    }
+
+    /// Einen `run.py`-Aufruf, dessen Ausgabe JSON ist, mit Rückfallwert.
+    ///
+    /// Die Ausgabe kann Logzeilen enthalten – wie bei `holeQuellen` zählt erst
+    /// die erste Zeile ab dem ersten `{`. Deshalb steht das Zusammensuchen
+    /// hier einmal und nicht in jedem Aufrufer.
+    private func holeJSON<D: Decodable, R>(_ args: [String],
+                                          _ auswertung: @escaping (D) -> R) async -> R? {
+        var gesamt = ""
+        do {
+            try await runAsync(args) { zeile in gesamt += zeile + "\n" }
+        } catch {
+            return nil
+        }
+        guard let start = gesamt.indices.filter({ gesamt[$0] == "{" || gesamt[$0] == "[" }).first,
+              let data = String(gesamt[start...]).data(using: .utf8),
+              let wert = try? JSONDecoder().decode(D.self, from: data) else {
+            return nil
+        }
+        return auswertung(wert)
     }
 
     /// Listet die Einträge eines Kurses.
@@ -575,13 +632,19 @@ enum EngineError: LocalizedError {
     case timeout(String)
     /// config.json ist kaputt – eigener Fall, damit die App den Grund nennen
     /// und eine Handlung anbieten kann, statt „is missing“ durchzureichen.
-    case configBeschädigt(String)
+    ///
+    /// `ursache` ist der Fehler darunter (Lese- oder Decode-Fehler). Ohne ihn
+    /// steht in der Meldung nur „kein gültiges JSON“ – und niemand kann
+    /// entscheiden, ob er die Datei retten oder einfach neu starten muss.
+    case configBeschädigt(String, ursache: String? = nil)
 
     var errorDescription: String? {
         switch self {
         case .nonZero(let out): return "run.py beendete mit Fehler:\n\(out)"
         case .timeout(let out): return "run.py brach nach Timeout ab (Sync zu lange ohne Rückkehr):\n\(out)"
-        case .configBeschädigt(let grund): return grund
+        case .configBeschädigt(let grund, let ursache):
+            guard let ursache, !ursache.isEmpty else { return grund }
+            return "\(grund)\n\(ursache)"
         }
     }
 }

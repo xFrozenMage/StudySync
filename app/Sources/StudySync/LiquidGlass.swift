@@ -131,19 +131,44 @@ struct LiquidGlassPill: View {
 
 /// Beschrifteter Abschnittskopf für die Karten: Icon und Titel in der
 /// Hausschrift. Ersetzt die überall kopierte Icon-HStack-Text-Zeile.
-struct KartenKopf: View {
+///
+/// `aktion` hängt die Bedienelemente des Abschnitts in dieselbe Zeile wie sein
+/// Titel. Das ist der ganze Punkt: ein „+ Quelle hinzufügen", das eine Zeile
+/// über seiner Liste steht, gilt optisch für alles darüber und darunter. Liegt
+/// es im Kopf der Karte, die es betrifft, kann die Zuordnung nicht mehr
+/// falsch gelesen werden.
+struct KartenKopf<AKtion: View>: View {
     let systemImage: String
     let tint: Color
     let titel: String
+    /// Ein Satz, der sagt, wofür der Abschnitt steht. Bei Listen, die man
+    /// leicht für Filter hält, ist das der Unterschied zwischen beiden.
+    var Untertitel: String?
+    @ViewBuilder var aktion: AKtion
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: systemImage)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(tint)
-            Text(titel)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-            Spacer()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(titel)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                if let Untertitel {
+                    Text(Untertitel)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            aktion
         }
+    }
+}
+
+extension KartenKopf where AKtion == EmptyView {
+    init(systemImage: String, tint: Color, titel: String, Untertitel: String? = nil) {
+        self.init(systemImage: systemImage, tint: tint, titel: titel,
+                  Untertitel: Untertitel, aktion: { EmptyView() })
     }
 }

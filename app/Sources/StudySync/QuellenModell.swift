@@ -161,3 +161,151 @@ enum Quellen {
         }
     }
 }
+
+// MARK: - Abgabeorte
+
+/// Eine Plattform, die Dateien entgegennimmt (ILIAS, später Moodle, …).
+///
+/// Kommt aus `run.py abgabe orte --json`. Wie bei den Quellen gilt: eine neue
+/// Plattform ist eine Python-Datei, kein App-Build – deshalb ist hier nichts
+/// hart verdrahtet und `Abgabeorte.offline` deckt nur den Fallback ab.
+struct AbgabeortEintrag: Identifiable, Codable, Equatable {
+    let abgabe: String
+    let label: String
+    let symbol: String
+    let farbe: String
+    /// Quellen-Plugin, das Anmeldung und Sitzung liefert.
+    let quelle: String
+    let reihenfolge: Int
+    /// Endungen, die die Oberfläche für diesen Ort anbietet (`.pdf` bei ILIAS).
+    let dateitypen: [String]
+    /// Wie dieser Ort adressiert wird – dieselbe deklarative Form wie bei den
+    /// Download-Quellen. ILIAS hat hier nur `kurs_id`, SVN käme mit `url`.
+    let felder: [AbgabeFeld]
+    /// Nur gesetzt, wenn das Plugin den Vertrag verletzt hat.
+    let fehler: String?
+
+    var id: String { abgabe }
+
+    /// Passt dieser Abgabe-Ort zu einer Quelle? Deckt sich mit
+    /// `iliascore.abgaben.kann_abgeben`: die Quelle entscheidet, nicht ein
+    /// gespeicherter Wert.
+    func passtZu(quelle: String) -> Bool { self.quelle == quelle }
+
+    enum CodingKeys: String, CodingKey {
+        case abgabe, label, symbol, farbe, quelle, reihenfolge, dateitypen, felder
+        case fehler
+    }
+
+    init(abgabe: String, label: String, symbol: String, farbe: String, quelle: String,
+         reihenfolge: Int, dateitypen: [String], felder: [AbgabeFeld] = [],
+         fehler: String?) {
+        self.abgabe = abgabe
+        self.label = label
+        self.symbol = symbol
+        self.farbe = farbe
+        self.quelle = quelle
+        self.reihenfolge = reihenfolge
+        self.dateitypen = dateitypen
+        self.felder = felder
+        self.fehler = fehler
+    }
+
+    /// Welche Felder muss die Oberfläche noch abfragen?
+    ///
+    /// `kurs_id` gilt als beantwortet, wenn die Material-Quelle den Kurs schon
+    /// kennt – bei ILIAS ist das immer der Fall. Alles andere (URL, Pfad,
+    /// Adresse) ist echte Eingabe und wird erfragt.
+    func offeneFelder(mit bindung: QuellenBindung?) -> [AbgabeFeld] {
+        felder.filter { feld in
+            if feld.typ == "kurs_id" {
+                return bindung?.kursId == nil
+            }
+            let wert = bindung?.felder?[feld.typ] ?? ""
+            return wert.isEmpty
+        }
+    }
+
+    /// Braucht dieser Ort gar kein Feld, weil die Quelle ihn mitbringt?
+    var brauchtKeineEingabe: Bool { offeneFelder(mit: nil).isEmpty }
+
+    /// Platzhalter einer bestimmten Quell-Kennung.
+    func platzhalter(_ typ: String) -> String? {
+        felder.first { $0.typ == typ }?.platzhalter
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        abgabe = try c.decode(String.self, forKey: .abgabe)
+        label = try c.decode(String.self, forKey: .label)
+        symbol = (try c.decodeIfPresent(String.self, forKey: .symbol)) ?? "tray.and.arrow.up.fill"
+        farbe = (try c.decodeIfPresent(String.self, forKey: .farbe)) ?? "blue"
+        quelle = try c.decode(String.self, forKey: .quelle)
+        reihenfolge = (try c.decodeIfPresent(Int.self, forKey: .reihenfolge)) ?? 0
+        dateitypen = (try c.decodeIfPresent([String].self, forKey: .dateitypen)) ?? []
+        felder = (try c.decodeIfPresent([AbgabeFeld].self, forKey: .felder)) ?? []
+        fehler = try c.decodeIfPresent(String.self, forKey: .fehler)
+    }
+}
+
+/// Ein Eingabefeld eines Abgabe-Plugins – dieselbe Form wie bei den Quellen.
+struct AbgabeFeld: Codable, Equatable, Identifiable {
+    let typ: String
+    let platzhalter: String?
+
+    var id: String { typ }
+    var titel: String {
+        switch typ {
+        case "kurs_id": return "Kurs-ID"
+        case "url": return "Adresse"
+        case "pfad": return "Pfad"
+        case "ziel": return "Ziel"
+        default: return typ
+        }
+    }
+}
+
+enum Abgabeorte {
+    /// Fester Stand für den Fall, dass run.py nicht antwortet. Deckt ILIAS ab –
+    /// heute der einzige Ort.
+    static let offline: [AbgabeortEintrag] = [
+        AbgabeortEintrag(abgabe: "ilias", label: "ILIAS",
+                         symbol: "tray.and.arrow.up.fill", farbe: "blue",
+                         quelle: "ilias", reihenfolge: 0, dateitypen: [".pdf"],
+                         fehler: nil),
+    ]
+
+    static func eintrag(_ abgabe: String, in liste: [AbgabeortEintrag]) -> AbgabeortEintrag? {
+        liste.first { $0.abgabe == abgabe }
+    }
+
+    /// Der Abgabe-Ort, der zu einer Quelle passt – oder nil.
+    ///
+    /// Bewusst nach `quelle` gesucht und nicht nach einem gespeicherten
+    /// `abgabe`-Feld: die Bindung merkt sich nur, *dass* über diese Quelle
+    /// abgegeben wird; welches Plugin daraus wird, entscheidet die Registry.
+    /// Sonst zeigte die Oberfläche nach dem Entfernen des ILIAS-Plugins einen
+    /// Abgabe-Ort, den es nicht mehr gibt.
+    static func fuerQuelle(_ quelle: String, in liste: [AbgabeortEintrag]) -> AbgabeortEintrag? {
+        liste.first { $0.passtZu(quelle: quelle) && $0.fehler == nil }
+    }
+}
+
+// MARK: - Dateitypen
+
+/// Die Endungen nach Typ aus `run.py dateitypen --json`.
+///
+/// Die Liste kommt aus Python, damit beide Seiten dieselbe führen. Würde Swift
+/// sie selbst bauen, wiche sie beim nächsten `filetypes.py`-Update still ab –
+/// und die Oberfläche würde Endungen anbieten, die der Sync nicht erkennt.
+struct DateitypAntwort: Codable {
+    let typen: [DateitypGruppe]
+    /// Was ohne jede Auswahl geladen würde.
+    let standard: [String]
+
+    struct DateitypGruppe: Codable, Identifiable, Equatable {
+        let typ: String
+        let endungen: [String]
+        var id: String { typ }
+    }
+}

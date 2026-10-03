@@ -4,6 +4,9 @@ import AppKit
 struct IliasAbgabePanel: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
+    /// Springt zu den Karten unter „Regeln & Sync" – der Abgabe-Ort wird
+    /// dort eingerichtet, nicht hier.
+    var onKonfigurieren: (() -> Void)?
 
     @State private var abgabeDaten: IliasCourseAbgabeResponse?
     @State private var istAmLaden = false
@@ -17,7 +20,38 @@ struct IliasAbgabePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // Ohne Abgabe-Ort gibt es nichts hochzuladen. Dann stehen hier
+            // keine Werkzeuge, keine Liste und keine Fristen: alles, was
+            // sichtbar bliebe, würde über einen Kurs sprechen, den es nicht
+            // gibt. Stattdessen eine einzige Aussage und ein Weg zum Einrichten.
+            if model.hatAbgabeZiel(fuer: fach) {
+                abgabeInhalt
+            } else {
+                leererZustand
+            }
+        }
+        .task(id: fach.id) {
+            guard model.hatAbgabeZiel(fuer: fach) else { return }
+            initialisiereUndPruefeCache()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .abgabenCacheAktualisiert)) { _ in
+            if let neu = model.gecachteIliasAbgaben(fuer: fach, gruppeId: ausgewaehlteGruppe?.refId) {
+                self.abgabeDaten = neu
+            }
+        }
+    }
+
+    /// Alles, was nur sinnvoll ist, wenn tatsächlich abgegeben wird.
+    private var abgabeInhalt: some View {
+        VStack(alignment: .leading, spacing: 14) {
             headerBereich
+
+            // Wohin abgegeben wird – als Angabe, nicht als Schalter. Die
+            // Upload-Liste darunter ist genau eine Liste, kein Filter, deshalb
+            // darf hier auch nichts ausgewählt werden. Das Einrichten steht in
+            // den Karten unter „Regeln & Sync".
+            FachAnbindungsStatus(fach: fach, onKonfigurieren: onKonfigurieren)
+                .padding(.horizontal, 2)
 
             if let daten = abgabeDaten {
                 gruppenAuswahlLeiste(daten: daten)
@@ -39,14 +73,44 @@ struct IliasAbgabePanel: View {
                 logBereich
             }
         }
-        .task(id: fach.id) {
-            initialisiereUndPruefeCache()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .abgabenCacheAktualisiert)) { _ in
-            if let neu = model.gecachteIliasAbgaben(fuer: fach, gruppeId: ausgewaehlteGruppe?.refId) {
-                self.abgabeDaten = neu
+    }
+
+    /// Leerer Reiter: kein Abgabe-Ort gewählt, also auch nichts zu tun.
+    ///
+    /// Der Knopf führt direkt in den Dialog, nicht erst auf den anderen
+    /// Reiter – wer ihn hier anklickt, will ihn hier einstellen.
+    private var leererZustand: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "tray.and.arrow.up")
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(.tertiary)
+
+            Text("Kein Abgabe-Ort gewählt")
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+
+            Text("In diesem Fach wird nicht abgegeben. Ohne Abgabe-Ort gibt es\n"
+                 + "hier nichts hochzuladen und keine Fristen zu sehen.")
+                .font(.system(size: 11, design: .rounded))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            // Ein Knopf, der den Weg zeigt – kein eigener Dialog. Der Abgabe-Ort
+            // wird in den Karten unter „Regeln & Sync" gewählt, und dort sind
+            // alle Möglichkeiten auf einmal sichtbar. Ein zweiter Ort, an dem
+            // man denselben Abgabe-Ort einstellen kann, wäre genau die
+            // Doppelung, die vorher zwei ILIAS-Einträge erzeugt hat.
+            Button {
+                onKonfigurieren?()
+            } label: {
+                Label("Abgabe-Ort einrichten …", systemImage: "arrow.triangle.turn.up.right.circle")
+                    .font(.system(size: 12, design: .rounded))
             }
+            .controlSize(.small)
+            .disabled(onKonfigurieren == nil)
+            .padding(.top, 2)
         }
+        .frame(maxWidth: .infinity, minHeight: 220)
+        .liquidGlassCard(cornerRadius: 14, padding: 18)
     }
 
     // MARK: - Header Bereich

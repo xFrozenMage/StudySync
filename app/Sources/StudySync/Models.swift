@@ -1,5 +1,165 @@
 import Foundation
 
+/// Eine Quelle, die an ein Fach gebunden ist.
+///
+/// Der Anker ist `kennung`, nicht `quelle`: dieselbe Plattform kann zweimal an
+/// einem Fach hängen (zwei ILIAS-Kurse, ein ILIAS-Kurs und ein Nextcloud-Share)
+/// – nur die Bindung unterscheidet sie.
+struct QuellenBindung: Identifiable, Codable, Equatable {
+    let kennung: String
+    let quelle: String
+    var kursId: Int?
+    var link: String?
+    var felder: [String: String]?
+    /// Diese Bindung ist der Abgabe-Ort des Fachs.
+    var abgabe: Bool
+    /// Endungs-Auswahl und Stichwort-Ausschluss **dieser** Quelle.
+    ///
+    /// `endungen: nil` heißt „keine Auswahl" – dann gilt exakt, was ohne die
+    /// Datei-Regeln galt. Das ist ein Unterschied zu `endungen: []`, das
+    /// „keine Dateien" bedeutet, und deshalb darf hier nichts erfunden werden.
+    var regeln: Dateiregeln
+
+    var id: String { kennung }
+
+    struct Dateiregeln: Codable, Equatable {
+        var endungen: [String]?
+        var ausschlussStichworte: [String]?
+
+        /// Leere Regeln: der Zustand ohne jede Auswahl.
+        static let standard = Dateiregeln(endungen: nil, ausschlussStichworte: nil)
+
+        var istLeer: Bool {
+            (endungen?.isEmpty ?? true) && (ausschlussStichworte?.isEmpty ?? true)
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case endungen
+            case ausschlussStichworte = "ausschluss_stichworte"
+        }
+
+        init(endungen: [String]?, ausschlussStichworte: [String]?) {
+            self.endungen = endungen
+            self.ausschlussStichworte = ausschlussStichworte
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            endungen = try c.decodeIfPresent([String].self, forKey: .endungen)
+            ausschlussStichworte = try c.decodeIfPresent([String].self,
+                                                        forKey: .ausschlussStichworte)
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kennung, quelle, link, felder, abgabe, regeln
+        case kursId = "kurs_id"
+    }
+
+    /// config.json schreibt "id", `fach quellen --json` liefert "kennung" –
+    /// beides meint dasselbe. Als eigener Schlüsseltyp statt in `CodingKeys`:
+    /// dort würde die Codable-Synthese einen passenden Eintrag verlangen und
+    /// `encode` damit brechen.
+    fileprivate struct FremderSchluessel: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(_ wert: String) { stringValue = wert }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+
+        /// Liest das "id" einer Bindung – als Zahl oder als Zeichenkette.
+        static func fremdeId(in decoder: Decoder) -> String? {
+            guard let c = try? decoder.container(keyedBy: FremderSchluessel.self),
+                  let wert = (try? c.decodeIfPresent(String.self, forKey: FremderSchluessel("id")))
+                    ?? nil else { return nil }
+            return wert
+        }
+    }
+
+    init(kennung: String, quelle: String, kursId: Int? = nil, link: String? = nil,
+         felder: [String: String]? = nil, abgabe: Bool = false,
+         regeln: Dateiregeln = .standard) {
+        self.kennung = kennung
+        self.quelle = quelle
+        self.kursId = kursId
+        self.link = link
+        self.felder = felder
+        self.abgabe = abgabe
+        self.regeln = regeln
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        quelle = try c.decode(String.self, forKey: .quelle)
+        var kennung = try c.decodeIfPresent(String.self, forKey: .kennung)
+        if kennung == nil {
+            kennung = FremderSchluessel.fremdeId(in: decoder)
+        }
+        self.kennung = kennung ?? ""
+        kursId = try c.decodeIfPresent(Int.self, forKey: .kursId)
+        link = try c.decodeIfPresent(String.self, forKey: .link)
+        felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
+        abgabe = (try c.decodeIfPresent(Bool.self, forKey: .abgabe)) ?? false
+        regeln = (try c.decodeIfPresent(Dateiregeln.self, forKey: .regeln)) ?? .standard
+    }
+}
+
+/// Ein unabhängiger Ort, an dem ein Fach abgegeben wird.
+///
+/// Anders als `QuellenBindung` lädt er keine Dateien. Damit kann etwa ein
+/// Daphne-Kurs seine Materialien dort laden und seine Lösungen auf ILIAS
+/// abgeben. Neue Abgabe-Plugins liefern ihre Metadaten wie Quellen aus dem
+/// Backend; diese Struktur hält nur die konkrete Verbindung eines Faches.
+struct AbgabeBindung: Identifiable, Codable, Equatable {
+    let kennung: String
+    let abgabe: String
+    var kursId: Int?
+    var link: String?
+    var felder: [String: String]?
+    var aktiv: Bool
+    /// Kennung der Quellen-Bindung, über die abgegeben wird.
+    ///
+    /// Das ist die *Identität* des Abgabe-Ortes: `ilias:0` ist immer „in den
+    /// ILIAS-Kurs der Quelle 0". Ohne dieses Feld wäre ein zweites ILIAS nicht
+    /// von demselben zu unterscheiden, und jede neue Wahl hätte eine weitere
+    /// Zeile in der Schnellauswahl erzeugt.
+    var quelleBindung: String?
+
+    var id: String { kennung }
+
+    /// Entspricht dem Schlüssel, den das Backend berechnet.
+    var moeglichkeit: String {
+        quelleBindung.map { "\(abgabe):\($0)" } ?? abgabe
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kennung, abgabe, link, felder, aktiv
+        case kursId = "kurs_id"
+        case quelleBindung = "quelle_bindung"
+    }
+
+    init(kennung: String, abgabe: String, kursId: Int? = nil, link: String? = nil,
+         felder: [String: String]? = nil, aktiv: Bool = false,
+         quelleBindung: String? = nil) {
+        self.kennung = kennung; self.abgabe = abgabe; self.kursId = kursId
+        self.link = link; self.felder = felder; self.aktiv = aktiv
+        self.quelleBindung = quelleBindung
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        abgabe = try c.decode(String.self, forKey: .abgabe)
+        kennung = (try c.decodeIfPresent(String.self, forKey: .kennung))
+            ?? (try? decoder.container(keyedBy: QuellenBindung.FremderSchluessel.self)
+                .decodeIfPresent(String.self, forKey: .init("id"))) ?? ""
+        kursId = try c.decodeIfPresent(Int.self, forKey: .kursId)
+        link = try c.decodeIfPresent(String.self, forKey: .link)
+        felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
+        aktiv = (try c.decodeIfPresent(Bool.self, forKey: .aktiv)) ?? false
+        quelleBindung = try c.decodeIfPresent(String.self, forKey: .quelleBindung)
+    }
+}
+
 struct Fach: Identifiable, Codable, Equatable {
     let id: Int
     var name: String
@@ -14,6 +174,12 @@ struct Fach: Identifiable, Codable, Equatable {
     var extraktion: Extraktion?
     /// Quellenspezifische Zusatzfelder (siehe QUELLE["felder"] in iliascore/quellen/).
     var felder: [String: String]?
+    /// Die Quellen-Bindungen. Leeres Array = noch nicht migriert, dann gilt
+    /// die alte Einzel-Quelle aus `quelle` (siehe `bindungen`).
+    var quellen: [QuellenBindung]?
+    /// Upload-Ziele, unabhängig von den Download-Quellen.
+    var abgaben: [AbgabeBindung]?
+    var abgabeAus: Bool
 
     /// Ein selbst benannter Zielordner: Dateien, deren Name oder deren
     /// Fachordner eines der Stichworte enthält, landen direkt darin –
@@ -74,11 +240,27 @@ struct Fach: Identifiable, Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, quelle, link, pfad, plan, regeln, ziel, extraktion, felder
+        case quellen, abgaben
+        case abgabeAus = "abgabe_aus"
     }
+
+    /// Vorgaben für ein Fach, dessen `regeln`/`ziel` in der Datei fehlen.
+    /// Wortgleich zu `DEFAULT_REGELN` und `DEFAULT_ZIEL` in
+    /// `iliascore/config.py` – die App rechnet die Ordnernamen an zwei
+    /// Stellen aus, und ein stiller Unterschied hieße, dass Dateien im
+    /// Backend in „Uebungen" landen und in der App in „Uebungen" fehlen.
+    static let defaultRegeln = Regeln(
+        folie: ["folie", "slide", "skript", "vorlesung", "kapitel"],
+        uebung: ["uebung", "übung", "blatt", "aufgabe", "exercise"],
+        ausschluss: []
+    )
+    static let defaultZiel = ["uebung": "Uebungen", "folie": "Folien"]
 
     init(id: Int, name: String, quelle: String? = nil, link: String? = nil,
          pfad: String? = nil, plan: [String: [String]], regeln: Regeln,
-         ziel: [String: String], extraktion: Extraktion?, felder: [String: String]? = nil) {
+         ziel: [String: String], extraktion: Extraktion?, felder: [String: String]? = nil,
+         quellen: [QuellenBindung]? = nil, abgaben: [AbgabeBindung]? = nil,
+         abgabeAus: Bool = false) {
         self.id = id
         self.name = name
         self.quelle = quelle
@@ -89,6 +271,9 @@ struct Fach: Identifiable, Codable, Equatable {
         self.ziel = ziel
         self.extraktion = extraktion
         self.felder = felder
+        self.quellen = quellen
+        self.abgaben = abgaben
+        self.abgabeAus = abgabeAus
     }
 
     init(from decoder: Decoder) throws {
@@ -98,10 +283,33 @@ struct Fach: Identifiable, Codable, Equatable {
         quelle = try c.decodeIfPresent(String.self, forKey: .quelle)
         link = try c.decodeIfPresent(String.self, forKey: .link)
         pfad = try c.decodeIfPresent(String.self, forKey: .pfad)
-        regeln = try c.decode(Regeln.self, forKey: .regeln)
-        ziel = try c.decode([String: String].self, forKey: .ziel)
+        // `regeln` und `ziel` sind optional, mit denselben Vorgaben wie in
+        // `iliascore/config.py` (DEFAULT_REGELN / DEFAULT_ZIEL). Vorher stand
+        // hier ein `decode`, und ein einzelnes Fach ohne diese Felder – etwa
+        // eine von Hand angelegte oder noch nicht migrierte Datei – ließ die
+        // App mit „config.json ist beschädigt" starten und zeigte *keine*
+        // Fächer, obwohl der Rest der Datei in Ordnung war. Fehlende Regeln
+        // sind ein Detail dieses Faches, kein Fehler der ganzen Liste.
+        regeln = (try c.decodeIfPresent(Regeln.self, forKey: .regeln)) ?? Fach.defaultRegeln
+        ziel = (try c.decodeIfPresent([String: String].self, forKey: .ziel))
+            ?? Fach.defaultZiel
         extraktion = try c.decodeIfPresent(Extraktion.self, forKey: .extraktion)
         felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
+        quellen = try c.decodeIfPresent([QuellenBindung].self, forKey: .quellen)
+        abgaben = try c.decodeIfPresent([AbgabeBindung].self, forKey: .abgaben)
+        abgabeAus = (try c.decodeIfPresent(Bool.self, forKey: .abgabeAus)) ?? false
+        // Bindungen ohne eigene Kennung bekommen ihre Position – sonst hätten
+        // zwei von ihnen dieselbe leere ID, und die Oberfläche würde beim
+        // Speichern einequelle treffen statt einer bestimmten.
+        if let qs = quellen {
+            quellen = qs.enumerated().map { index, b in
+                b.kennung.isEmpty
+                    ? QuellenBindung(kennung: "\(index)", quelle: b.quelle,
+                                     kursId: b.kursId, link: b.link, felder: b.felder,
+                                     abgabe: b.abgabe, regeln: b.regeln)
+                    : b
+            }
+        }
         if let dict = try? c.decode([String: [String]].self, forKey: .plan) {
             plan = dict
         } else if let dict = try? c.decode([String: String].self, forKey: .plan) {
@@ -123,6 +331,65 @@ struct Fach: Identifiable, Codable, Equatable {
         try c.encode(ziel, forKey: .ziel)
         try c.encodeIfPresent(extraktion, forKey: .extraktion)
         try c.encodeIfPresent(felder, forKey: .felder)
+        try c.encodeIfPresent(quellen, forKey: .quellen)
+        try c.encodeIfPresent(abgaben, forKey: .abgaben)
+        if abgabeAus { try c.encode(true, forKey: .abgabeAus) }
+    }
+
+    // MARK: - Quellen-Bindungen
+
+    /// Die Bindungen des Fachs – aus der Liste, sonst aus dem alten Einzelstand.
+    ///
+    /// Die Synthese hier ist Absicht: die App soll ein Fach aus einer alten
+    /// `config.json` genauso anzeigen können wie ein neues, ohne erst eine
+    /// Migration abzuwarten. Die Kennung `"0"` stimmt mit der überein, die
+    /// `iliascore.config.quelle_bindung_id` für die erste Bindung vergibt.
+    var bindungen: [QuellenBindung] {
+        if let q = quellen, !q.isEmpty { return q }
+        return [QuellenBindung(
+            kennung: "0",
+            quelle: quelle ?? "ilias",
+            kursId: id,
+            link: link,
+            felder: felder,
+            abgabe: false
+        )]
+    }
+
+    /// Selbständige Abgabeorte; alte ILIAS-Fächer bekommen zur Anzeige einen
+    /// vorläufigen Ort, bis das Backend sie beim nächsten Zugriff migriert.
+    var abgabeBindungen: [AbgabeBindung] {
+        if let abgaben, !abgaben.isEmpty { return abgaben }
+        guard !abgabeAus, (quelle ?? "ilias") == "ilias" else { return [] }
+        return [AbgabeBindung(kennung: "0", abgabe: "ilias", kursId: id, aktiv: true)]
+    }
+
+    /// Der aktive Abgabeort – oder nil.
+    ///
+    /// `abgabeAus` hat Vorrang vor dem ersten Eintrag: „Kein Abgabe-Ort"
+    /// löscht nur das `aktiv`, die Bindung bleibt als Auswahl im Picker
+    /// stehen. Ohne diese Prüfung zeigte die Karte weiterhin ILIAS als
+    /// gewählt, obwohl der Nutzer gerade „keinen" gepickt hat – und mit ihr
+    /// bliebe die Fristen-Kachel auf der Übersicht stehen.
+    ///
+    /// Der Rückfall auf den ersten Eintrag gilt nur für alte Fächer ohne
+    /// `aktiv`-Markierung, bei denen das Backend den Ort noch implizit
+    /// annimmt, bis es beim nächsten Zugriff migriert.
+    var abgabeBindung: AbgabeBindung? {
+        guard !abgabeAus else { return nil }
+        guard let ziel = abgabeBindungen.first(where: { $0.aktiv })
+                ?? abgabeBindungen.first else { return nil }
+        // Ein quellengebundener Ort ohne seine Quelle ist tot: der Upload
+        // würde an einem Ziel hängen bleiben, zu dem es keine Anmeldung und
+        // keine Datei mehr gibt. Das Backend merkt das beim nächsten Zugriff
+        // per `abgabe_aus`; hier wird es sofort sichtbar, damit die Karte
+        // nicht einen Ort als gewählt anbietet, den es nicht gibt.
+        if let kennung = ziel.quelleBindung, bindung(kennung) == nil { return nil }
+        return ziel
+    }
+
+    func bindung(_ kennung: String) -> QuellenBindung? {
+        bindungen.first { $0.kennung == kennung }
     }
 }
 

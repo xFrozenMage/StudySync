@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// „Fach hinzufügen“ – der Dialog baut sich aus der Quellen-Registry.
 ///
@@ -18,8 +19,26 @@ struct FachHinzufuegenView: View {
     /// Nach „Hinzufügen“ bei Kurslisten-Quellen: Name ist vorbelegt, aber frei.
     @State private var bestaetigterKurs: Kurs?
     @State private var bestaetigterName: String = ""
+    /// Suchbegriff im Kurs-Dropdown. Die Kurse liegen bereits im Speicher
+    /// (`model.kurse`), deshalb wird hier nur gefiltert – kein Engine-Aufruf
+    /// und damit auch kein Warten auf die ILIAS.
+    @State private var kursSuche: String = ""
+    /// Selbst gewählter Zielordner. `nil` = Standard aus den Einstellungen.
+    @State private var gewaehlterPfad: String?
+    @State private var zeigeOrdnerPicker = false
 
     private var quellen: [QuellenEintrag] { model.quellen }
+
+/// Wie hoch der Dialog auf diesem Bildschirm werden darf.
+    ///
+    /// Feste 620 pt passen auf einen großen Bildschirm und schneiden auf einem
+    /// kleinen ab; der sichtbare Bereich minus etwas Luft ist in beiden Fällen
+    /// richtig. Der Boden ist die Untergrenze, unter der das Formular selbst
+    /// unbrauchbar wird.
+    private var hoeheImFenster: CGFloat {
+        let sichtbar = NSScreen.main?.visibleFrame.height ?? 900
+        return max(470, sichtbar - 140)
+    }
 
     private var quelle: QuellenEintrag? {
         quellen.first { $0.quelle == gewaehlteQuelle } ?? quellen.first
@@ -27,21 +46,63 @@ struct FachHinzufuegenView: View {
 
     private var kurse: [Kurs] { model.kurse.sorted { $0.name < $1.name } }
 
+    /// Die auf den Suchbegriff passenden Kurse.
+    ///
+    /// Groß-/Kleinschreibung und Umlaute sind egal, weil ILIAS-Kursnamen
+    /// maschinell sind („Technische Informatik | SoSe 26“) und der Nutzer
+    /// „informatik“ tippt. Die Liste ist bei mehreren hundert Kursen lang –
+    /// deshalb werden nur die ersten 60 gezeigt, sonst wäre das Dropdown
+    /// unbedienbar.
+    private var treffer: [Kurs] {
+        let suchbegriff = kursSuche
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let passend = suchbegriff.isEmpty
+            ? kurse
+            : kurse.filter {
+                $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive],
+                                locale: .current).contains(suchbegriff)
+            }
+        return Array(passend.prefix(60))
+    }
+
+    private var gewaehlterKursEintrag: Kurs? {
+        guard let id = gewaehlterKurs else { return nil }
+        return kurse.first { $0.id == id }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
             header
 
-            if !quellen.isEmpty {
-                quellenWahl
-                Divider().opacity(0.35)
-                formular
+            // Der mittlere Teil scrollt. Vor „Quellen und Abgabe-Ort“ stand hier
+            // eine feste Höhe, die genau für den alten Inhalt passte – mit einem
+            // Abschnitt mehr passte er nicht mehr, und der Knopf „Hinzufügen"
+            // war vom Bildschirm gerutscht. Scrollen löst das für jeden
+            // kommenden Abschnitt mit.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if !quellen.isEmpty {
+                        QuellenChipAuswahl(quellen: quellen, auswahl: $gewaehlteQuelle)
+                        Divider().opacity(0.35)
+                        formular
+                        Divider().opacity(0.35)
+                        speicherOrtWahl
+                    }
+                }
+                .padding(.vertical, 16)
             }
+            .scrollBounceBehavior(.basedOnSize)
 
             Divider().opacity(0.4)
             aktionsZeile
+                .padding(.top, 14)
         }
         .padding(20)
-        .frame(width: 540, height: 470)
+        // Höhe passt sich dem Inhalt an, aber nur bis zur Bildschirmhöhe –
+        // sonst würde der Dialog auf einem kleinen Bildschirm unten abgeschnitten.
+        .frame(width: 540, height: min(620, hoeheImFenster))
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             if gewaehlteQuelle.isEmpty {
                 gewaehlteQuelle = quellen.first?.quelle ?? ""
@@ -51,6 +112,15 @@ struct FachHinzufuegenView: View {
             // Werte gehören zur Quelle – nicht mitnehmen in die nächste.
             werte = [:]
             gewaehlterKurs = nil
+            kursSuche = ""
+        }
+        .fileImporter(isPresented: $zeigeOrdnerPicker,
+                      allowedContentTypes: [.folder],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                _ = url.startAccessingSecurityScopedResource()
+                gewaehlterPfad = url.path
+            }
         }
         .alert(bestaetigungsTitel, isPresented: zeigeBestaetigung) {
             TextField("Name", text: $bestaetigterName)
@@ -90,125 +160,92 @@ struct FachHinzufuegenView: View {
 
     /// Quellen als umbrechende Chips. Passt sich der Zahl der Quellen an –
     /// vier Quellen ergeben heute fast genau das bisherige Zwei-Zeilen-Layout.
-    private var quellenWahl: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("Quelle")
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
-            FlowLayout {
-                ForEach(quellen) { eintrag in
-                    quellenChip(eintrag)
-                }
-            }
-        }
-    }
-
-    private func quellenChip(_ eintrag: QuellenEintrag) -> some View {
-        let gewaehlt = eintrag.quelle == gewaehlteQuelle
-        return Button {
-            gewaehlteQuelle = eintrag.quelle
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: eintrag.symbol)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(eintrag.label)
-                    .font(.system(size: 12, weight: gewaehlt ? .semibold : .regular, design: .rounded))
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background {
-                Capsule().fill(gewaehlt
-                    ? Quellen.farbe(eintrag.farbe).opacity(0.18)
-                    : Color.primary.opacity(0.05))
-            }
-            .overlay {
-                Capsule().stroke(gewaehlt
-                    ? Quellen.farbe(eintrag.farbe).opacity(0.55)
-                    : Color.primary.opacity(0.08), lineWidth: 1)
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(eintrag.label)
-    }
+    /// Fester Höhenrahmen für den Formularteil.
+    ///
+    /// Der Rahmen ist Absicht, nicht Bequemlichkeit: ILIAS zeigt ein
+    /// Kurs-Dropdown, die anderen Quellen ein Link-Feld. Ohne festen Rahmen
+    /// wäre der Bereich unterschiedlich hoch und der ganze Dialog spränge beim
+    /// Wechsel der Quelle-Chips.
+    private static let formularHoehe: CGFloat = 232
 
     @ViewBuilder
     private var formular: some View {
         if let quelle {
             if quelle.hatKursliste {
-                kursListe(quelle)
+                KursAuswahl(kurse: kurse, auswahl: $gewaehlterKurs,
+                           suche: $kursSuche, hoehe: Self.formularHoehe)
             } else {
                 VStack(alignment: .leading, spacing: 11) {
                     ForEach(quelle.formularFelder) { feld in
-                        textFeld(quelle: quelle, feld: feld)
+                        QuellenFeld(titel: titelFuer(feld, quelle: quelle),
+                                    platzhalter: feld.platzhalter,
+                                    text: bindung(feld))
                     }
-                    hinweis(quelle)
+                    QuellenHinweis(quelle: quelle)
                 }
-                .frame(height: 230, alignment: .top)
+                .frame(height: Self.formularHoehe, alignment: .top)
             }
+        } else {
+            Color.clear.frame(height: Self.formularHoehe)
         }
     }
 
-    private func kursListe(_ quelle: QuellenEintrag) -> some View {
-        Group {
-            if kurse.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.secondary)
-                    Text("Noch keine Kursliste gespeichert.\nKlicke unten auf „Kurse aktualisieren“.")
-                        .font(.system(size: 13, design: .rounded))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: 230)
-            } else {
-                List(selection: $gewaehlterKurs) {
-                    ForEach(kurse) { kurs in
-                        HStack(spacing: 8) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.primary.opacity(0.06))
-                                    .frame(width: 22, height: 20)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                    )
-                                Image(systemName: "book.closed")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(kurs.name)
-                                .font(.system(size: 13, design: .rounded))
-                        }
-                        .tag(kurs.id)
-                        .padding(.vertical, 2)
-                    }
-                }
-                .frame(height: 230)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-        }
-    }
-
-    private func textFeld(quelle: QuellenEintrag, feld: QuellenEintrag.Feld) -> some View {
-        let bind = Binding(
+    /// Ein Formularfeld als Binding – der Wert liegt im Wörterbuch, damit ein
+    /// Quellenwechsel (`werte = [:]`) alle Felder auf einmal leert.
+    private func bindung(_ feld: QuellenEintrag.Feld) -> Binding<String> {
+        Binding(
             get: { werte[feld.typ.rawValue] ?? "" },
             set: { werte[feld.typ.rawValue] = $0 }
         )
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(titelFuer(feld, quelle: quelle))
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
-            TextField(feld.platzhalter ?? titelFuer(feld, quelle: quelle), text: bind)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13, design: .rounded))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+    }
+
+    /// Zielordner-Wahl, bewusst unterhalb des Formulars und damit an
+    /// derselben Stelle für **alle** Quellentypen: Wer den Chip wechselt,
+    /// soll nichts verschieben sehen. Für ILIAS sitzt sie unter dem
+    /// Kurs-Dropdown, bei den Link-Quellen mit Abstand unter dem
+    /// Link-Kasten – beides ist derselbe Block.
+    private var speicherOrtWahl: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Speicherort")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                Text(speicherortText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(gewaehlterPfad == nil ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(speicherortText)
+            }
+            Spacer(minLength: 8)
+            Button("Auswählen …") { zeigeOrdnerPicker = true }
+                .controlSize(.small)
+                .help("Eigenen Zielordner für dieses Fach wählen")
+            if gewaehlterPfad != nil {
+                Button("Standard") { gewaehlterPfad = nil }
+                    .controlSize(.small)
+                    .help("Zielordner aus den Einstellungen verwenden")
+            }
         }
+        .frame(height: 46, alignment: .top)
+    }
+
+    /// Der Ordner, den der Sync für dieses Fach anlegen würde.
+    ///
+    /// Anzeige ist Absicht: Aus „Schreibtisch“ wird „Schreibtisch/Mathe II“,
+    /// weil `course_dir` den Fachnamen immer noch anhängt. Den fertigen
+    /// Pfad zu zeigen wäre eine Zusage für einen Ordner, den es so nicht
+    /// gibt.
+    private var speicherortText: String {
+        let name = gewaehlterKursEintrag?.name
+            ?? (werte[QuellenEintrag.Feld.Typ.name.rawValue] ?? "")
+        let fach = Fach(id: 0, name: name.isEmpty ? "Fachname" : name,
+                        plan: [:],
+                        regeln: .init(folie: [], uebung: [], ausschluss: []),
+                        ziel: ["uebung": "Uebungen", "folie": "Folien"],
+                        extraktion: nil)
+        let ordner = fach.zielordner(pfad: gewaehlterPfad, standard: model.downloadDir)
+        return ordner.path
     }
 
     private func titelFuer(_ feld: QuellenEintrag.Feld, quelle: QuellenEintrag) -> String {
@@ -218,15 +255,6 @@ struct FachHinzufuegenView: View {
         case .kursliste: return "Kurs"
         case .passwort: return "Passwort"
         }
-    }
-
-    private func hinweis(_ quelle: QuellenEintrag) -> some View {
-        Text(quelle.brauchtAnmeldung
-             ? "Lädt automatisch herunter. Für die Anmeldung bei \(quelle.label) wird das Passwort aus den Einstellungen (→ Anmeldungen) verwendet."
-             : "Lädt automatisch herunter – kein Login nötig. Regeln, Abgabe-Erkennung & Sync funktionieren wie gewohnt.")
-            .font(.system(size: 11, design: .rounded))
-            .foregroundStyle(.secondary)
-            .padding(.top, 2)
     }
 
     private var aktionsZeile: some View {
@@ -283,12 +311,13 @@ struct FachHinzufuegenView: View {
         guard !name.isEmpty else { return }
         // Die Kurs-ID wird mitgegeben, weil run.py den Kurs sonst über den Namen
         // auflöst – und der Name ist jetzt ein frei gewählter.
-        model.addFach(quelle: quelle, name: name, link: nil, kursId: kurs.id)
+        model.addFach(quelle: quelle, name: name, link: nil, kursId: kurs.id,
+                      pfad: gewaehlterPfad)
+        dismiss()
         if vorlageAnwenden {
             model.runFach(["fach", "vorlage-anwenden", "--name", name])
         }
         aufraeumen()
-        dismiss()
     }
 
     private func aufraeumen() {
@@ -303,7 +332,8 @@ struct FachHinzufuegenView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let link = (werte[QuellenEintrag.Feld.Typ.link.rawValue] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        model.addFach(quelle: quelle, name: name, link: link.isEmpty ? nil : link)
+        model.addFach(quelle: quelle, name: name, link: link.isEmpty ? nil : link,
+                      pfad: gewaehlterPfad)
         if vorlageAnwenden {
             model.runFach(["fach", "vorlage-anwenden", "--name", name])
         }

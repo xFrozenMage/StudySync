@@ -416,7 +416,10 @@ struct FachDetailView: View {
 
     private var offeneAbgaben: [IliasAssignmentEntry] {
         _ = cacheUpdateTrigger
-        guard model.kannAbgabe(fuer: fach),
+        // Nur mit eingerichtetem Ort: ohne ihn gibt es nichts abzugeben, und
+        // der Cache liefert für eine ILIAS-Kurs-ID, die gar nicht diesem Fach
+        // gehört, Fremdes.
+        guard model.hatAbgabeZiel(fuer: fach),
               let daten = model.gecachteIliasAbgaben(fuer: fach) else { return [] }
         return daten.assignments.filter { $0.isOpen && !$0.isAbgegeben }
     }
@@ -753,6 +756,10 @@ struct FachDetailView: View {
 
             // Aktionen rechts: Suche, Überlauf-Menü, primäre Sync-Aktion
             HStack(spacing: 8) {
+                // Kein „Quellen"-Knopf neben dem Sync. Der Kopf gilt dem
+                // ganzen Fenster, der Knopf aber nur diesem Fach – solche
+                // Knöpunde wirken wie globale Aktionen und sind es nicht. Die
+                // Einrichtung liegt in den Karten unter „Regeln & Sync".
                 suchFeld
 
                 aktionsMenue
@@ -789,6 +796,15 @@ struct FachDetailView: View {
     /// gleiches Rezept wie die Gruppenauswahl in IliasAbgabePanel.
     private var aktionsMenue: some View {
         Menu {
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                    ausgewaehlterTab = .regeln
+                }
+            } label: {
+                Label("Quellen & Abgabe-Ort einrichten …", systemImage: "square.stack.3d.up")
+            }
+
+            Divider()
             Button {
                 model.oeffneImFinder(fach: fach)
             } label: {
@@ -931,8 +947,11 @@ struct FachDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 // 3 Liquid Glass Metric-Kacheln
                 HStack(spacing: 12) {
-                    // Kachel 1: Abgabe-Status
-                    if model.kannAbgabe(fuer: fach) {
+                    // Kachel 1: Abgabe-Status – nur wenn wirklich abgegeben
+                    // wird. Der Reiter existiert auch ohne Abgabe-Ort (dort
+                    // richtet man ihn ein), aber „Alle Blätter abgegeben ✓"
+                    // wäre dann eine Behauptung, die niemand belegen kann.
+                    if model.hatAbgabeZiel(fuer: fach) {
                         QuickMetricCard(
                             icon: "tray.and.arrow.up.fill",
                             iconColor: offeneAbgaben.isEmpty ? .green : .orange,
@@ -1027,6 +1046,31 @@ struct FachDetailView: View {
                     Divider()
                         .opacity(0.3)
 
+                    // Anbindung als Angabe, nicht als Bedienung: hier liest
+                    // man ab, woher es lädt und wohin abgegeben wird. Wer das
+                    // ändern will, geht in „Regeln & Sync" – dort stehen die
+                    // beiden Karten nebeneinander, mit ihrem eigenen Knopf.
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.stack.3d.up.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Text("Anbindung")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+
+                        FachAnbindungsStatus(fach: fach) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                ausgewaehlterTab = .regeln
+                            }
+                        }
+                    }
+
+                    Divider()
+                        .opacity(0.3)
+
                     HStack(spacing: 8) {
                         Image(systemName: "externaldrive.fill")
                             .font(.system(size: 12, weight: .semibold))
@@ -1105,7 +1149,9 @@ struct FachDetailView: View {
 
     private var abgabenTab: some View {
         ScrollView {
-            IliasAbgabePanel(fach: fach)
+            IliasAbgabePanel(fach: fach) {
+                ausgewaehlterTab = .regeln
+            }
                 .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1126,6 +1172,16 @@ struct FachDetailView: View {
     private var regelnTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                // 0. Material-Quellen (1:n) und Abgabe-Ort (1:1) – zwei
+                // getrennte Bausteine in zwei getrennten Karten, oben, weil
+                // alle Regeln darunter nur auf Material einwirken, das
+                // überhaupt erst heruntergeladen wird. Die Trennung ist nicht
+                // kosmetisch: die Materialien einer Vorlesung liegen oft auf
+                // ILIAS, abgegeben wird über SVN, Daphne, Jupyter oder per
+                // Mail an das Tutorat.
+                MaterialQuellenKarte(fach: fach)
+                AbgabeOrtKarte(fach: fach)
+
                 // 1. Sortier- und Erkennungsregeln (früher zwei separate Karten)
                 VStack(alignment: .leading, spacing: 12) {
                     KartenKopf(systemImage: "tray.full.fill",
