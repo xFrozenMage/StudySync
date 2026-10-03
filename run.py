@@ -31,8 +31,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from iliascore import filetypes, manifest, versions
-from iliascore.config import atomic_write_text
+from iliascore import downloadlimit, filetypes, manifest, versions
+from iliascore.config import atomic_write_text, ConfigUnlesbarFehler
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -64,9 +64,16 @@ LOGGED_IN_INDICATORS = [
 
 
 def load_config() -> dict:
-    if CONFIG_FILE.exists():
-        return json.loads(CONFIG_FILE.read_text())
-    return {"selected_courses": [], "download_dir": str(HERE / "downloads")}
+    """Eine Quelle fürs Lesen der Konfiguration.
+
+    Früher stand hier ein eigener, abweichender Leser. Zwei Leser für dieselbe
+    Datei sind zwei Wahrheiten: der eine verschluckte Lesefehler und ließ die
+    Migration eine leere Konfiguration zurückschreiben. Beides gehört in
+    `iliascore.config`, inklusive Sperre und Migration.
+    """
+    from iliascore.config import load_config as _load
+
+    return _load()
 
 
 def save_config(cfg: dict) -> None:
@@ -579,22 +586,20 @@ def get_pdf(opener, href: str) -> bytes | None:
     """GET-Request: liefert den Dateiinhalt (nur bei 200/206).
 
     Der Timeout gilt pro Socket-Operation; das globale Default-Timeout wird
-    bewusst nicht angefasst (Thread-Sicherheit)."""
+    bewusst nicht angefasst (Thread-Sicherheit).
+
+    Über :data:`~iliascore.downloadlimit.MAX_DOWNLOAD_BYTES` große Dateien
+    werden abgebrochen: Ist die Größe aus dem `Content-Length` bekannt, wird
+    nicht einmal angefangen, sonst endet der Abbruch beim Lesen. Beides wirft
+    :class:`~iliascore.downloadlimit.ZuGrossError` – kein Netzwerkfehler, aber
+    auch keine Datei.
+    """
     req = urllib.request.Request(href)
     try:
         with opener.open(req, timeout=120) as resp:
-            total = int(resp.headers.get("Content-Length") or -1)
-            chunks = []
-            got = 0
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                got += len(chunk)
-                if total >= 0 and got >= total:
-                    break
-            return b"".join(chunks)
+            return downloadlimit.lies_mit_grenze(resp)
+    except downloadlimit.ZuGrossError:
+        raise
     except Exception:
         return None
 
@@ -737,7 +742,24 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             print(f"  [überspringen] Mediendatei{hinweis}: {cname}", flush=True)
             return True
 
-        body = get_pdf(opener, href)
+        # Größengrenze, bevor überhaupt übertragen wird: Ein Semester-ZIP über
+        # 15 MB wird nicht geladen und nicht entpackt. Steht die Größe nicht im
+        # HEAD-Antwort, entscheidet derselbe Grenzwert weiter unten beim Lesen.
+        gross = _content_length(meta)
+        if downloadlimit.ist_zu_gross(gross):
+            print(f"  [überspringen] zu groß "
+                  f"({gross / (1024 * 1024):.0f} MB, Grenze "
+                  f"{downloadlimit.grenze() / (1024 * 1024):.0f} MB): "
+                  f"{cname}", flush=True)
+            return True
+
+        try:
+            body = get_pdf(opener, href)
+        except downloadlimit.ZuGrossError:
+            print(f"  [überspringen] zu groß "
+                  f"(Grenze {downloadlimit.grenze() / (1024 * 1024):.0f} MB, "
+                  f"Größe unbekannt): {cname}", flush=True)
+            return True
         if body is None:
             print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
             return True
@@ -797,7 +819,8 @@ def wait_for_container_items(page, timeout: float = 3.0) -> None:
 
 
 def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int,
-                            sorter=None, folder_context: str = ""):
+                            sorter=None, folder_context: str = "",
+                            fach_regeln: dict | None = None):
     if url in visited:
         return
     visited.add(url)
@@ -840,6 +863,15 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         if e["kind"] != "file":
             continue
         name = e["name"]
+        # Datei-Regeln der Quelle (Endungsauswahl, Stichwort-Ausschluss) – vor
+        # dem Transfer, sonst spart der Filter nichts als Rechenzeit. Der
+        # Ordner-Kontext zählt mit: "Loesungen/Blatt03.pdf" soll auch dann
+        # rausfliegen, wenn nur der Ordnername das Stichwort trägt.
+        grund = filetypes.datei_ueberspringen(
+            f"{folder_context}/{name}", fach_regeln)
+        if grund:
+            print(f"  [überspringen] {name} ({grund})")
+            continue
         if sorter is not None:
             dest = sorter.final_dest(folder_context, name)
         else:
@@ -891,7 +923,8 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
             sub_ctx = ""
         sub_dir.mkdir(parents=True, exist_ok=True)
         sub_url = resolve_folder_url(e["href"])
-        download_item_recursive(page, sub_url, sub_dir, visited, depth + 1, sorter, sub_ctx)
+        download_item_recursive(page, sub_url, sub_dir, visited, depth + 1, sorter,
+                                sub_ctx, fach_regeln)
 
 
 def cmd_login(pw):
@@ -969,6 +1002,7 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
     download_item_recursive(
         page, course["url"], sorter.cdir, visited=set(), depth=0,
         sorter=sorter, folder_context="",
+        fach_regeln=fach.get("dateiregeln") or None,
     )
 
     # Opportunistischer Abgabe-Scan während des regulären Syncs:
@@ -1018,6 +1052,154 @@ def _quellen_label(quelle: str) -> str:
         return quelle
 
 
+def _abgabe_orte_raeumen(cfgmod, cfg, nach_quelle) -> tuple[bool, list[str]]:
+    """Bringt gespeicherte Abgabe-Orte auf die neue Form: Herkunft ergänzen,
+    Duplikate zusammenfalten.
+
+    Zwei Fälle, beide aus der Zeit vor den Abgabe-Möglichkeiten:
+
+    * Ein Abgabe-Ort ohne `quelle_bindung`. Er lässt sich über seine Kurs-ID der
+      Material-Quelle zuordnen – sonst findet die Oberfläche ihn nicht wieder,
+      weil sie nach dem Schlüssel sucht.
+    * Mehrfach derselbe Ort. Der Knopf „Hinzufügen" hat bei jedem Klick eine
+      neue Bindung angelegt, also steht bis zu dreimal derselbe Kurs dort.
+
+    Zusammengefaltet wird nur, was denselben Schlüssel hat, also wirklich
+    dasselbe meint. `aktiv` wandert auf den, der es trägt – der Upload darf
+    nicht still auf einen anderen zeigen.
+    """
+    geaendert = False
+    hinweise: list[str] = []
+    for f in cfg.get("fach", []):
+        if not isinstance(f, dict):
+            continue
+        ziele = cfgmod.fach_abgaben(f)
+        if not ziele:
+            continue
+
+        # 1. Herkunft aus der Kurs-ID erraten, wenn sie fehlt.
+        for z in ziele:
+            if z.get("quelle_bindung"):
+                continue
+            plattform = z.get("abgabe")
+            quelle = next((q for q, p in nach_quelle.items() if p == plattform), None)
+            quellen = [q for q in cfgmod.fach_quellen(f)
+                       if quelle and q.get("quelle") == quelle]
+            treffer = [q for q in quellen if q.get("kurs_id") == z.get("kurs_id")]
+            if len(treffer) == 1:
+                z["quelle_bindung"] = cfgmod.quelle_bindung_id(f, treffer[0])
+                geaendert = True
+            elif len(quellen) == 1 and not treffer:
+                # Der Abgabe-Ort zeigt auf einen Kurs, aus dem dieses Fach gar
+                # nichts lädt. Bei genau einer ILIAS-Quelle gibt es nur eine
+                # sinnvolle Deutung: es war der alte, vor der Trennung
+                #implicit gesetzte Ort. Ihn auf die Quelle zu ziehen ist
+                # dasselbe, was heute jeder neue Abgabe-Ort bekommt.
+                quelle_b = quellen[0]
+                z["quelle_bindung"] = cfgmod.quelle_bindung_id(f, quelle_b)
+                if z.get("kurs_id") != quelle_b.get("kurs_id"):
+                    z["kurs_id"] = quelle_b.get("kurs_id")
+                    hinweise.append(
+                        f"{f.get('name')}: Abgabe-Ort zeigte auf Kurs "
+                        f"{z.get('kurs_id')} – jetzt auf den ILIAS-Kurs der "
+                        f"Material-Quelle")
+                geaendert = True
+
+        # 2. Ziele, deren Quelle nicht (mehr) existiert, sind tot: Die Karte
+        #    zeigt nur, was aus vorhandenen Quellen entsteht, also ist dieser
+        #    Eintrag von keiner Seite mehr erreichbar. Er bleibt auch nicht
+        #    liegen, wenn eine Quelle später mal zufällig dieselbe Kennung
+        #    bekäme – sonst taucht ein Abgabe-Ort wieder auf, den der Nutzer
+        #    längst entfernt hat.
+        vorher = list(ziele)
+        ziele = [z for z in ziele
+                 if not z.get("quelle_bindung")
+                 or cfgmod.quelle_bindung_via_id(f, z["quelle_bindung"]) is not None]
+        if len(ziele) != len(vorher):
+            for z in vorher:
+                if z not in ziele:
+                    hinweise.append(f"{f.get('name')}: Abgabe-Ort ohne Quelle "
+                                    f"entfernt [{cfgmod.abgabe_moeglichkeit_key(f, z)}]")
+            geaendert = True
+
+        # 3. Doppelte Schlüssel zusammenfalten.
+        behalten: list[dict] = []
+        for z in ziele:
+            schluessel = cfgmod.abgabe_moeglichkeit_key(f, z)
+            vorhanden = next((b for b in behalten
+                              if cfgmod.abgabe_moeglichkeit_key(f, b) == schluessel), None)
+            if vorhanden is None:
+                behalten.append(z)
+                continue
+            if z.get("aktiv") and not vorhanden.get("aktiv"):
+                vorhanden.pop("aktiv", None)
+                z.pop("aktiv", None)
+                vorhanden.update({k: v for k, v in z.items() if k != "id"})
+                behalten[behalten.index(vorhanden)] = z
+            hinweise.append(f"{f.get('name')}: doppelter Abgabe-Ort "
+                            f"{z.get('abgabe')} [{schluessel}] entfernt")
+            geaendert = True
+        # Vergleich mit dem Stand von heute – nicht mit der Zwischenliste,
+        # sonst merkt sich das Aufraeumen sein eigenes Wegsortieren nicht.
+        if behalten != vorher:
+            f["abgaben"] = behalten
+        # Ein Abgabe-Ort, dessen Quelle fehlt, darf nicht als gewählt dastehen.
+        if cfgmod.abgabe_aus_pflegen(f):
+            hinweise.append(f"{f.get('name')}: gewählter Abgabe-Ort war verwaist "
+                            f"– jetzt kein Abgabe-Ort")
+            geaendert = True
+    return geaendert, hinweise
+
+
+def _abgabe_orte_vervollstaendigen(cfgmod, cfg) -> bool:
+    """Ergänzt für Altbestände einen selbständigen Abgabe-Ort.
+
+    Ein Fach aus der Zeit vor den mehreren Quellen hat nur eine – und die war
+    implizit der Abgabe-Ort. Ohne diese Markierung hätte es nach der Umstellung
+    zwar noch den Abgabe-Reiter, aber keinen Ort zum Hochladen: der Upload
+    scheitert erst, wenn der Nutztzt ihn wirklich braucht.
+
+    Nur wenn **keine** Bindung markiert ist – eine bewusst auf „kein Abgabe-Ort"
+    gestellte Auswahl bleibt bewusst. Genau das ist der Fall, in dem der
+    Nutzer die Markierung selbst entfernt hat; sie zu überschreiben hieße, die
+    Entscheidung rückgängig zu machen.
+    """
+    try:
+        from iliascore import abgaben
+        nach_quelle = {m.ABGABE.get("quelle"): m.ABGABE["abgabe"]
+                        for m in abgaben.plugins().values()}
+    except Exception:  # noqa: BLE001 - Registry kaputt: nichts erfinden
+        return False
+    aufgeraeumt, hinweise = _abgabe_orte_raeumen(cfgmod, cfg, nach_quelle)
+    for hinweis in hinweise:
+        print(f"     {hinweis}")
+    geaendert = aufgeraeumt
+    for f in cfg.get("fach", []):
+        if not isinstance(f, dict):
+            continue
+        if cfgmod.abgabe_aus(f):
+            # Ausdrückliche Entscheidung – die bleibt.
+            continue
+        if cfgmod.fach_abgaben(f):
+            continue
+        for q in cfgmod.fach_quellen(f):
+            plattform = nach_quelle.get(q.get("quelle"))
+            if plattform:
+                daten = {k: q[k] for k in ("kurs_id", "link", "felder") if k in q}
+                # Die Herkunft mitnotieren: sie ist die Identität des
+                # Abgabe-Ortes. Ohne sie wäre später nicht mehr
+                # unterscheidbar, ob ein zweiter ILIAS-Eintrag dazugekommen
+                # ist oder derselbe noch einmal eingetragen wurde.
+                daten["quelle_bindung"] = cfgmod.quelle_bindung_id(f, q)
+                cfgmod.add_abgabe_bindung(f, plattform, daten)
+                # Lesbarer Rückwärts-Kompatibilitätsmarker für ältere App- und
+                # CLI-Stände. Die aktive Wahrheit ist trotzdem `abgaben`.
+                q["abgabe"] = True
+                geaendert = True
+                break
+    return geaendert
+
+
 def _host_erreichbar(host: str, port: int = 443, timeout: float = 5.0) -> bool:
     """Kurzer TCP-Check, bevor der teure Playwright-Start probiert wird –
     spart Zeit/Akku bei fehlendem Internet (z.B. Aufwachen ohne WLAN)."""
@@ -1049,11 +1231,18 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
 
         # Quellenweise gruppieren – jede Quelle baut ihre Sitzung einmal auf und
         # meldet selbst, ob etwas schiefging. Reihenfolge = Registry-Reihenfolge.
-        nach_quelle: dict[str, list[dict]] = {}
-        for fach in faecher:
-            nach_quelle.setdefault(fach.get("quelle") or "ilias", []).append(fach)
-        for quelle in sorted(nach_quelle):
-            if quelle in quellen.plugins():
+        #
+        # Die Gruppierung macht iliascore.config, nicht dieser Ort: sie ist
+        # die einzige Stelle, die ein Fach in seine Quellen-Bindungen zerlegt,
+        # und sie gilt genauso für cmd_fach, cmd_abgabe und den Scheduler.
+        import iliascore.config as cfgmod
+        nach_quelle = cfgmod.gruppiere_nach_quelle(faecher)
+
+        # Fächer, deren Quelle kein Plugin mehr ist, dürfen nicht stillschweigend
+        # verschwinden – config.json wird nie mutiert (§4.4).
+        bekannte = quellen.plugins()
+        for quelle in list(nach_quelle):
+            if quelle in bekannte:
                 continue
             print(f"[fehler] Unbekannte Quelle {quelle!r} im Fach "
                   f"'{nach_quelle[quelle][0].get('name')}' – übersprungen. "
@@ -1255,6 +1444,27 @@ def _felder_aus_args(args) -> dict:
     return felder or None
 
 
+def _dateiregeln_aus_args(args) -> dict | None:
+    """--endungen / --ausschluss als Datei-Regeln; None, wenn keines benutzt wurde.
+
+    Nur was tatsächlich genannt wurde, kommt ins Dict. `--endungen ""` heißt
+    dagegen ausdrücklich "keine Dateien" und ist ein leeres Dict mit
+    gesetztem Schlüssel – das darf nicht als "unverändert" durchrutschen.
+    """
+    from iliascore.filetypes import normalisiere_endungen, normalisiere_stichworte
+
+    regeln: dict = {}
+    endungen = getattr(args, "endungen", None)
+    if endungen is not None:
+        regeln["endungen"] = normalisiere_endungen(
+            [e for e in str(endungen).split(",") if e.strip()])
+    ausschluss = getattr(args, "ausschluss_stichworte", None)
+    if ausschluss is not None:
+        regeln["ausschluss_stichworte"] = normalisiere_stichworte(
+            [w for w in str(ausschluss).split(",") if w.strip()])
+    return regeln or None
+
+
 def _loese_kurs_id(mod, angabe: str) -> int | None:
     """--kurs <ID|Name> -> Fach-ID über die Kursliste der Quelle."""
     text = str(angabe).strip()
@@ -1279,77 +1489,469 @@ def _loese_kurs_id(mod, angabe: str) -> int | None:
     return int(treffer[0]["id"])
 
 
+def _quelle_und_kurs(cfgmod, cfg, args):
+    """Quelle, Kurs-ID und Zusatzfelder aus den Aufruf-Argumenten bestimmen.
+
+    Gemeinsam für `fach add` (legt das Fach an) und `fach quelle-hinzu` (hängt
+    eine weitere Bindung an ein bestehendes Fach) – beide nehmen dieselben
+    Argumente, und eine Abweichung zwischen beiden umginge genau die Prüfung,
+    die einen Nextcloud-Link als "Website" verhindert.
+
+    None zurückgeben heißt: die Meldung ist schon gedruckt.
+    """
+    felder = _felder_aus_args(args)
+    quelle = args.quelle
+    if args.ohne_erkennung:
+        quelle = None
+
+    # --link: Quelle aus dem Link ableiten, wenn nicht explizit genannt.
+    # Eine explizit genannte Quelle muss den Link aber akzeptieren –
+    # sonst speichert man z. B. einen Nextcloud-Link als "Website".
+    if args.link:
+        erkannt = quellen.erkenn_quelle(args.link)
+        if quelle is None or args.quelle == "auto":
+            if erkannt is None:
+                print("[!] Dieser Link wird von keiner Quelle unterstützt. "
+                      "Bekannte Quellen: "
+                      + ", ".join(m.QUELLE["label"] for m in quellen.plugins().values()))
+                return None
+            quelle = erkannt.QUELLE["quelle"]
+        elif erkannt is not None and erkannt.QUELLE["quelle"] != quelle:
+            print(f"[!] Der Link gehört zu {erkannt.QUELLE['label']}, "
+                  f"nicht zu {_quellen_label(quelle)}.")
+            return None
+    elif quelle is None:
+        # Kein Link: dann braucht die Quelle eine Kurs-ID (--id oder --kurs).
+        quelle = "ilias"
+    elif not args.id and args.kurs is None:
+        print(f"[!] {_quellen_label(quelle)} braucht einen Link (--link) "
+              "oder eine Kurs-ID (--id/--kurs).")
+        return None
+
+    try:
+        mod = quellen.plugin(quelle)
+    except KeyError as e:
+        print(f"[fehler] {e}")
+        return None
+
+    # Kurse-ID aus --kurs (Name oder ID) auflösen, wenn die Quelle eine
+    # Kursliste hat; sonst die numerische ID direkt übernehmen.
+    fach_id = args.id
+    if args.kurs is not None:
+        fach_id = _loese_kurs_id(mod, args.kurs)
+        if fach_id is None:
+            return None
+    elif fach_id is None and args.link:
+        fach_id = cfgmod.link_id(args.link, name=args.name)
+
+    if fach_id is None:
+        print("[!] Für diese Quelle wird eine Kurs-ID benötigt (--id oder --kurs).")
+        return None
+    return {"quelle": quelle, "fach_id": fach_id, "felder": felder, "mod": mod}
+
+
+def _bindungen_uebersicht(cfgmod, f) -> list[dict]:
+    """Die Quellen-Bindungen eines Fachs als JSON-Serialisierbares.
+
+    Der Anker ist `kennung`, nicht der Quellenname: dieselbe Quelle kann
+    mehrfach am Fach hängen, und die Oberfläche muss die Chips trotzdem
+    einzeln ansprechen können.
+    """
+    ausgabe = []
+    for q in cfgmod.fach_quellen(f):
+        eintrag = dict(q)
+        eintrag["kennung"] = cfgmod.quelle_bindung_id(f, q)
+        eintrag["regeln"] = cfgmod.bindungs_regeln(q)
+        eintrag.pop("id", None)
+        ausgabe.append(eintrag)
+    return ausgabe
+
+
 def cmd_fach(args):
     """Fächer verwalten (neues Schema v2 in iliascore.config)."""
     import iliascore.config as cfgmod
     import iliascore.organize as org
 
     cfg = cfgmod.load_config()
+    # Beim ersten Zugriff nach der Umstellung: ein Fach, das vorher nur eine
+    # Quelle hatte, bekommt sie als Abgabe-Ort – sonst wäre sein Abgabe-Reiter
+    # vorhanden, aber ohne Funktion.
+    if _abgabe_orte_vervollstaendigen(cfgmod, cfg):
+        cfgmod.save_config(cfg)
 
     if args.fach_cmd == "add":
-        felder = _felder_aus_args(args)
-
         if not args.name:
             print("[!] Bitte --name angeben.")
             return
 
-        quelle = args.quelle
-        if args.ohne_erkennung:
-            quelle = None
-
-        # --link: Quelle aus dem Link ableiten, wenn nicht explizit genannt.
-        # Eine explizit genannte Quelle muss den Link aber akzeptieren –
-        # sonst speichert man z. B. einen Nextcloud-Link als "Website".
-        if args.link:
-            erkannt = quellen.erkenn_quelle(args.link)
-            if quelle is None or args.quelle == "auto":
-                if erkannt is None:
-                    print("[!] Dieser Link wird von keiner Quelle unterstützt. "
-                          "Bekannte Quellen: "
-                          + ", ".join(m.QUELLE["label"] for m in quellen.plugins().values()))
-                    return
-                quelle = erkannt.QUELLE["quelle"]
-            elif erkannt is not None and erkannt.QUELLE["quelle"] != quelle:
-                print(f"[!] Der Link gehört zu {erkannt.QUELLE['label']}, "
-                      f"nicht zu {_quellen_label(quelle)}.")
-                return
-        elif quelle is None:
-            # Kein Link: dann braucht die Quelle eine Kurs-ID (--id oder --kurs).
-            quelle = "ilias"
-        elif not args.id and args.kurs is None:
-            print(f"[!] {_quellen_label(quelle)} braucht einen Link (--link) "
-                  "oder eine Kurs-ID (--id/--kurs).")
+        teile = _quelle_und_kurs(cfgmod, cfg, args)
+        if teile is None:
             return
-
-        try:
-            mod = quellen.plugin(quelle)
-        except KeyError as e:
-            print(f"[fehler] {e}")
-            return
-
-        # Kurse-ID aus --kurs (Name oder ID) auflösen, wenn die Quelle eine
-        # Kursliste hat; sonst die numerische ID direkt übernehmen.
-        fach_id = args.id
-        if args.kurs is not None:
-            fach_id = _loese_kurs_id(mod, args.kurs)
-            if fach_id is None:
-                return
-        elif fach_id is None and args.link:
-            fach_id = cfgmod.link_id(args.link, name=args.name)
-
-        if fach_id is None:
-            print("[!] Für diese Quelle wird eine Kurs-ID benötigt (--id oder --kurs).")
-            return
+        quelle, felder, mod = teile["quelle"], teile["felder"], teile["mod"]
 
         fach, created = cfgmod.add_fach(
-            cfg, fach_id, args.name, quelle=quelle,
-            link=args.link, felder=felder)
+            cfg, teile["fach_id"], args.name, quelle=quelle,
+            link=args.link, felder=felder,
+            pfad=getattr(args, "pfad", None))
         cfgmod.save_config(cfg)
         verb = "hinzugefügt" if created else "aktualisiert"
         print(f"[ok] Fach {verb}: {fach['name']}  [{fach['id']}] ({mod.QUELLE['label']})")
         if fach.get("link"):
             print(f"     Link: {fach['link']}")
+        if fach.get("pfad"):
+            print(f"     Ziel: {fach['pfad']}")
         print("     Regeln:", cfgmod.regeln_text(fach))
+
+    elif args.fach_cmd == "quellen":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        bindungen = _bindungen_uebersicht(cfgmod, f)
+        if getattr(args, "json", False):
+            print(json.dumps({"id": f["id"], "name": f["name"],
+                              "quellen": bindungen}, ensure_ascii=False, indent=2))
+            return
+        print(f"Quellen von {f['name']} [{f['id']}]:")
+        if not bindungen:
+            print("  (keine)")
+        for b in bindungen:
+            kennung = b["kennung"]
+            label = _quellen_label(b["quelle"])
+            ziel = b.get("kurs_id") or b.get("link") or ""
+            marke = "  <- Abgabe" if b.get("abgabe") else ""
+            print(f"  [{kennung}] {label}{marke}  {ziel}")
+            if b.get("regeln"):
+                print(f"        Regeln: {json.dumps(b['regeln'], ensure_ascii=False)}")
+
+    elif args.fach_cmd == "quelle-hinzu":
+        """Hängt eine weitere Quelle an ein bestehendes Fach.
+
+        Bewusst getrennt von `fach add`: dort ist die Kurs-ID die Identität des
+        Fachs, hier die des Quellen-Bindings.
+
+        **Einzige Ausnahme: ILIAS.** Ein Fach hat genau einen ILIAS-Kurs, weil
+        dorthin auch abgegeben wird. Deshalb wird ein erneut genannter ILIAS-Kurs
+        nicht angehängt, sondern in die vorhandene Bindung geschrieben – ein
+        neuer Kurs ersetzt damit den alten, statt daneben zu stehen.
+        """
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        args.name = f["name"]
+        # `_quelle_und_kurs` liest die Kurs-ID aus --id; hier gehört die ID der
+        # *neuen Quelle*, das Fach ist über args.name bereits bestimmt.
+        args.id = getattr(args, "kurs_id", None)
+        teile = _quelle_und_kurs(cfgmod, cfg, args)
+        if teile is None:
+            return
+        daten = {"kurs_id": teile["fach_id"]}
+        if args.link:
+            daten["link"] = args.link
+        if teile["felder"]:
+            daten["felder"] = teile["felder"]
+        regeln = _dateiregeln_aus_args(args)
+        if regeln:
+            daten["regeln"] = regeln
+        if getattr(args, "abgabe", False):
+            daten["abgabe"] = True
+        ilias_ersetzt = (teile["quelle"] == "ilias"
+                         and cfgmod.quelle_bindung(f, "ilias") is not None)
+        if ilias_ersetzt:
+            bindung = cfgmod.set_quelle_bindung(f, "ilias", daten)
+        else:
+            try:
+                bindung = cfgmod.add_quelle_bindung(f, teile["quelle"], daten)
+            except ValueError as exc:
+                print(f"[!] {exc}")
+                return
+        # Wechselt der ILIAS-Quellkurs, muss der Abgabe-Ort mitwechseln –
+        # sonst zeigt er auf einen Kurs, aus dem nichts mehr geladen wird.
+        nachgezogen = cfgmod.gleiche_ilias_abgabe_aus_quelle(f)
+        if getattr(args, "abgabe", False):
+            # Bewusst gewählt – eine frühere "kein Abgabe-Ort"-Entscheidung
+            # gilt damit als überholt.
+            cfgmod.set_abgabe_aus(f, False)
+        cfgmod.save_config(cfg)
+        kennung = cfgmod.quelle_bindung_id(f, bindung)
+        if ilias_ersetzt:
+            print(f"[ok] ILIAS-Kurs aktualisiert: {teile['mod'].QUELLE['label']} "
+                  f"[{kennung}] an {f['name']}")
+        else:
+            print(f"[ok] Quelle hinzugefügt: {teile['mod'].QUELLE['label']} "
+                  f"[{kennung}] an {f['name']}")
+        if nachgezogen:
+            print("     Abgabe-Ort folgt dem neuen ILIAS-Kurs.")
+        if daten["kurs_id"] == f.get("id"):
+            print("[i] Diese Kurs-ID ist schon als eigene Quelle am Fach – "
+                  "beide Bindungen liefern dieselben Dateien.")
+
+    elif args.fach_cmd == "quelle-weg":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        if not args.bindung:
+            print("[!] Bitte --bindung <kennung> angeben.")
+            return
+        ziel = cfgmod.quelle_bindung_via_id(f, args.bindung)
+        if ziel is None:
+            print(f"[!] Keine Quelle mit Kennung {args.bindung!r} an diesem Fach.")
+            return
+        rest = [q for q in cfgmod.fach_quellen(f) if q is not ziel]
+        if not rest:
+            print("[!] Das ist die letzte Quelle des Fachs – ein Fach ohne "
+                  "Quelle kann nicht syncen. Lösche stattdessen das Fach.")
+            return
+        f["quellen"] = rest
+        # Ging der Abgabe-Ort an dieser Quelle weg, muss das Fach auf
+        # „kein Abgabe-Ort" springen – sonst zeigt der Abgabe-Reiter weiter auf
+        # ein Ziel, zu dem es keine Quelle mehr gibt.
+        if cfgmod.abgabe_aus_pflegen(f):
+            print("[i] Abgabe-Ort entfernt – das Fach hat jetzt keinen "
+                  "Abgabe-Ort mehr.")
+        cfgmod.save_config(cfg)
+        print(f"[ok] Quelle entfernt: {_quellen_label(ziel.get('quelle'))} "
+              f"[{args.bindung}] aus {f['name']}")
+
+    elif args.fach_cmd == "quellen-ordnen":
+        """Ändert die Reihenfolge der Bindungen, ohne sie anzufassen.
+
+        Die Kennungen werden gegen die vorhandenen geprüft und müssen vollständig
+        sein: eine Teilmenge würde Quellen verschwinden lassen, ein stiller
+        Datenverlust durch einen Tippfehler in der Oberfläche.
+        """
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        vorhanden = cfgmod.fach_quellen(f)
+        gewuenscht = [x.strip() for x in args.reihenfolge.split(",") if x.strip()]
+        bekannt = []
+        for k in gewuenscht:
+            if cfgmod.quelle_bindung_via_id(f, k) is None:
+                print(f"[!] Unbekannte Kennung {k!r}. Vorhanden: "
+                      f"{', '.join(cfgmod.quelle_bindung_id(f, q) for q in vorhanden)}")
+                return
+            bekannt.append(k)
+        # Doppelte Kennungen würden eine Quelle verdoppeln.
+        if len(set(bekannt)) != len(bekannt):
+            print("[!] Jede Kennung darf nur einmal vorkommen.")
+            return
+        if sorted(bekannt) != sorted(cfgmod.quelle_bindung_id(f, q) for q in vorhanden):
+            print("[!] Die Liste muss jede Kennung des Fachs genau einmal "
+                  "enthalten – es wurde nichts geändert.")
+            return
+        # Nach Objekt suchen statt in die gefilterte Liste indexieren: bei
+        # altem config.json liefert fach_quellen eine Liste, die nicht dieselben
+        # Objekte enthält, die in f["quellen"] stehen.
+        nach_id = {cfgmod.quelle_bindung_id(f, q): q for q in vorhanden}
+        f["quellen"] = [nach_id[k] for k in bekannt]
+        cfgmod.save_config(cfg)
+        beschriftung = ", ".join(_quellen_label(q.get("quelle")) + f" [{k}]"
+                                 for k, q in zip(bekannt, f["quellen"]))
+        print(f"[ok] Reihenfolge von {f['name']}: {beschriftung}")
+
+    elif args.fach_cmd == "abgaben":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        ziele = []
+        for z in cfgmod.fach_abgaben(f):
+            eintrag = dict(z)
+            eintrag["kennung"] = cfgmod.abgabe_bindung_id(f, z)
+            eintrag["aktiv"] = z is cfgmod.abgabe_bindung(f)
+            ziele.append(eintrag)
+        if getattr(args, "json", False):
+            print(json.dumps({"id": f["id"], "name": f["name"], "abgaben": ziele},
+                             ensure_ascii=False, indent=2))
+            return
+        print(f"Abgabe-Orte von {f['name']} [{f['id']}]:")
+        for z in ziele:
+            marke = "  <- aktiv" if z["aktiv"] else ""
+            print(f"  [{z['kennung']}] {z['abgabe']}{marke}  "
+                  f"{z.get('kurs_id') or z.get('link') or ''}")
+
+    elif args.fach_cmd == "abgabe-hinzu":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        from iliascore import abgaben
+        try:
+            mod = abgaben.plugin(args.plattform)
+        except KeyError as exc:
+            print(f"[!] {exc}")
+            return
+        quelle_bindung = getattr(args, "quelle_bindung", None)
+        if quelle_bindung is not None:
+            # Nur eine Quelle desselben Fachs darf den Abgabe-Ort tragen –
+            # sonst hinge die Zuordnung in der Luft.
+            if cfgmod.quelle_bindung_via_id(f, quelle_bindung) is None:
+                print(f"[!] Keine Quelle mit Kennung {quelle_bindung!r} an diesem Fach.")
+                return
+        if args.plattform == "ilias":
+            # Bei ILIAS wird nicht nach einem Kurs gefragt: es ist immer der
+            # aus der Material-Quelle. Ein Aufruf ohne solche Quelle wird
+            # abgelehnt, statt still einen zweiten Kurs zu erfinden.
+            if cfgmod.kurs_id_aus_ilias_quelle(f) is None:
+                print("[!] Für einen ILIAS-Abgabe-Ort braucht das Fach eine "
+                      "ILIAS-Material-Quelle: In ILIAS wird immer in den Kurs "
+                      "abgegeben, aus dem die Dateien kommen "
+                      "(\"run.py fach quelle-hinzu --quelle ilias --kurs-id …\").")
+                return
+            if quelle_bindung is None:
+                # Ohne ausdrückliche Kennung ist die ILIAS-Quelle gemeint –
+                # es gibt genau eine. Wird hier nichts abgeleitet, legt derselbe
+                # Aufruf zweimal zwei Zeilen an: einmal an die Quelle gebunden,
+                # einmal frei. Genau das war die Schnellauswahl mit den
+                # doppelten Kursen.
+                ilias = [q for q in cfgmod.fach_quellen(f)
+                         if q.get("quelle") == "ilias"]
+                if len(ilias) == 1:
+                    quelle_bindung = cfgmod.quelle_bindung_id(f, ilias[0])
+        elif not any([getattr(args, "kurs_id", None), getattr(args, "link", None),
+                      getattr(args, "feld", None), quelle_bindung]):
+            # Ein Abgabe-Ort braucht eine Adresse. Die kann aus einer Quelle
+            # kommen, aus --feld kommen oder direkt – ohne eine davon wäre es
+            # ein Ziel, das niemand erreicht.
+            print("[!] Bitte --kurs-id, --link, --feld oder --quelle-binding "
+                  "für den Abgabe-Ort angeben.")
+            return
+        daten = {}
+        if args.kurs_id is not None:
+            daten["kurs_id"] = args.kurs_id
+        if args.link:
+            daten["link"] = args.link
+        # Zusatzfelder einer Plattform (SVN-URL, Jupyter-Pfad …). Sie kommen
+        # als "typ=wert"; die Oberfläche baut das aus den `felder` im
+        # ABGABE-Dict des Plugins, hier wird nichts erfunden.
+        extra = {}
+        for paar in (getattr(args, "feld", None) or []):
+            typ, _, wert = paar.partition("=")
+            if typ.strip():
+                extra[typ.strip()] = wert
+        if extra:
+            daten["felder"] = extra
+        if quelle_bindung is not None:
+            daten["quelle_bindung"] = quelle_bindung
+        ziel = cfgmod.add_abgabe_bindung(f, args.plattform, daten)
+        # Neu angelegte Orte werden nicht still aktiv, sobald bereits ein
+        # anderer gewählt ist. So bleibt ein Upload-Ziel stabil. `--aktiv`
+        # erzwingt die Wahl – das braucht die Oberfläche, wenn sie eine
+        # Möglichkeit auswählt, und genau diese Möglichkeit will aktiv sein.
+        if getattr(args, "aktiv", False) or len(cfgmod.fach_abgaben(f)) == 1:
+            for z in cfgmod.fach_abgaben(f):
+                z.pop("aktiv", None)
+            ziel["aktiv"] = True
+        cfgmod.set_abgabe_aus(f, False)
+        cfgmod.save_config(cfg)
+        print(f"[ok] Abgabe-Ort: {mod.ABGABE['label']} "
+              f"[{cfgmod.abgabe_bindung_id(f, ziel)}]")
+
+    elif args.fach_cmd == "abgabe-weg":
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        ziel = cfgmod.abgabe_bindung_via_id(f, args.bindung)
+        if ziel is None:
+            print(f"[!] Kein Abgabe-Ort mit Kennung {args.bindung!r}.")
+            return
+        ziele = [z for z in cfgmod.fach_abgaben(f) if z is not ziel]
+        if ziele and ziel.get("aktiv"):
+            ziele[0]["aktiv"] = True
+        f["abgaben"] = ziele
+        if cfgmod.abgabe_aus_pflegen(f) or not cfgmod.abgabe_bindung(f):
+            # War es der aktive Ort, gibt es jetzt eben keinen mehr. Das ist
+            # eine bewusste Entscheidung und wird als solche gemerkt – sonst
+            # griffe die nächste hinzugefügte Möglichkeit still wieder.
+            cfgmod.set_abgabe_aus(f, True)
+            print("[i] Das war der gewählte Abgabe-Ort – das Fach hat jetzt "
+                  "keinen.")
+        cfgmod.save_config(cfg)
+        print(f"[ok] Abgabe-Ort entfernt: [{args.bindung}]")
+
+    elif args.fach_cmd == "set-abgabe":
+        """Legt einen eigenständigen Abgabe-Ort als aktiv fest."""
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        if getattr(args, "keine", False):
+            for z in cfgmod.fach_abgaben(f):
+                z.pop("aktiv", None)
+            for q in cfgmod.fach_quellen(f):
+                q.pop("abgabe", None)
+            # Die Merkung unterscheidet „der Nutzer will hier nicht abgeben"
+            # von „noch nie eingestellt". Ohne sie würde die Vervollständigung
+            # beim nächsten Fach-Befehl wieder eine Markierung setzen.
+            cfgmod.set_abgabe_aus(f, True)
+            cfgmod.save_config(cfg)
+            print("[ok] Kein Abgabe-Ort gesetzt.")
+            return
+        if not args.bindung:
+            print("[!] Bitte --bindung <kennung> oder --keine angeben.")
+            return
+        ziel = cfgmod.abgabe_bindung_via_id(f, args.bindung)
+        # Übergang für die frühere CLI: ihre Kennungen meinten
+        # Quellen-Bindungen. Daraus wird einmalig ein eigener Abgabe-Ort.
+        if ziel is None:
+            alt = cfgmod.quelle_bindung_via_id(f, args.bindung)
+            if alt is not None:
+                from iliascore import abgaben as _abgaben
+                plugin = next((m.ABGABE["abgabe"] for m in _abgaben.plugins().values()
+                               if m.ABGABE.get("quelle") == alt.get("quelle")), None)
+                if plugin:
+                    daten = {k: alt[k] for k in ("kurs_id", "link", "felder") if k in alt}
+                    daten["quelle_bindung"] = cfgmod.quelle_bindung_id(f, alt)
+                    ziel = cfgmod.add_abgabe_bindung(f, plugin, daten)
+                else:
+                    print(f"[!] {_quellen_label(alt.get('quelle'))} kann nicht abgeben – "
+                          "es gibt dafür kein Abgabe-Plugin. (\"run.py abgabe orte\")")
+                    return
+        if ziel is None:
+            print(f"[!] Kein Abgabe-Ort mit Kennung {args.bindung!r} an diesem Fach.")
+            return
+        from iliascore import abgaben
+        probe = {**f, "abgaben": [dict(ziel, aktiv=True)]}
+        if abgaben.kann_abgeben(probe) is None:
+            print(f"[!] {ziel.get('abgabe')} kann nicht abgeben – "
+                  "es gibt dafür kein Abgabe-Plugin. (\"run.py abgabe orte\")")
+            return
+        for z in cfgmod.fach_abgaben(f):
+            if z is ziel:
+                z["aktiv"] = True
+            else:
+                z.pop("aktiv", None)
+        # Bestehende Konfigurationen behalten die alte Markierung als Spiegel
+        # für ältere Clients. Sie entscheidet nicht mehr über Uploads.
+        for q in cfgmod.fach_quellen(f):
+            if q.get("quelle") == (abgaben.kann_abgeben({"abgaben": [ziel]}).ABGABE.get("quelle")) \
+                    and q.get("kurs_id") == ziel.get("kurs_id"):
+                q["abgabe"] = True
+            else:
+                q.pop("abgabe", None)
+        cfgmod.set_abgabe_aus(f, False)
+        cfgmod.save_config(cfg)
+        print(f"[ok] Abgabe-Ort gesetzt: {ziel.get('abgabe')} "
+              f"[{args.bindung}]")
+
+    elif args.fach_cmd == "set-dateiregeln":
+        """Datei-Regeln einer Quellen-Bindung: Endungen und Stichwort-Ausschluss."""
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return
+        if not args.bindung:
+            print("[!] Bitte --bindung <kennung> angeben.")
+            return
+        ziel = cfgmod.quelle_bindung_via_id(f, args.bindung)
+        if ziel is None:
+            print(f"[!] Keine Quelle mit Kennung {args.bindung!r} an diesem Fach.")
+            return
+        regeln = _dateiregeln_aus_args(args)
+        if getattr(args, "standard", False):
+            ziel.pop("regeln", None)
+        elif regeln:
+            alt = cfgmod.bindungs_regeln(ziel)
+            alt.update(regeln)
+            ziel["regeln"] = alt
+        cfgmod.save_config(cfg)
+        print(f"[ok] Datei-Regeln gesetzt: {json.dumps(cfgmod.bindungs_regeln(ziel), ensure_ascii=False)}")
 
     elif args.fach_cmd == "list":
         faecher = cfg.get("fach", [])
@@ -2163,9 +2765,177 @@ def cmd_altklausuren(args):
             sys.exit(1)
 
 
+def cmd_abgabe_orte(args) -> int:
+    """Verfügbare Abgabe-Plattformen auflisten – der Blick für die Auswahl im
+    Abgabe-Reiter. Fehlerhafte Plugins werden nicht versteckt: `--fehler` zeigt
+    genau die, die beim Laden gescheitert sind."""
+    from iliascore import abgaben
+
+    if args.fehler:
+        kaputt = abgaben.fehler()
+        if args.json:
+            print(json.dumps(kaputt, ensure_ascii=False, indent=2))
+            return 1 if kaputt else 0
+        if not kaputt:
+            print("[ok] Alle Abgabe-Plugins erfüllen den Vertrag.")
+            return 0
+        for name, grund in kaputt.items():
+            print(f"[fehler] {name}: {grund}")
+        return 1
+
+    meta = abgaben.metadaten()
+    if args.json:
+        print(json.dumps(meta, ensure_ascii=False, indent=2))
+        return 0
+    if not meta:
+        print("[i] Keine Abgabe-Plattform gefunden.")
+        return 0
+    for eintrag in meta:
+        endungen = ", ".join(eintrag.get("dateitypen") or []) or "(alle)"
+        print(f"- [{eintrag['abgabe']}] {eintrag['label']}  Sitzung von '{eintrag['quelle']}'"
+              f"  Endungen: {endungen}")
+        if eintrag.get("fehler"):
+            print(f"    [fehler] {eintrag['fehler']}")
+    return 0
+
+
+def _abgabe_plugin(kennung: str | None):
+    """Registry-Modul für eine Abgabe-Plattform; None = ILIAS-Direktpfad."""
+    if not kennung:
+        return None
+    from iliascore import abgaben
+    try:
+        return abgaben.plugin(kennung)
+    except KeyError as e:
+        print(f"[fehler] {e}", file=sys.stderr)
+        raise SystemExit(1) from e
+
+
+def _browser_seite(args):
+    """Kontext/Seite mit Anmeldung – yield-taugend, schließt beides sauber."""
+    pw = sync_playwright()
+    browser, context, page = ensure_logged_in(
+        pw, auto_login=args.auto_login,
+        no_browser_fallback=getattr(args, "no_browser", False),
+    )
+    return pw, browser, context, page
+
+
+def _einheiten_aus_cache(mod, kurs_id: int, gruppe, max_age: float):
+    """Zwischenspeicher des Plugins, falls es einen hat – sonst None.
+
+    Bewusst optional: ein Plattform-Plugin ist nicht verpflichtet, einen Cache
+    zu führen. Fehlt er, wird live geladen, statt still `[]` zu melden.
+    """
+    leser = getattr(mod, "aus_cache", None)
+    if not callable(leser):
+        return None
+    try:
+        return leser(kurs_id, gruppe=gruppe, max_age_seconds=max_age)
+    except TypeError:
+        return leser(kurs_id)
+
+
+def _cmd_abgabe_ueber_plugin(args, mod) -> int:
+    """`abgabe list` / `abgabe upload` über die Registry statt über ILIAS."""
+    from iliascore import abgabe
+
+    adapter = mod.Abgabe()
+    kurs_id = int(args.course)
+
+    try:
+        if args.abgabe_cmd == "list":
+            max_age = getattr(args, "max_age", None) or 12 * 3600
+            einheiten = None
+            if not getattr(args, "refresh", False):
+                einheiten = _einheiten_aus_cache(mod, kurs_id, args.group, max_age)
+            if not einheiten:
+                pw, browser, context, page = _browser_seite(args)
+                try:
+                    einheiten = adapter.einheiten(page, kurs_id, args.group)
+                finally:
+                    context.close()
+                    browser.close()
+            daten = [e.to_dict() for e in (einheiten or [])]
+            if args.json:
+                print(json.dumps(daten, ensure_ascii=False, indent=2))
+                return 0
+            if not daten:
+                print("[i] Keine Übungseinheiten gefunden.")
+                return 0
+            for e in daten:
+                woche = f"Woche {e['week']:02d}" if e.get("week") else "        "
+                frist = e.get("deadline_str") or "keine Frist"
+                offen = "[Offen]" if e.get("is_open") else "[Frist abgelaufen]"
+                print(f"  - {woche} | {e['titel']:<25} | {frist:<25} | {offen}")
+            return 0
+
+        # upload: die Einheit erst suchen, dann die Datei schicken. Die Wahl
+        # über Wochenzahl ODER Titel ist bewusst die des Adapters – die
+        # Plattform kennt ihre Eigenheiten besser als die Kommandozeile.
+        max_age = 12 * 3600
+        einheiten = _einheiten_aus_cache(mod, kurs_id, args.group, max_age) or []
+        pw, browser, context, page = _browser_seite(args)
+        try:
+            if not einheiten:
+                einheiten = adapter.einheiten(page, kurs_id, args.group)
+            ziel = _einheit_suche(einheiten, args.week)
+            ergebnis = adapter.hochladen(
+                page, kurs_id, ziel, args.file, gruppe=args.group,
+                dry_run=args.dry_run, on_log=print,
+            )
+        finally:
+            context.close()
+            browser.close()
+        if args.json:
+            print(json.dumps(ergebnis.to_dict(), ensure_ascii=False, indent=2))
+            return 0
+        print(f"[{'dry-run' if ergebnis.dry_run() else 'ok'}] {ergebnis.meldung}")
+        if ergebnis.ziel:
+            print(f"       -> {ergebnis.ziel}")
+        if ergebnis.screenshot:
+            print(f"       Screenshot: {ergebnis.screenshot}")
+        return 0
+    except abgabe.AbgabeFehler as e:
+        print(f"[!] {e}", file=sys.stderr)
+        return 1
+    except SystemExit:
+        raise
+    except Exception as e:  # noqa: BLE001
+        print(f"[fehler] {e}", file=sys.stderr)
+        return 1
+
+
+def _einheit_suche(einheiten, wunsch):
+    """Die Einheit zu einer Wochenzahl ODER einem Titel – wie ILIAS es nennt."""
+    for e in einheiten:
+        if str(e.week) == str(wunsch):
+            return e
+    for e in einheiten:
+        if str(e.titel).strip().lower() == str(wunsch).strip().lower():
+            return e
+    # Kein Treffer: der Adapter darf selbst noch einmal mit dem Rohwert
+    # suchen – er kennt die Titel, die ILIAS im Web anzeigt.
+    return wunsch
+
+
 def cmd_abgabe(args):
-    """ILIAS Übungsblatt-Abgabe (Upload, Listen, Trockenlauf & Deep-Links)."""
+    """Übungsblatt-Abgabe (Upload, Listen, Trockenlauf & Deep-Links).
+
+    Ohne `--plattform` läuft der alte ILIAS-Direktpfad: die App liest seit
+    Jahren genau dessen JSON-Format. Mit `--plattform` geht derselbe Befehl
+    über die Registry und liefert die neutralen Objekte aus `iliascore/abgabe.py`
+    – das ist der Weg, auf dem eine zweite Plattform ohne weitere Änderung
+    hier auftaucht.
+    """
     from iliascore import ilias_abgabe
+
+    if args.abgabe_cmd == "orte":
+        return cmd_abgabe_orte(args)
+
+    plattform = _abgabe_plugin(getattr(args, "plattform", None))
+    if plattform is not None:
+        return _cmd_abgabe_ueber_plugin(args, plattform)
 
     # 1. Schneller Cache-Check: Falls bereits gecached und kein --refresh angefordert
     if args.abgabe_cmd == "list" and not getattr(args, "refresh", False):
@@ -2329,8 +3099,23 @@ def main():
                        help="Fortschritt als NDJSON-Zeilen auf stdout (je Zeile ein Objekt mit 'event'). "
                             "Statt der Textausgabe – gedacht für die App-Oberfläche.")
 
-    sp_abg = sub.add_parser("abgabe", help="Übungsblatt-Abgabe auf ILIAS (Listen, Upload, Trockenlauf)")
+    sp_abg = sub.add_parser("abgabe", help="Übungsblatt-Abgabe (Listen, Upload, Trockenlauf)")
     abgsub = sp_abg.add_subparsers(dest="abgabe_cmd", required=True)
+
+    # Registry: welche Plattformen es überhaupt gibt. Das ist der Blick, den die
+    # App braucht, um im Abgabe-Reiter überhaupt eine Auswahl anzubieten.
+    p_orte = abgsub.add_parser("orte", help="Verfügbare Abgabe-Plattformen (Plugins) auflisten")
+    p_orte.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+    p_orte.add_argument("--fehler", action="store_true",
+                        help="Nur die Plugins, die den Vertrag verletzen")
+
+    # Die Endungsauswahl braucht die App für die Regeln-Oberfläche. Sie kommt
+    # aus Python, damit beide Seiten dieselbe Liste führen – eine zweite Liste
+    # in Swift würde beim nächsten Update still abweichen.
+    p_dty = sub.add_parser("dateitypen",
+                           help="Dateiendungen nach Typ für die Auswahl in den Regeln")
+    p_dty.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+
     p_abg_list = abgsub.add_parser("list", help="Abgaben und Gruppen eines Kurses auflisten")
     p_abg_list.add_argument("--course", "-c", required=True, help="Kurs-ID (z. B. 4165011)")
     p_abg_list.add_argument("--group", "-g", help="Optionale Tutoratsgruppen-ID oder Name")
@@ -2339,6 +3124,8 @@ def main():
     p_abg_list.add_argument("--auto-login", action="store_true", help="Auto-Login via stdin")
     p_abg_list.add_argument("--no-browser", action="store_true", help="Kein sichtbares Fenster")
     p_abg_list.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+    p_abg_list.add_argument("--plattform", default=None,
+                            help="Abgabe-Plugin (z. B. ilias). Ohne Angabe: ILIAS-Direktpfad")
 
     p_abg_up = abgsub.add_parser("upload", help="Übungsblatt-PDF auf ILIAS hochladen oder Trockenlauf ausführen")
     p_abg_up.add_argument("--course", "-c", required=True, help="Kurs-ID (z. B. 4165011)")
@@ -2349,6 +3136,8 @@ def main():
     p_abg_up.add_argument("--auto-login", action="store_true", help="Auto-Login via stdin")
     p_abg_up.add_argument("--no-browser", action="store_true", help="Kein sichtbares Fenster")
     p_abg_up.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+    p_abg_up.add_argument("--plattform", default=None,
+                          help="Abgabe-Plugin (z. B. ilias). Ohne Angabe: ILIAS-Direktpfad")
 
     sp_fach = sub.add_parser("fach", help="Fächer verwalten (neues Schema)")
     fsub = sp_fach.add_subparsers(dest="fach_cmd", required=True)
@@ -2364,7 +3153,92 @@ def main():
     p_add.add_argument("--link", help="Link zur Website mit PDFs (DaphneTF, Nextcloud-Share oder allgemeine Seite)")
     p_add.add_argument("--feld", action="append", metavar="KEY=WERT",
                        help="Zusatzfeld der Quelle (mehrfach), z. B. --feld semester=ws2526")
+    p_add.add_argument("--pfad",
+                       help="Eigener Zielordner; leer = Standard (downloads/<Fachname>). "
+                            "Beim Anlegen wird nichts verschoben – der Ordner entsteht erst beim Sync.")
     fsub.add_parser("list", help="Fächer anzeigen")
+
+    # --- Quellen- und Abgabe-Bindungen eines Faches ---
+    p_fq = fsub.add_parser("quellen", help="Quellen-Bindungen eines Fachs anzeigen")
+    p_fq.add_argument("--id", type=int, help="Fach per ID")
+    p_fq.add_argument("--name", help="Fach per Name")
+    p_fq.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+
+    p_fqh = fsub.add_parser("quelle-hinzu",
+                            help="Weitere Quelle an ein Fach hängen (auch dieselbe zweimal)")
+    p_fqh.add_argument("--id", type=int, help="Fach per ID")
+    p_fqh.add_argument("--name", help="Fach per Name")
+    p_fqh.add_argument("--quelle", default="auto",
+                       help="Quelle; 'auto' erkennt sie am Link, sonst die Kennung aus 'run.py quellen'")
+    p_fqh.add_argument("--ohne-erkennung", action="store_true",
+                       help="Nicht am Link raten, sondern --quelle erzwingen")
+    p_fqh.add_argument("--kurs-id", dest="kurs_id", type=int,
+                       help="Kurs-ID der neuen Quelle (bei Quellen ohne Kursliste)")
+    p_fqh.add_argument("--kurs", help="Kurs der neuen Quelle über die Kursliste auflösen")
+    p_fqh.add_argument("--link", help="Link der neuen Quelle")
+    p_fqh.add_argument("--feld", action="append", metavar="KEY=WERT",
+                       help="Zusatzfeld der Quelle (mehrfach)")
+    p_fqh.add_argument("--endungen", help="Dateiendungen dieser Quelle (kommagetrennt, z. B. .pdf,.png)")
+    p_fqh.add_argument("--ausschluss-stichworte",
+                       help="Nie herunterladen, wenn der Pfad diese Wörter enthält (kommagetrennt)")
+
+    p_fqw = fsub.add_parser("quelle-weg", help="Quelle von einem Fach entfernen")
+    p_fqw.add_argument("--id", type=int, help="Fach per ID")
+    p_fqw.add_argument("--name", help="Fach per Name")
+    p_fqw.add_argument("--bindung", required=True, help="Kennung der Bindung (siehe 'fach quellen')")
+
+    # Die Reihenfolge der Bindungen ist die Abfrage-Reihenfolge des Syncs und
+    # entscheidet bei gleichen Dateinamen. Sie zu ändern darf die Bindungen nicht
+    # neu anlegen – deshalb eigener Befehl statt "entfernen und neu hinzufügen",
+    # das Endungen und Stichworte verschlüsselt.
+    p_fqo = fsub.add_parser("quellen-ordnen",
+                            help="Reihenfolge der Quellen eines Fachs ändern")
+    p_fqo.add_argument("--id", type=int, help="Fach per ID")
+    p_fqo.add_argument("--name", help="Fach per Name")
+    p_fqo.add_argument("--reihenfolge", required=True,
+                       help="Kennungen in der gewünschten Reihenfolge, "
+                            "kommagetrennt (z. B. 2,0,1)")
+
+    p_fa = fsub.add_parser("abgaben", help="Eigenständige Abgabe-Orte anzeigen")
+    p_fa.add_argument("--id", type=int, help="Fach per ID")
+    p_fa.add_argument("--name", help="Fach per Name")
+    p_fa.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+    p_fah = fsub.add_parser("abgabe-hinzu", help="Unabhängigen Abgabe-Ort hinzufügen")
+    p_fah.add_argument("--id", type=int, help="Fach per ID")
+    p_fah.add_argument("--name", help="Fach per Name")
+    p_fah.add_argument("--plattform", required=True, help="Abgabe-Plugin, z. B. ilias")
+    p_fah.add_argument("--kurs-id", type=int,
+                       help="Kurs-ID auf der Abgabe-Plattform. Bei ILIAS "
+                            "nicht nötig: es ist der ILIAS-Kurs der Material-Quelle.")
+    p_fah.add_argument("--link", help="Abgabe-Link für Plattformen ohne Kurs-ID")
+    p_fah.add_argument("--quelle-binding", dest="quelle_bindung",
+                       help="Kennung der Quellen-Bindung, über die abgegeben wird "
+                            "(siehe 'fach quellen'). Macht den Abgabe-Ort eindeutig.")
+    p_fah.add_argument("--feld", action="append", metavar="TYP=WERT",
+                       help="Zusatzfeld der Plattform, mehrfach möglich "
+                            "(z. B. --feld url=…)")
+    p_fah.add_argument("--aktiv", action="store_true",
+                       help="Diesen Abgabe-Ort als aktiven wählen (sonst nur eintragen)")
+    p_faw = fsub.add_parser("abgabe-weg", help="Abgabe-Ort entfernen")
+    p_faw.add_argument("--id", type=int, help="Fach per ID")
+    p_faw.add_argument("--name", help="Fach per Name")
+    p_faw.add_argument("--bindung", required=True, help="Kennung aus 'fach abgaben'")
+
+    p_fabg = fsub.add_parser("set-abgabe", help="Abgabe-Ort des Fachs setzen")
+    p_fabg.add_argument("--id", type=int, help="Fach per ID")
+    p_fabg.add_argument("--name", help="Fach per Name")
+    p_fabg.add_argument("--bindung", help="Kennung der Abgabe-Bindung (siehe 'fach abgaben')")
+    p_fabg.add_argument("--keine", action="store_true", help="Abgabe-Ort entfernen")
+
+    p_fdr = fsub.add_parser("set-dateiregeln",
+                            help="Datei-Regeln einer Quelle: Endungen und Stichwort-Ausschluss")
+    p_fdr.add_argument("--id", type=int, help="Fach per ID")
+    p_fdr.add_argument("--name", help="Fach per Name")
+    p_fdr.add_argument("--bindung", required=True, help="Kennung der Bindung (siehe 'fach quellen')")
+    p_fdr.add_argument("--endungen", help="Dateiendungen (kommagetrennt); leer = keine")
+    p_fdr.add_argument("--ausschluss-stichworte", help="Nie herunterladen (kommagetrennt)")
+    p_fdr.add_argument("--standard", action="store_true",
+                       help="Regeln entfernen: wieder exakt das Verhalten ohne Auswahl")
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
     p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")
     p_rm.add_argument("--name", help="Fach per Name entfernen")
@@ -2431,6 +3305,35 @@ def main():
     asub.add_parser("uninstall", help="LaunchAgent entfernen")
     args = ap.parse_args()
 
+    # Ein unlesbares config.json ist ein Fehler des Nutzerdatens, kein
+    # Programmfehler: eine Spur "ConfigUnlesbarFehler" mitten in der Ausgabe
+    # bröte jedes Skript, das auf stdout wartet. Der Aufrufer bekommt eine
+    # Meldung auf stderr und Exit-Code 2 – und vor allem wird nichts
+    # überschrieben.
+    try:
+        load_config()
+    except ConfigUnlesbarFehler as exc:
+        print(f"[!] {CONFIG_FILE.name} ist kein gültiges JSON ({exc}).", file=sys.stderr)
+        print(f"    Nichts wurde verändert. Sicherung: {CONFIG_FILE.with_suffix('.json.bak')}",
+              file=sys.stderr)
+        sys.exit(2)
+
+    if args.cmd == "dateitypen":
+        from iliascore import filetypes
+
+        if not getattr(args, "json", False):
+            for gruppe in filetypes.endungen_nach_typ():
+                print(f"{gruppe['typ']}: {', '.join(gruppe['endungen'])}")
+            return 0
+        print(json.dumps({
+            "typen": filetypes.endungen_nach_typ(),
+            # Was heute ohne Auswahl geladen würde. Die Oberfläche braucht das
+            # für den Ausgangszustand der Kontrollkästchen – und für den
+            # Hinweis, dass eine Auswahl nur gegenüber diesem Stand etwas ändert.
+            "standard": sorted(filetypes.SUPPORTED_EXTENSIONS),
+        }, ensure_ascii=False, indent=2))
+        return 0
+
     if args.cmd == "quellen":
         sys.exit(cmd_quellen(args))
         return
@@ -2448,7 +3351,7 @@ def main():
         return
 
     if args.cmd == "abgabe":
-        cmd_abgabe(args)
+        return cmd_abgabe(args)
         return
 
     if args.cmd == "autosync":

@@ -229,6 +229,8 @@ def sync_quelle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
         print(f"[fehler] Unbekannte Quelle {quelle!r} – Fächer übersprungen.")
         return False
 
+    faecher = [_mit_kurs_id(mod, f) for f in faecher]
+
     eigene = getattr(mod, "sync_alle", None)
     if callable(eigene):
         return bool(eigene(faecher, cfg, opts))
@@ -244,6 +246,22 @@ def sync_quelle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
             print(f"[fehler] {mod.QUELLE['label']}-Fach {fach.get('name')}: {e}")
             gescheitert = True
     return not gescheitert
+
+
+def _mit_kurs_id(mod: ModuleType, fach: dict) -> dict:
+    """Sorgt dafür, dass eine Kurslisten-Quelle ihre Kurs-ID in `id` findet.
+
+    Im Mehrquellen-Schema liegt die Kurs-ID an der Bindung, nicht am Fach.
+    Plugins lesen aber seit jeher `fach["id"]`. Nur Quellen mit einer
+    Kursliste brauchen sie; für die anderen wäre eine Zahl ohne Bedeutung.
+    """
+    if "kursliste" in mod.QUELLE.get("faehigkeiten", ()):
+        if fach.get("id") is None:
+            roh = fach.get("fach_id")
+            if str(roh or "").lstrip("-").isdigit():
+                fach = dict(fach)
+                fach["id"] = int(roh)
+    return fach
 
 
 __all__ = [

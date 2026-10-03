@@ -69,3 +69,59 @@ class MedienErkennungTest(unittest.TestCase):
     def test_leerer_content_type(self):
         self.assertFalse(filetypes.is_media_file("folien.pdf", ""))
         self.assertFalse(filetypes.is_media_file("", ""))
+
+
+# --- Vorgabe-Verhalten der Datei-Regeln -------------------------------
+#
+# Kernversprechen: wer nichts anklickt, bekommt exakt den Stand von vor den
+# Datei-Regeln. Medien gehören nicht dazu – sie waren vorher ausgeschlossen,
+# und ein Update, das sie von selbst mitnimmt, holt GB statt Übungsblätter.
+
+class TestDateiRegeln(unittest.TestCase):
+
+    def test_ohne_regeln_ist_alles_wie_vorher(self):
+        for name in ("Blatt03.pdf", "notebook.ipynb", "daten.csv", "main.py"):
+            self.assertIsNone(filetypes.datei_ueberspringen(name, {}))
+            self.assertIsNone(filetypes.datei_ueberspringen(name, None))
+
+    def test_medien_sind_ohne_auswahl_ausgeschlossen(self):
+        # Wichtig ist die Schichtung: der Ausschluss von Medien ist Sache der
+        # Quelle (is_supported_file / is_media_file), NICHT der Nutzer-Auswahl.
+        # Deshalb ist `datei_ueberspringen` ohne Regeln neutral.
+        for name in ("Loesung03.mp4", "vorlesung.MOV", "ton.mp3"):
+            self.assertFalse(filetypes.endung_erlaubt(name))
+            self.assertIsNone(filetypes.datei_ueberspringen(name, {}))
+
+    def test_auswahl_schaltet_medien_ein(self):
+        regeln = {"endungen": [".pdf", ".mp4"]}
+        self.assertIsNone(filetypes.datei_ueberspringen("Loesung03.mp4", regeln))
+        self.assertIsNone(filetypes.datei_ueberspringen("Blatt03.pdf", regeln))
+        self.assertIsNotNone(filetypes.datei_ueberspringen("ton.mp3", regeln))
+
+    def test_leere_auswahl_lässt_nichts_durch(self):
+        regeln = {"endungen": []}
+        self.assertIsNotNone(filetypes.datei_ueberspringen("Blatt03.pdf", regeln))
+
+    def test_leere_auszahl_ist_kein_verzeichnisfehler(self):
+        self.assertIsNone(filetypes.datei_ueberspringen("Blatt03.pdf",
+                                                        {"endungen": None}))
+
+    def test_stichwort_trifft_auch_den_ordnerpfad(self):
+        # Der Ordnername trägt die Information (ueberspringgrund reicht den
+        # relativen Pfad durch), deshalb zählt "Uebungsblaetter/Loesung03.pdf".
+        regeln = {"ausschluss_stichworte": ["loesung"]}
+        self.assertIsNotNone(
+            filetypes.datei_ueberspringen("Uebungsblaetter/Loesung03.pdf", regeln))
+        self.assertIsNone(filetypes.datei_ueberspringen("Uebungsblaetter/Blatt03.pdf",
+                                                          regeln))
+
+    def test_auswahl_sperrt_nicht_gewaehlte_endungen(self):
+        regeln = {"endungen": [".pdf"]}
+        self.assertIsNotNone(filetypes.datei_ueberspringen("scan.psb", regeln))
+        self.assertIsNone(filetypes.datei_ueberspringen("Blatt03.pdf", regeln))
+
+    def test_unbekannte_gewahlte_endung_ist_erlaubt(self):
+        """Wer .psb ankreuzt, meint es – eine stille Regel, die die Auswahl
+        verwirft, wäre schlimmer als eine unbekannte Endung."""
+        regeln = {"endungen": [".psb"]}
+        self.assertIsNone(filetypes.datei_ueberspringen("scan.psb", regeln))

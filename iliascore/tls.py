@@ -15,6 +15,8 @@ import time
 import urllib.error
 import urllib.request
 
+from . import downloadlimit
+
 
 def default_ssl_context() -> ssl.SSLContext:
     """SSL-Kontext mit gültigem CA-Bundle.
@@ -83,7 +85,8 @@ def _wartezeit(basis: float, versuch: int, e: Exception | None = None) -> float:
     return basis ** (versuch - 1)
 
 
-def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0):
+def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0,
+          max_bytes: int | None = None):
     """Öffnet req, liest die Antwort vollständig und liefert (status, body, headers).
 
     Wiederholt transiente Fehler (HTTP 408/429/500/502/503/504 sowie Netzwerk-/
@@ -92,11 +95,20 @@ def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0)
     vom Server gesendeter `Retry-After`-Hinweis beachtet. Dauerhafte Fehler
     (404, SSL, Auth, …) werden sofort weitergereicht. Adressiert damit die
     „instabil bei 503“-Fälle der Link-Fächer (weblink/htmlpage).
+
+    `max_bytes` begrenzt die Antwort: ist die Größe bekannt, wird nicht
+    angefangen, sonst beim Lesen abgebrochen. Eine zu große Datei ist kein
+    Netzwerkfehler, sondern ein `ZuGrossError` aus :mod:`iliascore.downloadlimit`
+    – ohne Wiederholung, denn ein zweiter Versuch würde nur wieder abbruch.
     """
     for versuch in range(1, versuche + 1):
         try:
             with urlopen(req, timeout=timeout) as resp:
-                return resp.status, resp.read(), dict(resp.headers)
+                if max_bytes is None:
+                    return resp.status, resp.read(), dict(resp.headers)
+                return (resp.status,
+                        downloadlimit.lies_mit_grenze(resp, max_bytes),
+                        dict(resp.headers))
         except urllib.error.HTTPError as e:
             if e.code in _WARTBARE_HTTP_STATUS and versuch < versuche:
                 time.sleep(_wartezeit(backoff_sekunden, versuch, e))

@@ -951,3 +951,421 @@ def test_wechsel_von_altem_pfad_auf_neuen_verschiebt_richtig(tmp_path):
     assert (neu / "Mathe II" / "Folien" / "w1.pdf").read_text() == "a"
     assert not alt.exists()
     assert cfg["fach"][0]["pfad"] == str(neu)
+
+
+def test_fach_add_mit_pfad_trägt_direkt_ein(tmp_path):
+    """`fach add --pfad` legt den Speicherort beim Anlegen fest.
+
+    Bewusst **kein** Verschieben: ein frisches Fach hat noch keinen Ordner,
+    und der entsteht erst beim ersten Sync. Ohne `--pfad` darf auch kein
+    Schlüssel entstehen – der Standardpfad ist keine Ausnahme.
+    """
+    cfg = {"download_dir": str(tmp_path / "downloads"), "fach": []}
+    orig = cfgmod.load_config
+    cfgmod.load_config = lambda: cfg
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(argparse.Namespace(
+                fach_cmd="add", quelle="ilias", ohne_erkennung=False,
+                id=None, kurs="4711", name="Mathe II", link=None,
+                feld=[], pfad=str(tmp_path / "Studium")))
+        ausgabe = buf.getvalue()
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(argparse.Namespace(
+                fach_cmd="add", quelle="ilias", ohne_erkennung=False,
+                id=None, kurs="4712", name="Rechner", link=None,
+                feld=[], pfad=None))
+    finally:
+        cfgmod.load_config = orig
+
+    assert "Ziel:" in ausgabe
+    assert cfg["fach"][0]["pfad"] == str(tmp_path / "Studium")
+    assert "pfad" not in cfg["fach"][1]
+    # Nichts angelegt, nichts verschoben – der Ordner kommt vom Sync.
+    assert not (tmp_path / "Studium").exists()
+
+
+class QuellenBindungenTest(unittest.TestCase):
+    """Die Kommandos, mit denen die Oberfläche Quellen und Abgabe-Ort pflegt."""
+
+    def setUp(self):
+        self.orig = cfgmod.load_config
+        self.orig_save = cfgmod.save_config
+        self.cfg = {"download_dir": "downloads", "fach": [], "kurse": []}
+        cfgmod.load_config = lambda: self.cfg
+        self.gespeichert = []
+        cfgmod.save_config = lambda cfg: self.gespeichert.append(json.dumps(cfg))
+        self.addCleanup(setattr, cfgmod, "load_config", self.orig)
+        # save_config ebenfalls zurückgeben – sonst schreibt der nächste Test
+        # in diese Liste statt in die Datei und gilt als erfolgreich.
+        self.addCleanup(setattr, cfgmod, "save_config", self.orig_save)
+
+    def _args(self, **kwargs):
+        basis = dict(ohne_erkennung=False, id=None, kurs=None, link=None,
+                     feld=[], pfad=None, name=None, quelle="auto", json=False,
+                     bindung=None, keine=False, abgabe=False, standard=False,
+                     endungen=None, ausschluss_stichworte=None, kurs_id=None)
+        basis.update(kwargs)
+        return argparse.Namespace(fach_cmd="quelle-hinzu", **basis)
+
+    def _fach(self, *quellen):
+        """Legt das Fach an und hängt jede gewünschte Bindung daran."""
+        fach, _ = cfgmod.add_fach(self.cfg, 4711, "Mathe", quelle=quellen[0]["quelle"])
+        for i, q in enumerate(quellen):
+            daten = {k: v for k, v in q.items() if k != "quelle"}
+            # Die erste Bindung legt add_fach an – sie wird nur ergänzt.
+            if i == 0:
+                cfgmod.set_quelle_bindung(fach, q["quelle"], daten)
+            else:
+                cfgmod.add_quelle_bindung(fach, q["quelle"], daten)
+        # Der Abgabe-Ort wird beim Anlegen vervollständigt – sonst wäre in
+        # jedem Test schon der erste Fach-Befehl ein Schreibvorgang und
+        # "nichts gespeichert" prüfte nichts mehr.
+        if run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg):
+            cfgmod.save_config(self.cfg)
+        self.gespeichert.clear()
+        return fach
+
+    def _fuehre(self, args) -> str:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run.cmd_fach(args)
+        return buf.getvalue()
+
+    # --- Quelle anhängen / abhängen ---
+
+    def test_quelle_hinzu_haengt_zweite_quelle_an(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711},
+                   {"quelle": "web", "link": "https://web.example/a"})
+        ausgabe = self._fuehre(self._args(id=4711, quelle="html",
+                                          link="https://web.example/b"))
+        fach = self.cfg["fach"][0]
+        self.assertIn("hinzugefügt", ausgabe)
+        self.assertEqual(len(fach["quellen"]), 3)
+        self.assertEqual(cfgmod.quelle_bindung_id(fach, fach["quellen"][2]), "2")
+        self.assertTrue(self.gespeichert)
+
+    def test_quelle_hinzu_aendert_den_ilias_kurs_statt_zu_verdoppeln(self):
+        """Der Abgabe-Kurs ist der Quellkurs – zwei ILIAS-Kurse an einem Fach
+        wären eine Frage ohne Antwort. Ein erneuter ILIAS-Aufruf schreibt
+        deshalb in die vorhandene Bindung."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        ausgabe = self._fuehre(self._args(id=4711, quelle="ilias", kurs_id=4712))
+        quellen = self.cfg["fach"][0]["quellen"]
+        self.assertIn("aktualisiert", ausgabe)
+        self.assertEqual([q["kurs_id"] for q in quellen], [4712])
+        self.assertTrue(self.gespeichert)
+
+    def test_neuer_ilias_kurs_zieht_den_abgabe_ort_nach(self):
+        """Wechselt die Material-Quelle den Kurs, muss der Abgabe-Ort
+        mitziehen – sonst zeigt er auf einen Kurs, aus dem nichts mehr geladen
+        wird."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        self._fuehre(self._args(id=4711, quelle="ilias", kurs_id=4712))
+        fach = self.cfg["fach"][0]
+        self.assertEqual(fach["quellen"][0]["kurs_id"], 4712)
+        self.assertEqual(fach["abgaben"][0]["kurs_id"], 4712)
+
+    def test_abgabe_ort_ohne_ilias_quelle_wird_abgelehnt(self):
+        """Ein ILIAS-Abgabe-Ort ohne ILIAS-Material-Quelle hätte keinen Kurs.
+        Abgelehnt wird, statt einen Kurs zu erfinden."""
+        self._fach({"quelle": "html", "link": "https://web.example/a"})
+        ausgabe = self._fuehre(argparse.Namespace(
+            fach_cmd="abgabe-hinzu", id=4711, name=None, plattform="ilias",
+            kurs_id=None, link=None))
+        self.assertIn("ILIAS-Material-Quelle", ausgabe)
+        self.assertEqual(self.cfg["fach"][0].get("abgaben"), None)
+
+    def test_abgabe_ort_zweimal_gewahlt_bleibt_einer(self):
+        """Der Knopf im Oberflaechen-Alt holte die gleiche Bindung zweimal
+        heraus. Dieselbe Moeglichkeit darf die Liste nicht vergroessern."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        fach = self.cfg["fach"][0]
+        kennung = cfgmod.quelle_bindung_id(fach, fach["quellen"][0])
+        for _ in range(3):
+            self._fuehre(argparse.Namespace(
+                fach_cmd="abgabe-hinzu", id=4711, name=None, plattform="ilias",
+                kurs_id=None, link=None, quelle_binding=kennung, feld=[], aktiv=True))
+        self.assertEqual(len(self.cfg["fach"][0]["abgaben"]), 1)
+        self.assertEqual(self.cfg["fach"][0]["abgaben"][0]["quelle_bindung"], kennung)
+        self.assertTrue(self.cfg["fach"][0]["abgaben"][0]["aktiv"])
+
+    def test_abgabe_ort_nimmt_zusatzfelder_entgegen(self):
+        """Felder einer Plattform kommen als --feld typ=wert; sie werden
+        unveraendert abgelegt, ohne dass das CLI sie erfindet."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        self._fuehre(argparse.Namespace(
+            fach_cmd="abgabe-hinzu", id=4711, name=None, plattform="ilias",
+            kurs_id=None, link=None, quelle_binding=None, feld=["pfad=/moodle/"],
+            aktiv=True))
+        self.assertEqual(self.cfg["fach"][0]["abgaben"][0]["felder"],
+                         {"pfad": "/moodle/"})
+
+    def test_verwaiste_und_doppelte_abgabe_orte_werden_aufgeraeumt(self):
+        """Altbestand: Abgabe-Ort ohne Herkunft auf einem Kurs, den das Fach
+        gar nicht laedt, und dreifach derselbe darauf. Nach der Umstellung
+        bleibt einer, und zwar auf dem Kurs der Material-Quelle."""
+        fach, _ = cfgmod.add_fach(self.cfg, 4711, "Mathe", quelle="ilias")
+        cfgmod.set_quelle_bindung(fach, "ilias", {"kurs_id": 4711})
+        fach["abgaben"] = [
+            {"id": "0", "abgabe": "ilias", "kurs_id": 123, "aktiv": True},
+            {"id": "1", "abgabe": "ilias", "kurs_id": 4711},
+            {"id": "2", "abgabe": "ilias", "kurs_id": 4711},
+            {"id": "3", "abgabe": "ilias", "kurs_id": 4711},
+        ]
+        kennung = cfgmod.quelle_bindung_id(fach, fach["quellen"][0])
+        self.assertTrue(run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg))
+        ziele = self.cfg["fach"][0]["abgaben"]
+        self.assertEqual(len(ziele), 1)
+        self.assertEqual(ziele[0]["kurs_id"], 4711)
+        self.assertEqual(ziele[0]["quelle_bindung"], kennung)
+        self.assertTrue(ziele[0]["aktiv"], "aktiv wandert auf den, der es traegt")
+        # Ein zweiter Durchlauf darf daran nichts mehr aendern.
+        self.assertFalse(run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg))
+
+    def test_echte_abgabe_orte_bei_zwei_ilias_quellen_bleiben_stehen(self):
+        """Altbestand mit zwei ILIAS-Quellen: verschiedene Kurse sind zwei
+        verschiedene Moeglichkeiten. Das Aufraeumen darf sie nicht
+        zusammenlegen – auch nicht rueckwirkend."""
+        fach, _ = cfgmod.add_fach(self.cfg, 4711, "Mathe", quelle="ilias")
+        # Der zweite Kurs steht nur in der Datei – neue Bindungen lässt die
+        # Regel nicht mehr zu, dieser Altbestand aber muss lesbar bleiben.
+        cfgmod.set_quelle_bindung(fach, "ilias", {"kurs_id": 4711})
+        fach["quellen"].append({"quelle": "ilias", "kennung": "1",
+                                "kurs_id": 4712})
+        fach["abgaben"] = [
+            {"id": "0", "abgabe": "ilias", "kurs_id": 4711, "aktiv": True},
+            {"id": "1", "abgabe": "ilias", "kurs_id": 4712},
+        ]
+        run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg)
+        ziele = self.cfg["fach"][0]["abgaben"]
+        self.assertEqual([z["kurs_id"] for z in ziele], [4711, 4712])
+        self.assertEqual([z["quelle_bindung"] for z in ziele], ["0", "1"])
+        self.assertTrue(ziele[0]["aktiv"])
+
+    def test_quelle_hinzu_nimmt_die_regeln_mit(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        self._fuehre(self._args(id=4711, quelle="web", link="https://cloud.org/s/tok",
+                                endungen="PDF,.png", ausschluss_stichworte="loesung"))
+        regeln = self.cfg["fach"][0]["quellen"][1]["regeln"]
+        self.assertEqual(regeln["endungen"], [".pdf", ".png"])
+        self.assertEqual(regeln["ausschluss_stichworte"], ["loesung"])
+
+    def test_letzte_quelle_laesst_sich_nicht_entfernen(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        ausgabe = self._fuehre(argparse.Namespace(
+            fach_cmd="quelle-weg", id=4711, name=None, bindung="0"))
+        self.assertIn("letzte Quelle", ausgabe)
+        self.assertEqual(len(self.cfg["fach"][0]["quellen"]), 1)
+
+    def test_quelle_weg_nimmt_nur_die_gewahlte_bindung(self):
+        fach = self._fach({"quelle": "ilias", "kurs_id": 4711},
+                          {"quelle": "web", "link": "https://web.example/a"})
+        self._fuehre(argparse.Namespace(fach_cmd="quelle-weg", id=4711,
+                                        name=None, bindung="0"))
+        rest = self.cfg["fach"][0]["quellen"]
+        self.assertEqual([q.get("kurs_id") for q in rest], [None])
+        self.assertEqual(rest[0]["link"], "https://web.example/a")
+
+    def test_unbekannte_bindung_wird_nicht_erfunden(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        ausgabe = self._fuehre(argparse.Namespace(fach_cmd="quelle-weg", id=4711,
+                                                  name=None, bindung="7"))
+        self.assertIn("Keine Quelle", ausgabe)
+        self.assertFalse(self.gespeichert)
+
+    # --- Reihenfolge ---
+
+    def _ordne(self, reihenfolge):
+        return self._fuehre(argparse.Namespace(
+            fach_cmd="quellen-ordnen", id=4711, name=None, reihenfolge=reihenfolge))
+
+    def test_quellen_ordnen_aendert_die_reihenfolge(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711},
+                   {"quelle": "web", "link": "https://web.example/a"},
+                   {"quelle": "web", "link": "https://web.example/b"})
+        ausgabe = self._ordne("2,0,1")
+        quellen = self.cfg["fach"][0]["quellen"]
+        self.assertIn("Reihenfolge", ausgabe)
+        # "2,0,1" heißt: die Bindung mit Kennung 2 zuerst, nicht die dritte
+        # Quelle der Liste. Genau so, wie die Oberfläche die Kennungen schickt.
+        self.assertEqual([q.get("kurs_id") or q.get("link") for q in quellen],
+                         ["https://web.example/b", 4711, "https://web.example/a"])
+
+    def test_quellen_ordnen_behaelt_die_regeln_einer_bindung(self):
+        """Das Ordnen ist eine Listen-Operation. Würde es die Bindungen neu
+        anlegen, verlören Endungen und Stichworte ihren Platz."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711,
+                    "regeln": {"endungen": [".pdf"]}, "abgabe": True},
+                   {"quelle": "web", "link": "https://web.example/a",
+                    "regeln": {"ausschluss_stichworte": ["loesung"]}})
+        self._ordne("1,0")
+        quellen = self.cfg["fach"][0]["quellen"]
+        self.assertEqual(quellen[0]["regeln"], {"ausschluss_stichworte": ["loesung"]})
+        self.assertEqual(quellen[1]["regeln"], {"endungen": [".pdf"]})
+        self.assertTrue(quellen[1]["abgabe"])
+
+    def test_quellen_ordnen_lehnt_unvollstaendige_liste_ab(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711},
+                   {"quelle": "web", "link": "https://web.example/a"})
+        ausgabe = self._ordne("0")
+        self.assertIn("nichts geändert", ausgabe)
+        self.assertFalse(self.gespeichert)
+        self.assertEqual(len(self.cfg["fach"][0]["quellen"]), 2)
+
+    def test_quellen_ordnen_lehnt_doppelte_und_fremde_kennung_ab(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711},
+                   {"quelle": "web", "link": "https://web.example/a"})
+        self.assertIn("nur einmal", self._ordne("0,0"))
+        self.assertIn("Unbekannte Kennung", self._ordne("0,9"))
+        self.assertFalse(self.gespeichert)
+
+    def test_quellen_ordnen_behaelt_die_kennung_einer_bindung(self):
+        """Die Kennung ist das, was die Oberfläche speichert. Verschiebt sich
+        sie mit, zeigt der nächste Klick auf einen Abgabe-Chip den Nachbarn."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711},
+                   {"quelle": "web", "link": "https://web.example/a"})
+        vorher = {q.get("link") or q.get("kurs_id"): cfgmod.quelle_bindung_id(self.cfg["fach"][0], q)
+                  for q in cfgmod.fach_quellen(self.cfg["fach"][0])}
+        self._ordne("1,0")
+        nachher = {q.get("link") or q.get("kurs_id"): cfgmod.quelle_bindung_id(self.cfg["fach"][0], q)
+                   for q in cfgmod.fach_quellen(self.cfg["fach"][0])}
+        self.assertEqual(vorher, nachher)
+        self.assertEqual(len(set(nachher.values())), 2)
+
+    def test_neue_bindung_bekommt_eine_freie_kennung(self):
+        """Ein Löschen und wieder Anlegen darf keine Kennung doppelt vergeben –
+        sonst zeigte der Abgabe-Chip auf eine Quelle, die es nicht mehr gibt."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711},
+                   {"quelle": "web", "link": "https://web.example/a"},
+                   {"quelle": "web", "link": "https://web.example/b"})
+        self._fuehre(argparse.Namespace(fach_cmd="quelle-weg", id=4711, name=None,
+                                        bindung="1"))
+        # "html" ist die generische Website-Quelle: ein Nextcloud-Link würde
+        # hier bewusst abgelehnt (das prüft _quelle_und_kurs) und es würde nichts
+        # zum Prüfen geben.
+        self._fuehre(self._args(id=4711, quelle="html", link="https://web.example/c"))
+        kennungen = [cfgmod.quelle_bindung_id(self.cfg["fach"][0], q)
+                     for q in cfgmod.fach_quellen(self.cfg["fach"][0])]
+        self.assertEqual(sorted(kennungen), ["0", "2", "3"])
+        self.assertEqual(len(set(kennungen)), 3)
+
+    # --- Abgabe-Ort wird vervollständigt ---
+
+    def test_fach_ohne_abgabe_markierung_bekommt_ilias_als_abgabe_ort(self):
+        """Ein Fach aus der Zeit vor den mehreren Quellen hatte implizit seine
+        einzige Quelle als Abgabe-Ort. Ohne das Nachziehen hätte es einen
+        Abgabe-Reiter ohne Funktion."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        self._fuehre(argparse.Namespace(
+            fach_cmd="quellen", id=4711, name=None, json=False))
+        self.assertTrue(self.cfg["fach"][0]["quellen"][0].get("abgabe"))
+
+    def test_quelle_ohne_abgabe_plattform_bekommt_keine_markierung(self):
+        self._fach({"quelle": "web", "link": "https://web.example/a"})
+        self._fuehre(argparse.Namespace(
+            fach_cmd="quellen", id=4711, name=None, json=False))
+        self.assertNotIn("abgabe", self.cfg["fach"][0]["quellen"][0])
+
+    def test_ausdrueckliches_kein_abgabe_ort_bleibt_stehen(self):
+        """Wer im Reiter „Kein Abgabe-Ort" wählt, meint das – der nächste
+        Fach-Beflag darf es nicht wieder umdrehen."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
+                                        bindung=None, keine=True))
+        self.gespeichert.clear()
+        self._fuehre(argparse.Namespace(
+            fach_cmd="quellen", id=4711, name=None, json=False))
+        self.assertNotIn("abgabe", self.cfg["fach"][0]["quellen"][0])
+        self.assertFalse(self.gespeichert)
+
+    def test_neue_abgabe_quelle_hebt_die_ablehnung_auf(self):
+        self._fach({"quelle": "web", "link": "https://web.example/a"})
+        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
+                                        bindung=None, keine=True))
+        self._fuehre(self._args(id=4711, quelle="ilias", kurs_id=4711, abgabe=True))
+        fach = self.cfg["fach"][0]
+        self.assertTrue(fach["quellen"][1].get("abgabe"))
+        self.assertNotIn("abgabe_aus", fach)
+
+    # --- Abgabe-Ort ---
+
+    def test_set_abgabe_markiert_genau_eine_bindung(self):
+        """Übergang für bereits gespeicherte Fächer mit zwei ILIAS-Quellen.
+
+        Solche Konfigurationen gibt es von früher; neue kann man nicht mehr
+        anlegen. Die Kennungen meinen hier Quellen-Bindungen, also wandert
+        `abgabe` auf genau eine davon.
+        """
+        self.cfg["fach"] = [{"id": 4711, "name": "Mathe", "quellen": [
+            {"quelle": "ilias", "id": "0", "kurs_id": 4711},
+            {"quelle": "ilias", "id": "1", "kurs_id": 4712},
+        ]}]
+        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
+                                        bindung="1", keine=False))
+        bindungen = self.cfg["fach"][0]["quellen"]
+        self.assertFalse(bindungen[0].get("abgabe"))
+        self.assertTrue(bindungen[1]["abgabe"])
+        self.assertEqual(cfgmod.abgabe_quelle(self.cfg["fach"][0]), "1")
+
+    def test_set_abgabe_ohne_abgabe_plugin_wird_abgelehnt(self):
+        """Nextcloud nimmt Dateien entgegen, kann aber nicht hochladen – das
+        Fach darf diesen Abgabe-Ort trotzdem nicht speichern."""
+        self._fach({"quelle": "ilias", "kurs_id": 4711},
+                   {"quelle": "web", "link": "https://cloud.org/s/tok"})
+        ausgabe = self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711,
+                                                  name=None, bindung="1", keine=False))
+        self.assertIn("kein Abgabe-Plugin", ausgabe)
+        self.assertFalse(self.gespeichert)
+
+    def test_set_abgabe_keine_raeumt_alle_markierungen(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711, "abgabe": True})
+        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
+                                        bindung=None, keine=True))
+        self.assertNotIn("abgabe", self.cfg["fach"][0]["quellen"][0])
+
+    # --- Datei-Regeln ---
+
+    def test_standard_entfernt_die_regeln_wieder(self):
+        fach = self._fach({"quelle": "ilias", "kurs_id": 4711})
+        cfgmod.set_quelle_bindung(fach, "ilias", {"regeln": {"endungen": [".pdf"]}})
+        self._fuehre(argparse.Namespace(fach_cmd="set-dateiregeln", id=4711,
+                                        name=None, bindung="0", endungen=None,
+                                        ausschluss_stichworte=None, standard=True))
+        # "endungen" fehlt jetzt wieder – das ist der Unterschied zu einer
+        # leeren Liste, die "keine Dateien" bedeutet.
+        self.assertNotIn("endungen", self.cfg["fach"][0]["quellen"][0].get("regeln", {}))
+
+    def test_leere_endung_liest_sich_als_keine_dateien(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        self._fuehre(argparse.Namespace(fach_cmd="set-dateiregeln", id=4711,
+                                        name=None, bindung="0", endungen="",
+                                        ausschluss_stichworte=None, standard=False))
+        regeln = self.cfg["fach"][0]["quellen"][0]["regeln"]
+        self.assertEqual(regeln["endungen"], [])
+
+    def test_set_dateiregeln_behaelt_die_anderen_regeln(self):
+        fach = self._fach({"quelle": "ilias", "kurs_id": 4711})
+        cfgmod.set_quelle_bindung(fach, "ilias",
+                                  {"regeln": {"ausschluss_stichworte": ["muster"]}})
+        self._fuehre(argparse.Namespace(fach_cmd="set-dateiregeln", id=4711,
+                                        name=None, bindung="0", endungen=".pdf",
+                                        ausschluss_stichworte=None, standard=False))
+        regeln = self.cfg["fach"][0]["quellen"][0]["regeln"]
+        self.assertEqual(regeln["endungen"], [".pdf"])
+        self.assertEqual(regeln["ausschluss_stichworte"], ["muster"])
+
+    # --- Anzeige ---
+
+    def test_quellen_json_traegt_die_kennung_und_die_regeln(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711, "abgabe": True},
+                   {"quelle": "web", "link": "https://web.example/a"})
+        ausgabe = self._fuehre(argparse.Namespace(fach_cmd="quellen", id=4711,
+                                                  name=None, json=True))
+        daten = json.loads(ausgabe)
+        self.assertEqual([b["kennung"] for b in daten["quellen"]], ["0", "1"])
+        self.assertTrue(daten["quellen"][0]["abgabe"])
+        self.assertFalse(daten["quellen"][1].get("abgabe"))

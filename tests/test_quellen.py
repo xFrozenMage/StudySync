@@ -404,3 +404,71 @@ def test_oeffentlicher_zugriff_muss_bool_sein():
     }
     with pytest.raises(ValueError, match="oeffentlicher_zugriff"):
         quellen._validiere("quellen_kaputt", kaputt)
+
+
+# --- Datei-Regeln im Plugin -------------------------------------------
+#
+# Die Endungsauswahl muss zwei Dinge gleichzeitig leisten: sie darf das alte
+# Verhalten nicht verändern (keine Auswahl = heute) und sie darf nicht
+# wirkungslos sein. Der zweite Punkt ist der heikle: Nextcloud filtert schon
+# beim Auflisten des Shares, eine Auswahl muss dort durchkommen.
+
+def test_ohne_auswahl_gilt_das_alte_verhalten():
+    assert _support.gewaehlte_endungen({"quelle": "web"}) is None
+
+
+def test_auswahl_wird_normalisiert():
+    fach = {"quelle": "web", "dateiregeln": {"endungen": ["PDF", ".png", "pdf"]}}
+    assert _support.gewaehlte_endungen(fach) == {".pdf", ".png"}
+
+
+def test_leere_auswahl_heisst_nichts_herunterladen():
+    fach = {"quelle": "web", "dateiregeln": {"endungen": []}}
+    assert _support.gewaehlte_endungen(fach) == set()
+
+
+class _Sitzung:
+    """WebSession ohne Netz: die DAV-Antwort kommt fest herein."""
+
+    def __init__(self, xml):
+        self.xml = xml
+
+    def _throttle(self, *a, **k):
+        pass
+
+    def propfind(self, pfad, depth=None):
+        return self.xml
+
+    def _dav_rel_from_href(self, href):
+        return href
+
+
+_DAV = """<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/index.php/s/tok/</d:href></d:response>
+  <d:response><d:href>/index.php/s/tok/Blatt03.pdf</d:href></d:response>
+  <d:response><d:href>/index.php/s/tok/Loesung03.mp4</d:href></d:response>
+  <d:response><d:href>/index.php/s/tok/Backup.psb</d:href></d:response>
+</d:multistatus>"""
+
+
+def test_nextcloud_holt_ohne_auswahl_nur_seinen_alten_satz():
+    from iliascore.quellen import nextcloud
+    baum = nextcloud.WebSession.walk(_Sitzung(_DAV))
+    endungen = {p.rsplit(".", 1)[-1] for p in baum}
+    assert endungen == {"pdf"}
+
+
+def test_nextcloud_laesst_gewaehlte_endung_durch():
+    from iliascore.quellen import nextcloud
+    baum = nextcloud.WebSession.walk(_Sitzung(_DAV), {".mp4"})
+    assert [p.rsplit("/", 1)[-1] for p in baum] == ["Loesung03.mp4"]
+
+
+def test_nextcloud_sync_reicht_die_auswahl_an_walk():
+    """Nicht nur die Hilfsfunktion richtig: der Aufrufer muss sie auch
+    benutzen, sonst bleibt die Auswahl eine Funktion ohne Wirkung."""
+    import inspect
+    from iliascore.quellen import nextcloud
+    quelle = inspect.getsource(nextcloud.sync_fach)
+    assert "session.walk(gewaehlte_endungen(fach))" in quelle

@@ -15,9 +15,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .. import tls
+from .. import downloadlimit, tls
 from .. import versions
 from ..filetypes import SUPPORTED_EXTENSIONS
+from ._support import gewaehlte_endungen, melde_uebersprungen, ueberspringgrund
 
 NEXTCLOUD_TOKEN_RE = re.compile(r"/s/([A-Za-z0-9_-]+)")
 
@@ -60,7 +61,7 @@ def _token_from(link: str) -> str:
 
 def _http(host: str, path: str, method: str = "GET",
           headers: dict | None = None, body: bytes | None = None,
-          timeout: float = 60.0, versuche: int = 3):
+          timeout: float = 60.0, versuche: int = 3, max_bytes: int | None = None):
     url = host + path
     req = urllib.request.Request(url, method=method, data=body)
     req.add_header("User-Agent", "StudySync/0.1")
@@ -68,7 +69,7 @@ def _http(host: str, path: str, method: str = "GET",
         req.add_header(k, v)
     # Retry bei transienten Fehlern (503/Timeout) – Nextcloud antwortet auf
     # PROPFIND Depth:infinity gelegentlich kurz mit 503 („instabil bei 503“).
-    return tls.fetch(req, timeout=timeout, versuche=versuche)
+    return tls.fetch(req, timeout=timeout, versuche=versuche, max_bytes=max_bytes)
 
 
 class WebSession:
@@ -146,11 +147,18 @@ class WebSession:
                 dates.append(rel)
         return dates, ordner
 
-    def walk(self) -> list[str]:
+    def walk(self, endungen: set[str] | None = None) -> list[str]:
         """Alle Dateien des Shares (relative Pfade) über einen einzigen
         PROPFIND Depth:infinity auf das Wurzelverzeichnis. Das ist zum einen
         sparsamer, zum anderen stabiler als rekursives Listen einzelner
-        Ordner, das der Server teils mit 503 beantwortet."""
+        Ordner, das der Server teils mit 503 beantwortet.
+
+        ``endungen`` ist die vom Nutzer gewählte Auswahl; ohne sie gilt
+        ``KEEP_EXTENSIONS``, also exakt der Stand vor den Datei-Regeln. Der
+        Filter sitzt hier bewusst *vor* dem Download statt erst im Sync: sonst
+        liefe der Server für Dateien, die ohnehin fliegen, erst noch an.
+        """
+        erlaubt = KEEP_EXTENSIONS if endungen is None else endungen
         self._throttle()
         xml = self.propfind("/", depth="infinity")
         dates = []
@@ -160,7 +168,7 @@ class WebSession:
             rel = self._dav_rel_from_href(href)
             if rel is None or not rel or href.endswith("/"):
                 continue
-            if Path(rel).suffix.lower() not in KEEP_EXTENSIONS:
+            if Path(rel).suffix.lower() not in erlaubt:
                 continue
             dates.append(rel)
         return dates
@@ -184,6 +192,7 @@ class WebSession:
             f"/index.php/s/{self.token}/download?{params}",
             headers=self._headers(),
             timeout=300.0,
+            max_bytes=downloadlimit.grenze(),
         )
         if status != 200:
             raise RuntimeError(f"Download {rel_path}: HTTP {status}")
@@ -268,7 +277,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     session = open_session(link, pw=pw)
     sorter = Sorter(fach, target_root)
 
-    baum = session.walk()
+    baum = session.walk(gewaehlte_endungen(fach))
     if not baum:
         print("[!] Keine Dateien im Share gefunden.")
         return
@@ -278,6 +287,11 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     fehler = 0
     for rel in baum:
         folder, _, name = rel.rpartition("/")
+        grund = ueberspringgrund(rel, fach)
+        if grund:
+            skip += 1
+            melde_uebersprungen(name, grund)
+            continue
         dest = sorter.final_dest(folder, name)
         try:
             status, ziel = session.download(rel, dest)

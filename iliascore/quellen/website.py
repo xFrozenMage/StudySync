@@ -16,9 +16,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .. import tls
+from .. import downloadlimit, tls
 from .. import versions
 from ..filetypes import is_supported_file
+from ._support import melde_uebersprungen, ueberspringgrund
 
 PDF_SUFFIX = ".pdf"
 
@@ -123,7 +124,8 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     req.add_header("User-Agent", "StudySync/0.1")
     if referer:
         req.add_header("Referer", referer)
-    _, data, _ = tls.fetch(req, timeout=timeout, versuche=versuche)
+    _, data, _ = tls.fetch(req, timeout=timeout, versuche=versuche,
+                           max_bytes=downloadlimit.grenze())
     if not data or len(data) == 0:
         raise ValueError("Datei ist leer")
     if dest.suffix.lower() == ".pdf" and not data.startswith(b"%PDF"):
@@ -160,6 +162,11 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     skip = 0
     print(f"[i] {len(pdfs)} PDF-Dateien auf der Seite gefunden.")
     for folder, name, url in pdfs:
+        grund = ueberspringgrund(f"{folder}/{name}", fach)
+        if grund:
+            skip += 1
+            melde_uebersprungen(name, grund)
+            continue
         dest = sorter.final_dest(folder, name)
         try:
             status, ziel = _download(url, referer=link, dest=dest)

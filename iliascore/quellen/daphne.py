@@ -22,8 +22,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .. import filetypes, tls, versions
+from .. import downloadlimit, filetypes, tls, versions
 from . import website as htmlpage
+from ._support import melde_uebersprungen, ueberspringgrund
 from ..filetypes import is_supported_file
 from ..organize import Sorter
 
@@ -258,7 +259,9 @@ class DaphneSession:
             req.add_header("Referer", referer)
 
         with self._opener.open(req, timeout=timeout) as resp:
-            data = resp.read()
+            # Abbruch vor dem Schreiben: eine zu große Datei wird nicht
+            # angelegt, weder ganz noch halb.
+            data = downloadlimit.lies_mit_grenze(resp)
 
         if not data:
             raise ValueError("Datei ist leer")
@@ -490,6 +493,11 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
     print(f"[i] {len(files)} Dateien für {fach.get('name')} auf DaphneTF / Lehrstuhl-Website gefunden.")
 
     for folder, name, url in files:
+        grund = ueberspringgrund(f"{folder}/{name}", fach)
+        if grund:
+            skip += 1
+            melde_uebersprungen(name, grund)
+            continue
         dest = sorter.final_dest(folder, name)
         try:
             status, ziel = sess.download_file(url, referer=link, dest=dest)

@@ -209,3 +209,53 @@ class EinfacheSitzung:
         if not u or not p:
             return False
         return self.login(u, p)
+
+
+# --- Datei-Regeln pro Quelle -----------------------------------------
+#
+# Endungsauswahl und Stichwort-Ausschluss gehören an die Quellen-Bindung,
+# nicht ans Fach: zwei Quellen desselben Fachs sollen unterschiedliche
+# Dateien liefern dürfen. Jedes Plugin filtert damit vor dem Transfer, damit
+# die Auswahl wirklich etwas einspart und nicht nur die Sortierung verändert.
+
+def dateiregeln(fach: dict) -> dict:
+    """Die Datei-Regeln aus der Quellen-Sicht (siehe config.fuer_quelle)."""
+    regeln = fach.get("dateiregeln")
+    return regeln if isinstance(regeln, dict) else {}
+
+
+def gewaehlte_endungen(fach: dict) -> set[str] | None:
+    """Die vom Nutzer gewählten Endungen dieser Bindung – None = keine Wahl.
+
+    None heißt bewusst *nichts*, nicht „die üblichen": jedes Plugin hat seine
+    eigene Vorstellung davon, was ohnehin geladen wird (Nextcloud z. B. eine
+    feste Menge, ILIAS gar keine), und diese gehört nicht hierher. Wer None
+    bekommt, benutzt seine eigene Menge weiter.
+    """
+    endungen = dateiregeln(fach).get("endungen")
+    if endungen is None:
+        return None
+    from ..filetypes import erlaubte_endungen
+
+    return erlaubte_endungen(endungen)
+
+
+def ueberspringgrund(name: str, fach: dict) -> str | None:
+    """None = herunterladen, sonst der Grund für die Skip-Zeile.
+
+    Der Pfad zählt mit, nicht nur der Dateiname: bei Nextcloud und Daphne
+    trägt der Ordnername die Information ("Uebungsblaetter/Loesung.pdf").
+    """
+    from ..filetypes import datei_ueberspringen
+
+    return datei_ueberspringen(name, dateiregeln(fach))
+
+
+def melde_uebersprungen(name: str, grund: str) -> None:
+    """Einheitliche Skip-Zeile über alle Quellen.
+
+    Ein gemeinsames Format, weil die App und `logs/letzter_sync.txt` die Zeilen
+    nicht unterscheiden können – eine Quelle, die ihre Gründe anders meldet,
+    wäre für den Nutzer unsichtbar.
+    """
+    print(f"  [überspringen] {name} ({grund})")

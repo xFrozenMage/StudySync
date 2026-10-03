@@ -104,3 +104,198 @@ def detect_magic_bytes(header: bytes) -> str | None:
     if header.startswith(b"Rar!\x1a\x07"):
         return ".rar"
     return None
+
+
+# --- Dateiendungen für die Auswahl in der Oberfläche ------------------
+#
+# Die App zeigt die Endungen nach Typ sortiert an, damit ein langer Kurs
+# (Rapper) nicht als flache Liste wirkt. Diese Gruppen sind die einzige
+# Wahrheit über die Zuordnung Endung -> Typ; Python und Swift lesen beide
+# dieselbe Liste aus `run.py quellen list --json`.
+
+TYPEN = (
+    "dokument", "text", "programmierung", "tabelle", "bild", "video",
+    "audio", "archiv", "sonstiges",
+)
+
+# Geordnet nach Typ – die Reihenfolge hier ist die Reihenfolge in der App.
+# `.tar.gz` steht bewusst bei den Archiven und wird auch dort erkannt.
+ENDUNGEN_NACH_TYP: dict[str, tuple[str, ...]] = {
+    "dokument": (".pdf", ".pptx", ".ppt", ".docx", ".doc", ".odt", ".odp",
+                 ".key", ".pages", ".numbers", ".tex", ".bib"),
+    "text": (".txt", ".md", ".rtf", ".log"),
+    "programmierung": (".py", ".ipynb", ".cpp", ".c", ".cc", ".cxx", ".h",
+                       ".hpp", ".java", ".rs", ".go", ".sh", ".r", ".m",
+                       ".sql", ".js", ".ts", ".json", ".xml", ".yaml",
+                       ".yml", ".html", ".css", ".swift", ".kt", ".lua"),
+    "tabelle": (".csv", ".tsv", ".xlsx", ".xls", ".ods"),
+    "bild": (".png", ".jpg", ".jpeg", ".svg", ".gif", ".bmp", ".tiff",
+             ".webp", ".heic"),
+    "video": (".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".flv",
+              ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv", ".mts", ".m2ts"),
+    "audio": (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".opus",
+              ".wma"),
+    "archiv": (".zip", ".tar.gz", ".tgz", ".gz", ".7z", ".rar", ".bz2",
+               ".xz"),
+    "sonstiges": (".epub", ".mobi", ".ics", ".vcf"),
+}
+
+_ALLE_ENDUNGEN: frozenset[str] = frozenset(
+    e for gruppe in ENDUNGEN_NACH_TYP.values() for e in gruppe
+)
+# Endungen, die es in SUPPORTED_EXTENSIONS nicht gibt, aber die die App
+# anbieten darf: sie werden vorher nie geladen, sondern erst jetzt freigegeben.
+NUR_AUSWAHL = _ALLE_ENDUNGEN - SUPPORTED_EXTENSIONS
+
+# Der Vorrat, den die Oberfläche zeigt: alle bekannten Endungen, absteigend
+# nach Typ. Medien sind enthalten – sie sind genau die, die man aus Performance-
+# Gründen normalerster abwählt, deshalb müssen sie wählbar sein.
+AUSWAHL_ENDUNGEN: tuple[str, ...] = tuple(
+    e for gruppe in ENDUNGEN_NACH_TYP.values() for e in gruppe
+)
+
+
+def endungen_nach_typ() -> list[dict]:
+    """Die Auswahlliste für die Oberfläche als JSON: [{typ, endungen}].
+
+    Sortiert nach der Reihenfolge in ``TYPEN`` – die App muss diese Reihenfolge
+    nicht selbst kennen, sonst driftet sie beim nächsten Python-Update auseinander.
+    """
+    return [{"typ": typ, "endungen": list(ENDUNGEN_NACH_TYP.get(typ, ()))}
+            for typ in TYPEN if ENDUNGEN_NACH_TYP.get(typ)]
+
+
+def typ_der_endung(endung: str) -> str:
+    """Der Typ einer Endung; unbekannte Endungen ergeben "sonstiges"."""
+    e = normalisiere_endung(endung)
+    for typ, gruppe in ENDUNGEN_NACH_TYP.items():
+        if e in gruppe:
+            return typ
+    return "sonstiges"
+
+
+def normalisiere_endung(endung: str) -> str:
+    """.PDF / pdf / .pdf -> .pdf. Mehrteilige Endungen bleiben ganz (.tar.gz)."""
+    e = str(endung or "").strip().lower()
+    if not e:
+        return ""
+    if not e.startswith("."):
+        e = "." + e
+    # .tar.gz ist eine Endung, aber Path.suffix liefert nur ".gz"
+    if e.endswith(".tar.gz"):
+        return ".tar.gz"
+    return e
+
+
+def normalisiere_endungen(endungen) -> list[str]:
+    """Endungen bereinigen: kleinschreiben, Punkt ergänzen, Dubletten raus.
+
+    Reihenfolge bleibt erhalten, weil die Oberfläche sie in der von hier
+    gelieferten Reihenfolge anzeigt.
+    """
+    gut: list[str] = []
+    gesehen: set[str] = set()
+    for roh in endungen or []:
+        e = normalisiere_endung(roh)
+        if not e or e in gesehen:
+            continue
+        gesehen.add(e)
+        gut.append(e)
+    return gut
+
+
+def erlaubte_endungen(erlaubt=None) -> set[str] | None:
+    """Welche Endungen ein Download zulässt.
+
+    ``None`` (Vorgabe) heißt: der Nutzer hat nichts gewählt – der Aufrufer
+    entscheidet dann selbst über seinen Default (``is_supported_file`` bzw. die
+    eigene Menge des Quellen-Plugins). Bewusst *kein* stiller Default hier:
+    ein Feature darf das Verhalten vor den Datei-Regeln nicht verändern,
+    sonst hätte der erste Sync nach dem Update plötzlich alle Videos mit.
+    Eine leere Liste heißt: nichts herunterladen (die Quelle liefert dann
+    nur noch Ordnerstruktur).
+    """
+    if erlaubt is None:
+        return None
+    gewaehlt = set(normalisiere_endungen(erlaubt))
+    # Unbekannte Endungen durchlassen statt still zu verwerfen: sie sind
+    # entweder ein Tippfehler oder eine neue Sorte Datei, die SUPPORTED_
+    # EXTENSIONS noch nicht kennt – beides soll der Nutzer entscheiden, nicht
+    # eine stille Filterregel.
+    return gewaehlt
+
+
+def endung_erlaubt(name: str, erlaubt=None) -> bool:
+    """Darf genau diese Datei geladen werden?
+
+    Ohne Auswahl gilt exakt ``is_supported_file``, also das Verhalten von vor
+    den Datei-Regeln. Medien zählen bewusst nicht dazu: Videos und Audio waren
+    vorher ausgeschlossen, und eine Vorauswahl, die von selbst welche
+    mitnimmt, wäre eine Verhaltensänderung ohne Zutun des Nutzers.
+    """
+    if erlaubt is None:
+        return is_supported_file(name)
+    menge = erlaubte_endungen(erlaubt)
+    if menge is None:
+        return is_supported_file(name)
+    name = str(name or "").lower()
+    # Längere Endungen zuerst: bei ".tar.gz" muss ".gz" nicht gewinnen.
+    for e in sorted(menge, key=len, reverse=True):
+        if name.endswith(e):
+            return True
+    return False
+
+
+# --- Stichwort-Ausschluss --------------------------------------------
+#
+# Dateien, die gar nicht erst geladen werden sollen. Getrennt von der
+# Endungsauswahl, weil beides verschiedene Gründe hat: eine Endung schließt
+# eine ganze Sorte aus, ein Stichwort nur einzelne Dateien (Lösung_03.pdf).
+
+_AUSSCHUSS_TREFFER = "ausschluss"
+
+
+def normalisiere_stichworte(stichworte) -> list[str]:
+    """Stichworte bereinigen: kleinschreiben, Leerzeichen straffen, Dubletten raus."""
+    gut: list[str] = []
+    gesehen: set[str] = set()
+    for roh in stichworte or []:
+        w = " ".join(str(roh or "").strip().lower().split())
+        if not w or w in gesehen:
+            continue
+        gesehen.add(w)
+        gut.append(w)
+    return gut
+
+
+def stichwort_ausgeschlossen(text: str, stichworte) -> bool:
+    """Trifft eines der Stichworte den Dateinamen (oder -pfad)?
+
+    Verglichen wird case-insensitiv über den **ganzen** Pfad, nicht nur über
+    den Dateinamen: "Loesungen" steht bei vielen Kursen im Ordnernamen.
+    """
+    ziel = " ".join(str(text or "").strip().lower().split())
+    if not ziel:
+        return False
+    for w in normalisiere_stichworte(stichworte):
+        if w in ziel:
+            return True
+    return False
+
+
+def datei_ueberspringen(name: str, regeln: dict | None) -> str | None:
+    """Darf die Datei geladen werden? None = ja, sonst ein kurzer Grund.
+
+    Der Grund landet als `[überspringen]`-Zeile in der Sync-Ausgabe, damit
+    sichtbar bleibt, warum eine Datei fehlt, die man sonst für vermisst hält.
+
+    ``regeln`` ist die Bindungs-Regel einer Quelle:
+      {"endungen": [...], "ausschluss_stichworte": [...]}
+    """
+    regeln = regeln or {}
+    endungen = regeln.get("endungen")
+    if endungen is not None and not endung_erlaubt(name, endungen):
+        return f"Endung {get_supported_extension(name) or Path(name).suffix or '?'} nicht ausgewählt"
+    if stichwort_ausgeschlossen(name, regeln.get("ausschluss_stichworte")):
+        return "Stichwort-Ausschluss"
+    return None
