@@ -123,12 +123,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         if !AppEinstellungen.erststartErledigt {
             zeigeWillkommensfenster()
         }
+        schliesseSelbstgeoeffneteEinstellungen()
         // Hintergrundstart (Login-Item): Fenster nach kurzer Zeit verstecken,
         // damit die App unsichtbar läuft. Ohne Fächer bleibt es offen (Erst-Start).
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 800_000_000)
             if !self.model.faecher.isEmpty {
                 self.hauptFenster?.orderOut(nil)
+            }
+        }
+    }
+
+    /// Settings-Szene wieder schließen, falls macOS sie von allein gezeigt hat.
+    ///
+    /// Die App hat als einzige SwiftUI-Szene `Settings`. Eine Menüleisten-App
+    /// hat aber kein Fenster, das SwiftUI selbst öffnen könnte – also präsen­
+    /// tiert macOS beim Start die einzige vorhandene Szene. Folge: das
+    /// Einstellungsfenster lag bei **jedem** Start auf, obwohl niemand es
+    /// bestellt hatte, und überlappte das Hauptfenster.
+    ///
+    /// `EinstellungenOeffnen.oeffnen()` ist der einzige vorgesehene Weg
+    /// dorthin und setzt `AppEinstellungen.wunschReiter` – der Start läuft
+    /// nicht über diesen Weg. Deshalb genügt hier: einmal kurz nach dem Start
+    /// alle Fenster schließen, die weder unsere eigenen sind noch gerade
+    /// angefordert wurden.
+    private func schliesseSelbstgeoeffneteEinstellungen() {
+        // Zweimal: auf langsamen Rechnern kann das Fenster beim ersten Mal
+        // noch gar nicht existieren.
+        for verzoegerung in [0.4, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + verzoegerung) {
+                self.schliesseFremdeFenster()
+            }
+        }
+    }
+
+    /// Schließt Fenster, die weder unsere eigenen sind noch gerade bestellt
+    /// wurden – also das selbst geöffnete Einstellungsfenster der Szene.
+    private func schliesseFremdeFenster() {
+        for fenster in NSApp.windows where fenster.isVisible {
+            let eigen = fenster === hauptFenster
+                || fenster === willkommenFenster
+                || fenster === statistikFenster
+            if !eigen {
+                // `close()` statt `orderOut`: bei `orderOut` blieb das Fenster
+                // im Window-Server hängen – AppKit meldete `isVisible == false`,
+                // auf dem Schirm blieb es trotzdem stehen.
+                fenster.close()
             }
         }
     }
@@ -155,10 +195,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         fenster.toolbarStyle = .unified
         let host = NSHostingController(rootView: FachListeView().environmentObject(model))
         fenster.contentViewController = host
-        // NSHostingController schrumpft das Fenster auf die View-Größe →
-        // explizite Fenstergröße setzen (damit die Fächerliste groß erscheint).
-        fenster.setContentSize(NSSize(width: 1180, height: 760))
+        // Autosave zuerst: stellt einen selbst gewählten Rahmen wieder her.
         fenster.setFrameAutosaveName("Hauptfenster")
+        if UserDefaults.standard.string(forKey: "NSWindow Frame Hauptfenster") == nil {
+            fenster.setContentSize(NSSize(width: 1180, height: 760))
+            // Der erste Layout-Durchlauf zieht das Fenster auf die View-Größe
+            // zusammen – danach die Vorgabe noch einmal durchsetzen.
+            DispatchQueue.main.async {
+                fenster.setContentSize(NSSize(width: 1180, height: 760))
+                fenster.center()
+            }
+        }
+        // `preferredContentSize` ist das, was der Hosting-Controller dem Fenster
+        // als Wunschgröße meldet. Ohne die Vorgabe zog AppKit das Fenster beim
+        // ersten Layout auf die View-Größe zusammen (1180 → 1028). Wir
+        // übernehmen die aktuelle Größe: damit bleibt die Vorgabe erhalten und
+        // ein selbst gezogener Rahmen des Nutzers wird nicht überschrieben.
+        host.preferredContentSize = fenster.contentView?.frame.size ?? NSSize(width: 1180, height: 760)
         fenster.center()
         hauptFenster = fenster
         fenster.orderOut(nil)
