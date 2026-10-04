@@ -87,10 +87,15 @@ struct DashboardView: View {
                 }
             }
             .id(kartenVersion)
-            .padding(.top, 0)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 20)
+            .padding(.top, D.kopfAbstandOben)
+            .padding(.horizontal, D.inhaltRand)
+            .padding(.bottom, D.inhaltRand)
         }
+        // Gleiche Kanten wie die Fach-Detailansicht: die Übersicht ist der
+        // Startzustand vor jedem Fach, darf beim Rein- und Herausgehen aber
+        // nicht springen. Ohne das ignoriert sie die durchsichtige Titelleiste
+        // und klebt 38pt tiefer als die Fachansicht.
+        .ignoresSafeArea(edges: .top)
         .dHintergrund()
         .onReceive(NotificationCenter.default.publisher(for: .dashboardEinstellungGeaendert)) { _ in
             kartenVersion = UUID()
@@ -362,6 +367,6 @@ private struct DashboardKarte<Inhalt: View>: View {
             inhalt()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(padding: 16)
+        .liquidGlassCard(padding: D.kartenInnenrand)
     }
 }

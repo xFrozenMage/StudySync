@@ -27,7 +27,7 @@ struct LiquidGlassCardModifier: ViewModifier {
 }
 
 extension View {
-    func liquidGlassCard(padding: CGFloat = 22) -> some View {
+    func liquidGlassCard(padding: CGFloat = D.kartenInnenrand) -> some View {
         modifier(LiquidGlassCardModifier(padding: padding))
     }
 }

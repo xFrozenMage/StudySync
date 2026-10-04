@@ -90,7 +90,7 @@ struct MaterialQuellenKarte: View {
             }
             .liquidGlassGruppe()
         }
-        .liquidGlassCard(padding: 18)
+        .liquidGlassCard(padding: D.kartenInnenrand)
         .sheet(isPresented: $zeigeHinzu) {
             QuelleHinzufuegenSheet(fach: fach)
                 .environmentObject(model)
@@ -290,7 +290,7 @@ struct AbgabeOrtKarte: View {
             }
             .liquidGlassGruppe()
         }
-        .liquidGlassCard(padding: 18)
+        .liquidGlassCard(padding: D.kartenInnenrand)
     }
 
     private var aktiveKennung: String? {

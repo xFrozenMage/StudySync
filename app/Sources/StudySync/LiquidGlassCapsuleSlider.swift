@@ -1,19 +1,15 @@
 import SwiftUI
 
-/// Segmentierte Auswahl mit echtem Systemverhalten.
+/// Segmentierte Auswahl im Stil von Variante D.
 ///
-/// Umsetzung ist bewusst ein `Picker` mit `.pickerStyle(.segmented)` und
-/// nicht ein eigener Nachbau: nur so kommen Drag-Verhalten der Auswahl,
-/// interaktives Glas, Hover/Pressed, Fokusring und die Darstellung bei
-/// „Reduce Transparency“ bzw. Dark Mode vom System selbst. Auf macOS 26 ist
-/// das Segment-Control dadurch automatisch ein echtes Liquid-Glas-Control –
-/// außerhalb der Toolbar muss dafür nichts extra gesetzt werden. Ältere
-/// Systeme zeigen automatisch die jeweilige Systemdarstellung, eine
-/// `#available`-Verzweigung ist hier also nicht nötig.
+/// Bewusst kein `Picker` mit `.pickerStyle(.segmented)`: das Systemcontrol
+/// malt auf macOS 26 Liquid-Glas in die Leiste – eine Optik, die im Rest des
+/// Fensters nirgends mehr vorkommt.-track, Auswahl und Zähler kommen
+/// deshalb aus `D`, wie bei allen anderen Auswahl-Flächen.
 ///
-/// Was das System-Control nicht kann, sind Icons und Zähler pro Segment.
-/// Beides wird deshalb per Overlay darübergelegt; die Segmente selbst sind
-/// exakt gleich breit, sodass die Positionen berechenbar sind.
+/// Verhalten bleibt wie beim Systemcontrol: Klick wählt, die Pfeiltasten
+/// wandern segmentweise (darum `.focusable()`), das aktive Segment meldet
+/// `isSelected` an VoiceOver.
 struct LiquidGlassCapsuleSlider<T: Hashable>: View {
     let items: [T]
     @Binding var selection: T
@@ -22,48 +18,77 @@ struct LiquidGlassCapsuleSlider<T: Hashable>: View {
     var badge: ((T) -> Int)? = nil
 
     var body: some View {
-        Picker("", selection: $selection) {
-            ForEach(items, id: \.self) { item in
-                if let icon = icon?(item) {
-                    Label(title(item), systemImage: icon).tag(item)
-                } else {
-                    Text(title(item)).tag(item)
-                }
+        HStack(spacing: 2) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                segment(item)
             }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        // Auswahl in Akzent statt System-Orange – sonst stünde im Fenster ein
-        // zweiter Akzent, den Variante D nicht kennt.
-        .tint(D.akzent)
-        .fixedSize()
-        .overlay(alignment: .topLeading) {
-            if badge != nil { badgeOverlay }
+        .padding(2)
+        .background(D.flaecheListe, in: Capsule())
+        .overlay(Capsule().strokeBorder(D.randKarte, lineWidth: 1))
+        .focusable()
+        // Tastaturfokus bleibt für die Pfeiltasten erhalten, aber ohne Ring:
+        // sonst legt macOS beim Klick auf ein Segment einen blauen Kasten um
+        // die ganze Leiste. Die übrigen Auswahl-Flächen zeigen keinen Ring.
+        .focusEffectDisabled()
+        .onMoveCommand { richtung in
+            switch richtung {
+            case .left: waehleNachbar(-1)
+            case .right: waehleNachbar(1)
+            default: break
+            }
         }
     }
 
-    /// Zähler oben rechts in das jeweilige Segment legen. Ohne
-    /// `allowsHitTesting(false)` würden die Badges die Klicks des Pickers
-    /// abfangen.
-    @ViewBuilder
-    private var badgeOverlay: some View {
-        GeometryReader { geo in
-            let segBreite = geo.size.width / CGFloat(max(items.count, 1))
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+    private var auswahlIndex: Int? {
+        items.firstIndex { $0 == selection }
+    }
+
+    /// Springt klammerweise zum Nachbarn, am Rand bleibt die Auswahl stehen –
+    /// so wie es das Systemcontrol macht.
+    private func waehleNachbar(_ richtung: Int) {
+        guard let index = auswahlIndex else { return }
+        let ziel = min(max(index + richtung, 0), items.count - 1)
+        guard ziel != index, !items.isEmpty else { return }
+        selection = items[ziel]
+    }
+
+    private func segment(_ item: T) -> some View {
+        let aktiv = item == selection
+        return Button {
+            selection = item
+        } label: {
+            HStack(spacing: 4) {
+                if let icon = icon?(item) {
+                    Image(systemName: icon)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                Text(title(item))
+                    .font(.system(size: 12, weight: aktiv ? .semibold : .regular,
+                                  design: .rounded))
+                    .lineLimit(1)
                 if let b = badge?(item), b > 0 {
                     Text("\(b)")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(aktiv ? D.akzentFuellung : D.text2)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(D.akzentFuellung, in: Capsule())
-                        .position(
-                            x: segBreite * CGFloat(index) + segBreite - 9,
-                            y: 4
-                        )
+                        .background(aktiv ? AnyShapeStyle(Color.white.opacity(0.22))
+                                           : AnyShapeStyle(D.akzentFuellung),
+                                    in: Capsule())
                 }
             }
+            .foregroundStyle(aktiv ? Color.white : D.text2)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background {
+                if aktiv {
+                    Capsule().fill(D.akzentFuellung)
+                }
+            }
+            .contentShape(Capsule())
         }
-        .allowsHitTesting(false)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(aktiv ? .isSelected : [])
     }
 }

@@ -74,6 +74,14 @@ enum D {
     /// Oberkante der Überschrift bei rund 69 pt und eine Kontrollzeilen-Mitte
     /// bei 92 pt.
     static let kopfHoehe: CGFloat = 124
+    /// Abstand vom oberen Fensterrand bis zum Kopfblock. Steht fest statt
+    /// mittig, damit eine kleinere Überschrift den Luftraum nicht wieder
+    /// schrumpft: 26pt Titel plus 13pt Zeile ergeben mit 64pt weiterhin
+    /// eine Oberkante der Überschrift bei rund 69pt.
+    static let kopfAbstandOben: CGFloat = 64
+    /// Innenabstand einer Karte. Der Wert der Übersichtskarten gilt für
+    /// alle Reiter, sonst springt es beim Wechsel zwischen den Reitern.
+    static let kartenInnenrand: CGFloat = 16
     static let inhaltHoehe: CGFloat = 30
     /// Unterhalb dieser Breite des Hauptbereichs stapeln sich die Karten.
     static let einspaltBreite: CGFloat = 760

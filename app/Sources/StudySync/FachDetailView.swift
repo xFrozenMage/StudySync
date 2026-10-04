@@ -715,7 +715,8 @@ struct FachDetailView: View {
             aktionsMenue
             syncButton
         }
-        .frame(minHeight: D.kopfHoehe)
+        .padding(.top, D.kopfAbstandOben)
+        .frame(minHeight: D.kopfHoehe, alignment: .top)
         .padding(.horizontal, D.inhaltRand)
     }
 
@@ -725,16 +726,14 @@ struct FachDetailView: View {
             if nameWirdBearbeitet {
                 TextField("Name", text: $neuerName)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .tracking(-0.02)
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundStyle(D.text)
                     .focused($nameFeldFokus)
                     .onSubmit { umbenennenUebernehmen() }
                     .onExitCommand { nameBearbeitungAbbrechen() }
             } else {
                 Text(fach.name)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .tracking(-0.02)
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundStyle(D.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -747,7 +746,7 @@ struct FachDetailView: View {
             // in der Zeile „Lädt von" – zweimal dieselbe Angabe ist einmal zu viel.
             if let browserURL {
                 Text(browserURL.host ?? browserURL.absoluteString)
-                    .font(.system(size: 15, design: .rounded))
+                    .font(.system(size: 13, design: .rounded))
                     .foregroundStyle(D.text2)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -978,23 +977,34 @@ struct FachDetailView: View {
     /// über den rechten Rand hinausrechnen.
     private var uebersichtTab: some View {
         GeometryReader { geo in
-            let spaltenAbstand: CGFloat = 16
-            if geo.size.width >= D.einspaltBreite {
-                HStack(alignment: .top, spacing: spaltenAbstand) {
-                    syncKarte
-                        .frame(width: (geo.size.width - spaltenAbstand) * 1.7 / 2.7)
-                    kennzahlSpalte
-                        .frame(width: (geo.size.width - spaltenAbstand) / 2.7)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: spaltenAbstand) {
-                    syncKarte
-                    kennzahlSpalte
-                }
+            // Der Reiter war der einzige der fünf ohne ScrollView: unterhalb
+            // von `D.einspaltBreite` stapeln sich die Spalten, der Inhalt
+            // wurde dann unten abgeschnitten und war nicht erreichbar.
+            ScrollView(.vertical) {
+                spalten(breite: geo.size.width)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
         .padding(.horizontal, D.inhaltRand)
         .padding(.top, D.inhaltRand)
+    }
+
+    @ViewBuilder
+    private func spalten(breite: CGFloat) -> some View {
+        let spaltenAbstand: CGFloat = 16
+        if breite >= D.einspaltBreite {
+            HStack(alignment: .top, spacing: spaltenAbstand) {
+                syncKarte
+                    .frame(width: (breite - spaltenAbstand) * 1.7 / 2.7)
+                kennzahlSpalte
+                    .frame(width: (breite - spaltenAbstand) / 2.7)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: spaltenAbstand) {
+                syncKarte
+                kennzahlSpalte
+            }
+        }
     }
 
     // MARK: - Linke Spalte: Synchronisation
@@ -1325,7 +1335,7 @@ struct FachDetailView: View {
                     }
                     .liquidGlassGruppe()
                 }
-                .liquidGlassCard(padding: 18)
+                .liquidGlassCard(padding: D.kartenInnenrand)
 
                 // 2. Automatischer Sync-Zeitplan
                 VStack(alignment: .leading, spacing: 12) {
@@ -1338,7 +1348,7 @@ struct FachDetailView: View {
 
                     PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
                 }
-                .liquidGlassCard(padding: 18)
+                .liquidGlassCard(padding: D.kartenInnenrand)
 
                 // 3. Zielordner – kanonischer Ort für die Ablage-Einstellung
                 VStack(alignment: .leading, spacing: 12) {
@@ -1380,7 +1390,7 @@ struct FachDetailView: View {
                         }
                     }
                 }
-                .liquidGlassCard(padding: 18)
+                .liquidGlassCard(padding: D.kartenInnenrand)
             }
             .padding(.horizontal, D.inhaltRand)
             .padding(.top, D.inhaltRand)

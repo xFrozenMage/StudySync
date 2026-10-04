@@ -110,7 +110,7 @@ struct IliasAbgabePanel: View {
             .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, minHeight: 220)
-        .liquidGlassCard(padding: 18)
+        .liquidGlassCard(padding: D.kartenInnenrand)
     }
 
     // MARK: - Header Bereich
