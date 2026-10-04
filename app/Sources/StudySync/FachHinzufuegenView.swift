@@ -84,9 +84,9 @@ struct FachHinzufuegenView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if !quellen.isEmpty {
                         QuellenChipAuswahl(quellen: quellen, auswahl: $gewaehlteQuelle)
-                        Divider().opacity(0.35)
+                        DTrennlinie()
                         formular
-                        Divider().opacity(0.35)
+                        DTrennlinie()
                         speicherOrtWahl
                     }
                 }
@@ -94,7 +94,7 @@ struct FachHinzufuegenView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
 
-            Divider().opacity(0.4)
+            DTrennlinie()
             aktionsZeile
                 .padding(.top, 14)
         }
@@ -102,7 +102,16 @@ struct FachHinzufuegenView: View {
         // Höhe passt sich dem Inhalt an, aber nur bis zur Bildschirmhöhe –
         // sonst würde der Dialog auf einem kleinen Bildschirm unten abgeschnitten.
         .frame(width: 540, height: min(620, hoeheImFenster))
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background {
+            DVerlauf()
+        }
+        // Variante D ist ein Dunkel-Design mit festen Werten. Der Dialog hängt
+        // als Sheet am Hauptfenster und erbt das Schema zwar – ohne die
+        // eigene Vorgabe lägen die halbtransparenten Weiß-Flächen bei hellem
+        // System auf Weiß statt auf Schwarz.
+        .preferredColorScheme(.dark)
+        // Systemknöpfe, Checkbox und Fokusringe der Ablaufsteuerung.
+        .tint(D.akzentFuellung)
         .onAppear {
             if gewaehlteQuelle.isEmpty {
                 gewaehlteQuelle = quellen.first?.quelle ?? ""
@@ -151,9 +160,10 @@ struct FachHinzufuegenView: View {
             Image(systemName: "plus.circle")
                 .symbolRenderingMode(.hierarchical)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(D.akzent)
             Text("Fach hinzufügen")
-                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(D.text)
             Spacer()
         }
     }
@@ -209,21 +219,24 @@ struct FachHinzufuegenView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Speicherort")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(D.text2)
                 Text(speicherortText)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(gewaehlterPfad == nil ? .secondary : .primary)
+                    .foregroundStyle(D.textPfad)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(D.pfadBox, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .help(speicherortText)
             }
             Spacer(minLength: 8)
             Button("Auswählen …") { zeigeOrdnerPicker = true }
-                .controlSize(.small)
+                .dLinkKnopf()
                 .help("Eigenen Zielordner für dieses Fach wählen")
             if gewaehlterPfad != nil {
                 Button("Standard") { gewaehlterPfad = nil }
-                    .controlSize(.small)
+                    .dLinkKnopf()
                     .help("Zielordner aus den Einstellungen verwenden")
             }
         }
@@ -265,12 +278,16 @@ struct FachHinzufuegenView: View {
                     model.runFach(["kurse"])
                 } label: {
                     if model.kurseLaeuft {
-                        ProgressView().controlSize(.small)
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(D.akzent)
                     } else {
                         Label("Kurse aktualisieren", systemImage: "arrow.clockwise")
                             .font(.system(size: 12, design: .rounded))
                     }
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(D.akzent)
                 .disabled(model.kurseLaeuft)
             }
 
@@ -278,16 +295,33 @@ struct FachHinzufuegenView: View {
                 Toggle("Vorlage übernehmen", isOn: $vorlageAnwenden)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(D.text2)
                     .help("Übernimmt Regeln, Abgabe-Stichworte und Sync-Zeitplan der gespeicherten Vorlage auf das neue Fach")
             }
 
             Spacer()
 
             Button("Abbrechen", role: .cancel) { dismiss() }
+                .buttonStyle(.plain)
+                .font(.system(size: 13, design: .rounded))
+                .foregroundStyle(D.text)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(D.flaecheKarte,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(D.randKarte, lineWidth: 1))
                 .keyboardShortcut(.cancelAction)
 
             Button("Hinzufügen") { hinzufuegen() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .frame(height: 28)
+                .background(D.akzentFuellung,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .opacity(istHinzufuegenMoeglich ? 1 : 0.4)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!istHinzufuegenMoeglich)
         }

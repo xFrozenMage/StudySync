@@ -31,7 +31,7 @@ struct QuellenChipAuswahl: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Quelle")
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(D.text2)
             FlowLayout {
                 ForEach(quellen) { eintrag in
                     chip(eintrag)
@@ -134,17 +134,17 @@ struct KursAuswahl: View {
                 VStack(spacing: 10) {
                     Image(systemName: "tray")
                         .font(.system(size: 28))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(D.text2)
                     Text("Noch keine Kursliste gespeichert.\nKlicke unten auf „Kurse aktualisieren“.")
                         .font(.system(size: 12, design: .rounded))
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(D.text2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if treffer.isEmpty {
                 Text("Kein Kurs für „\(suche)“ gefunden.")
                     .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(D.text2)
                     .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
@@ -162,17 +162,18 @@ struct KursAuswahl: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(D.text2)
             TextField("Kurs suchen, z. B. „Informatik“", text: $suche)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, design: .rounded))
+                .foregroundStyle(D.text)
             if !suche.isEmpty {
                 Button {
                     suche = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(D.text2)
                 }
                 .buttonStyle(.plain)
                 .help("Suche leeren")
@@ -214,7 +215,7 @@ struct KursAuswahl: View {
             if let id = auswahl {
                 Text("Kurs-ID \(id)")
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(D.text2)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 8)
             }
@@ -247,16 +248,17 @@ struct KursAuswahl: View {
             HStack(spacing: 8) {
                 Image(systemName: "book.closed")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(D.text2)
                     .frame(width: 18)
                 Text(kurs.name)
                     .font(.system(size: 12, design: .rounded))
+                    .foregroundStyle(D.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
                 Text("#\(kurs.id)")
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(D.text2)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -282,15 +284,16 @@ struct QuellenFeld: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(titel)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(D.text2)
             TextField(platzhalter ?? titel, text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, design: .rounded))
+                .foregroundStyle(D.text)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+                    .strokeBorder(D.randKarte, lineWidth: 1))
         }
     }
 }
@@ -304,7 +307,7 @@ struct QuellenHinweis: View {
              ? "Lädt automatisch herunter. Für die Anmeldung bei \(quelle.label) wird das Passwort aus den Einstellungen (→ Anmeldungen) verwendet."
              : "Lädt automatisch herunter – kein Login nötig. Regeln, Abgabe-Erkennung & Sync funktionieren wie gewohnt.")
             .font(.system(size: 11, design: .rounded))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(D.text2)
             .padding(.top, 2)
     }
 }

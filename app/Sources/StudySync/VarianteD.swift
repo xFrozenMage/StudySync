@@ -170,6 +170,19 @@ extension View {
     }
 }
 
+/// Die Trennlinie der Variante D: 1px Weiß 8 %.
+///
+/// `Divider()` malt eine Systemlinie, die je nach Einstellung heller ist als
+/// der Kartenrand – auf dem dunklen Grund fällt sie dann auf. Hier ist sie
+/// darum ein Rechteck mit genau `D.trennTabs`.
+struct DTrennlinie: View {
+    var body: some View {
+        Rectangle()
+            .fill(D.trennTabs)
+            .frame(height: 1)
+    }
+}
+
 // MARK: - Schrift
 
 extension View {
@@ -203,6 +216,14 @@ extension View {
     /// Linkartiger Text ohne Unterstreichung, 13, #4da3ff.
     func dLink() -> some View {
         font(.system(size: 13, design: .rounded))
+            .foregroundStyle(D.akzent)
+    }
+
+    /// Nebenaktion als Knopf im Linkstil (12, medium, #4da3ff) – für
+    /// „Auswählen …“ und vergleichbare Klickziele in Dialogen.
+    func dLinkKnopf() -> some View {
+        buttonStyle(.plain)
+            .font(.system(size: 12, weight: .medium, design: .rounded))
             .foregroundStyle(D.akzent)
     }
 }
