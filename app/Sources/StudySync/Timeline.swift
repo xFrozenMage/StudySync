@@ -370,22 +370,23 @@ struct TimelinePanel: View {
     var body: some View {
         ZStack {
             VStack(alignment: .leading, spacing: 14) {
-                // Liquid Glass Subheader
+                // Kopfzeile der Wochenübersicht
                 HStack(spacing: 12) {
                     HStack(spacing: 6) {
                         Image(systemName: "clock.arrow.circlepath")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(D.akzent)
                         Text("Wochenübersicht")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(D.text)
                         Text("· Links: öffnen · Rechts: Menü")
                             .font(.system(size: 11, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(D.text2)
                     }
 
                     Spacer()
 
-                    // Echter Liquid Glass Capsule Slider
+                    // Segment-Auswahl der Wochen
                     LiquidGlassCapsuleSlider(
                         items: TimelineFilter.allCases,
                         selection: $filter,
@@ -394,17 +395,10 @@ struct TimelinePanel: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .background(D.flaecheKarte, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.18), Color.primary.opacity(0.06)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.8
-                        )
+                        .strokeBorder(D.randKarte, lineWidth: 1)
                 )
 
                 // Scrollable Timeline tree starting directly at top
@@ -757,7 +751,7 @@ private struct TimelineKnoten: View {
                     .stroke(Color.secondary.opacity(0.3), lineWidth: 2)
                     .frame(width: 8, height: 8)
             } else {
-                let nodeColor = hatUpdate ? Color.orange : farbe
+                let nodeColor = hatUpdate ? D.statusRot : farbe
 
                 Circle()
                     .fill(nodeColor)
@@ -943,7 +937,7 @@ private struct TimelineDateiKarte: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Rectangle().fill(.regularMaterial)
+                Rectangle().fill(D.zeile)
                 if let thumbnail = thumbnail {
                     Image(nsImage: thumbnail)
                         .resizable()
@@ -963,7 +957,7 @@ private struct TimelineDateiKarte: View {
             .overlay(alignment: .topLeading) {
                 if datei.istNeu {
                     Circle()
-                        .fill(Color.blue)
+                        .fill(D.akzent)
                         .frame(width: 8, height: 8)
                         .offset(x: 8, y: 8)
                 }
@@ -980,14 +974,11 @@ private struct TimelineDateiKarte: View {
         .frame(width: 90, height: 135)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(.regularMaterial)
-                .shadow(color: .black.opacity(isFocused ? 0.35 : 0.18),
-                        radius: isFocused ? 14 : 6,
-                        x: 0, y: isFocused ? 8 : 3)
+                .fill(D.flaecheKarte)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(.white.opacity(0.25), lineWidth: 1)
+                .strokeBorder(isFocused ? D.akzent.opacity(0.6) : D.randKarte, lineWidth: 1)
         )
         .overlay(alignment: .topTrailing) {
             if datei.aktualisiert {
@@ -1003,7 +994,7 @@ private struct TimelineDateiKarte: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 3)
-                    .background(Color.orange.opacity(0.9))
+                    .background(D.statusRot.opacity(0.9))
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)

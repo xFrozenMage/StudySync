@@ -74,6 +74,17 @@ struct EinstellungenView: View {
 
             bottomHilfeLeiste
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        // Variante D ist ein festes Dunkel-Design: ohne diese Vorgabe kämen
+        // Schalter und Regler in Systemblau bzw. Systemorange statt im Akzent.
+        .preferredColorScheme(.dark)
+        .tint(D.akzent)
+        // Die Reiterleiste des Settings-Fensters ist eine Fenster-Toolbar: ohne
+        // diese Zeile bliebe darüber ein grauer Systemstreifen stehen, während
+        // der Rest des Fensters den dunklen Verlauf zeigt.
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .dHintergrund()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(width: (NSScreen.main?.frame.width ?? 800) / 2)
         .onAppear {
@@ -103,17 +114,17 @@ struct EinstellungenView: View {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: aktiveHilfe != nil ? "info.circle.fill" : "cursorarrow.rays")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(aktiveHilfe != nil ? Color.blue : Color.secondary)
+                    .foregroundStyle(aktiveHilfe != nil ? D.akzent : D.text2)
 
                 Text(aktiveHilfe ?? "Bewege den Mauszeiger über eine Einstellung, um hier sofort eine Erklärung zu sehen.")
                     .font(.system(size: 11, weight: aktiveHilfe != nil ? .medium : .regular, design: .rounded))
-                    .foregroundStyle(aktiveHilfe != nil ? Color.primary : Color.secondary)
+                    .foregroundStyle(aktiveHilfe != nil ? D.text : D.text2)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color(NSColor.windowBackgroundColor))
+            .background(D.flaecheKarte)
         }
     }
 
@@ -134,7 +145,7 @@ struct EinstellungenView: View {
             Text(titel)
             Image(systemName: "info.circle")
                 .font(.system(size: 10))
-                .foregroundStyle(Color.secondary.opacity(0.6))
+                .foregroundStyle(D.text2.opacity(0.6))
         }
         .help(hilfe)
     }
@@ -267,7 +278,6 @@ struct EinstellungenView: View {
                 Text("Bestimmt, welche Info-Karten auf der Startseite („Übersicht“) eingeblendet werden.")
             }
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - Tab 2: Benachrichtigungen
@@ -358,7 +368,6 @@ struct EinstellungenView: View {
                      : "Bestätigte Termine werden in dieser Liste der macOS-Erinnerungen-App eingetragen.")
             }
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - Tab 3: Anmeldungen & Abgabe
@@ -417,7 +426,6 @@ struct EinstellungenView: View {
                 Text("Die Sicherheitsabfrage schützt vor unabsichtlichem Absenden. Das Cache-Intervall stellt sicher, dass neue Semesterblätter automatisch erkannt werden.")
             }
         }
-        .formStyle(.grouped)
     }
 
     /// Kopfzeile einer Quelle: Symbol, Name, Anmeldungsart und Status-Punkt.
@@ -437,7 +445,7 @@ struct EinstellungenView: View {
             Spacer()
             Image(systemName: AppEinstellungen.hatQuellenPasswort(quelle.quelle)
                   ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(AppEinstellungen.hatQuellenPasswort(quelle.quelle) ? .green : .secondary)
+                .foregroundStyle(AppEinstellungen.hatQuellenPasswort(quelle.quelle) ? D.statusGruen : D.text2)
                 .font(.system(size: 12))
         }
     }
@@ -457,7 +465,7 @@ struct EinstellungenView: View {
         if AppEinstellungen.hatQuellenPasswort(quelle.quelle) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(D.statusGruen)
                 Text("Passwort im Schlüsselbund gespeichert.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -465,7 +473,7 @@ struct EinstellungenView: View {
         } else {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(D.akzent)
                 Text("Ohne Passwort werden nur öffentliche Dateien geladen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -682,7 +690,6 @@ struct EinstellungenView: View {
                 Text("Da StudySync für den Dauerbetrieb konzipiert ist (⌘Q wird abgefangen), kannst du sie hier explizit schließen.")
             }
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - Hilfsfunktionen

@@ -195,10 +195,10 @@ struct AltklausurenPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
-                    Circle().fill(Color.indigo.opacity(0.14)).frame(width: 34, height: 34)
+                    Circle().fill(D.akzent.opacity(0.14)).frame(width: 34, height: 34)
                     Image(systemName: "books.vertical.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(D.akzent)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -217,12 +217,12 @@ struct AltklausurenPanel: View {
             }
         }
         .padding(14)
-        .liquidGlassCard(cornerRadius: 14, padding: 0)
+        .liquidGlassCard(padding: 0)
     }
 
     private var quelleZeile: some View {
         HStack(spacing: 6) {
-            LiquidGlassPill(text: "db.fachschaft.tf", systemImage: "building.columns", tint: .indigo)
+            LiquidGlassPill(text: "db.fachschaft.tf", systemImage: "building.columns", tint: D.akzent)
             if zustand.laedtKatalog {
                 LiquidGlassPill(text: "Katalog wird geladen …", systemImage: "arrow.triangle.2.circlepath")
             } else if zustand.daten != nil {
@@ -381,7 +381,7 @@ struct AltklausurenPanel: View {
 
     private var kursKarte: some View {
         VStack(alignment: .leading, spacing: 10) {
-            KartenKopf(systemImage: "magnifyingglass", tint: .indigo, titel: "Kurs in der Datenbank")
+            KartenKopf(systemImage: "magnifyingglass", titel: "Kurs in der Datenbank")
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -399,12 +399,12 @@ struct AltklausurenPanel: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
 
             if zustand.gewaehlterKurs != nil {
                 HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(D.statusGruen)
                     Text("Gewählt: \(kursName)").font(.system(size: 11, weight: .semibold, design: .rounded))
                     Spacer()
                     Button("Zurücksetzen") {
@@ -415,7 +415,7 @@ struct AltklausurenPanel: View {
                     }
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .buttonStyle(.plain)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(D.statusRot)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -462,7 +462,7 @@ struct AltklausurenPanel: View {
             }
         }
         .padding(14)
-        .liquidGlassCard(cornerRadius: 14, padding: 0)
+        .liquidGlassCard(padding: 0)
     }
 
     // MARK: - Werkzeugleiste
@@ -491,7 +491,7 @@ struct AltklausurenPanel: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(minWidth: 200, maxWidth: 300)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
 
             LiquidGlassCapsuleSlider(items: Self.kategorien,
@@ -555,7 +555,7 @@ struct AltklausurenPanel: View {
             }
         }
         .padding(14)
-        .liquidGlassCard(cornerRadius: 14, padding: 0)
+        .liquidGlassCard(padding: 0)
     }
 
     private var leererZustand: some View {
@@ -654,7 +654,6 @@ struct AltklausurenPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 KartenKopf(systemImage: zustand.laeuft ? "arrow.down.circle" : "checkmark.seal",
-                           tint: zustand.laeuft ? .blue : (zustand.bilanz.fehler > 0 ? .orange : .green),
                            titel: zustand.laeuft ? "Wird geladen" : "Abgeschlossen")
 
                 if zustand.laeuft {
@@ -723,11 +722,11 @@ struct AltklausurenPanel: View {
             if let meldung = zustand.meldung {
                 Text(meldung)
                     .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(D.statusRot)
             }
         }
         .padding(14)
-        .liquidGlassCard(cornerRadius: 14, padding: 0)
+        .liquidGlassCard(padding: 0)
     }
 
     private func bilanzKachel(icon: String, farbe: Color, zahl: Int, label: String) -> some View {
@@ -745,7 +744,7 @@ struct AltklausurenPanel: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 9)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .stroke(farbe.opacity(0.18), lineWidth: 0.8))
     }

@@ -51,7 +51,7 @@ struct MaterialQuellenKarte: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            KartenKopf(systemImage: "square.stack.3d.down.forward.fill", tint: .indigo,
+            KartenKopf(systemImage: "square.stack.3d.down.forward.fill",
                        titel: "Material-Quellen",
                        Untertitel: "Woher der Sync lädt – ein Fach kann mehrere haben.",
                       aktion: {
@@ -62,13 +62,13 @@ struct MaterialQuellenKarte: View {
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.indigo)
+                .foregroundStyle(D.akzent)
             })
 
             if let hinweis {
                 Label(hinweis, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(D.statusRot)
             }
 
             VStack(spacing: 0) {
@@ -90,7 +90,7 @@ struct MaterialQuellenKarte: View {
             }
             .liquidGlassGruppe()
         }
-        .liquidGlassCard(cornerRadius: 14, padding: 18)
+        .liquidGlassCard(padding: 18)
         .sheet(isPresented: $zeigeHinzu) {
             QuelleHinzufuegenSheet(fach: fach)
                 .environmentObject(model)
@@ -182,9 +182,9 @@ private struct MaterialQuellenZeile: View {
                 if istAbgabeZiel {
                     Label("Abgabe-Ziel", systemImage: "checkmark.seal.fill")
                         .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(D.statusRot)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.14)))
+                        .background(Capsule().fill(D.statusRot.opacity(0.14)))
                         .help("In diesen Kurs wird abgegeben – er hängt fest an "
                               + "diesem ILIAS-Kurs und wird nicht erneut gefragt")
                 }
@@ -192,9 +192,9 @@ private struct MaterialQuellenZeile: View {
                 if bindung.regeln.endungen != nil || bindung.regeln.ausschlussStichworte?.isEmpty == false {
                     Text("Regeln")
                         .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.indigo)
+                        .foregroundStyle(D.akzent)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.indigo.opacity(0.12)))
+                        .background(Capsule().fill(D.akzent.opacity(0.12)))
                         .help("Diese Quelle hat eine eigene Datei-Auswahl")
                 }
 
@@ -272,7 +272,7 @@ struct AbgabeOrtKarte: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            KartenKopf(systemImage: "tray.and.arrow.up.fill", tint: .orange,
+            KartenKopf(systemImage: "tray.and.arrow.up.fill",
                        titel: "Abgabe-Ort",
                        Untertitel: "Wohin abgegeben wird – getrennt von den Quellen oben.")
 
@@ -290,7 +290,7 @@ struct AbgabeOrtKarte: View {
             }
             .liquidGlassGruppe()
         }
-        .liquidGlassCard(cornerRadius: 14, padding: 18)
+        .liquidGlassCard(padding: 18)
     }
 
     private var aktiveKennung: String? {
@@ -494,7 +494,7 @@ struct FachAnbindungsStatus: View {
                 Button("Ändern", action: onKonfigurieren)
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(.indigo)
+                    .foregroundStyle(D.akzent)
                     .help("Quellen und Abgabe-Ort in „Regeln & Sync“ einrichten")
             }
         }
@@ -589,7 +589,7 @@ struct DateiregelnSicht: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(D.statusRot)
                 }
 
                 ScrollView {
@@ -600,7 +600,7 @@ struct DateiregelnSicht: View {
                     }
                 }
                 .frame(height: 150)
-                .background(Color.primary.opacity(0.03),
+                .background(D.flaecheListe,
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         } else {
@@ -658,7 +658,7 @@ struct DateiregelnSicht: View {
                 Label("Leere Auswahl: von dieser Quelle kommt keine Datei.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 10, design: .rounded))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(D.statusRot)
             } else {
                 Text("\(endungen.count) von \(model.dateitypen?.standard.count ?? 0) "
                      + "Endungen gewählt")
@@ -698,12 +698,12 @@ private struct EndungsChip: View {
                 .background {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(gewaehlt ? Color.accentColor.opacity(0.18)
-                             : Color.primary.opacity(0.05))
+                             : D.flaecheListe)
                 }
                 .overlay {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .stroke(gewaehlt ? Color.accentColor.opacity(0.5)
-                             : Color.primary.opacity(0.08), lineWidth: 1)
+                             : D.randKarte, lineWidth: 1)
                 }
                 .contentShape(Rectangle())
         }

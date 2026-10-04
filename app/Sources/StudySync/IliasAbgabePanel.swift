@@ -110,7 +110,7 @@ struct IliasAbgabePanel: View {
             .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, minHeight: 220)
-        .liquidGlassCard(cornerRadius: 14, padding: 18)
+        .liquidGlassCard(padding: 18)
     }
 
     // MARK: - Header Bereich
@@ -125,10 +125,10 @@ struct IliasAbgabePanel: View {
 
                     Text("ilias.uni-freiburg.de")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(D.akzent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.12), in: Capsule())
+                        .background(D.akzent.opacity(0.12), in: Capsule())
                 }
 
                 if let daten = abgabeDaten {
@@ -172,7 +172,7 @@ struct IliasAbgabePanel: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.06), in: Capsule())
+                .background(D.flaecheListe, in: Capsule())
             }
             .buttonStyle(.plain)
             .disabled(istAmLaden || istAmHintergrundLaden || uploadLaeuft)
@@ -220,8 +220,8 @@ struct IliasAbgabePanel: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.blue.opacity(0.2), lineWidth: 0.5))
+                    .background(D.akzent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(D.akzent.opacity(0.2), lineWidth: 0.5))
                 }
                 .menuStyle(.borderlessButton)
 
@@ -253,10 +253,10 @@ struct IliasAbgabePanel: View {
                             Text(exTitle)
                                 .font(.system(size: 10, design: .rounded))
                         }
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(D.akzent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.08), in: Capsule())
+                        .background(D.akzent.opacity(0.08), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .help("Öffnet '\(exTitle)' direkt in ILIAS")
@@ -266,14 +266,14 @@ struct IliasAbgabePanel: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.04), in: Capsule())
+                        .background(D.flaecheListe, in: Capsule())
                 }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(D.flaecheListe, lineWidth: 0.5))
     }
 
     // MARK: - Assignments Liste
@@ -294,7 +294,7 @@ struct IliasAbgabePanel: View {
             // Status-Icon
             Image(systemName: assignment.isAbgegeben ? "checkmark.circle.fill" : (assignment.isFristAbgelaufen ? "clock.badge.xmark" : "tray.and.arrow.up.fill"))
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(assignment.isAbgegeben ? Color.green : (assignment.isFristAbgelaufen ? Color.secondary : Color.blue))
+                .foregroundStyle(assignment.isAbgegeben ? D.statusGruen : (assignment.isFristAbgelaufen ? Color.secondary : D.akzent))
                 .frame(width: 18)
 
             // Woche & Titel
@@ -312,7 +312,7 @@ struct IliasAbgabePanel: View {
                 if !assignment.deadlineStr.isEmpty {
                     Text("Frist: \(assignment.deadlineStr)")
                         .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(assignment.isFristAbgelaufen ? Color.secondary : Color.orange)
+                        .foregroundStyle(assignment.isFristAbgelaufen ? Color.secondary : D.statusRot)
                 }
             }
 
@@ -321,11 +321,11 @@ struct IliasAbgabePanel: View {
             // Status Badge
             Text(assignment.statusStr)
                 .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundStyle(assignment.isAbgegeben ? Color.green : (assignment.isFristAbgelaufen ? Color.secondary : Color.blue))
+                .foregroundStyle(assignment.isAbgegeben ? D.statusGruen : (assignment.isFristAbgelaufen ? Color.secondary : D.akzent))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(
-                    (assignment.isAbgegeben ? Color.green : (assignment.isFristAbgelaufen ? Color.primary : Color.blue)).opacity(0.08),
+                    (assignment.isAbgegeben ? D.statusGruen : (assignment.isFristAbgelaufen ? Color.primary : D.akzent)).opacity(0.08),
                     in: Capsule()
                 )
 
@@ -340,8 +340,8 @@ struct IliasAbgabePanel: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(.green)
+                .background(D.statusGruen.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(D.statusGruen)
                 .help("Lokale Abgabe-PDF bereit: \(datei.path)")
             } else {
                 Button {
@@ -367,7 +367,7 @@ struct IliasAbgabePanel: View {
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(D.akzent)
                     .help("Öffnet diese Übungseinheit direkt in ILIAS")
                 }
 
@@ -386,15 +386,15 @@ struct IliasAbgabePanel: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(assignment.isFristAbgelaufen ? .secondary : .blue)
+                .tint(assignment.isFristAbgelaufen ? .secondary : D.akzent)
                 .disabled(uploadLaeuft || lokaleDatei == nil)
                 .help(assignment.isFristAbgelaufen ? "Frist abgelaufen (Semesterpause): Trockenlauf testet die Navigation und erstellt einen Screenshot." : "Lädt deine fertige PDF direkt in ILIAS hoch.")
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.04), lineWidth: 0.5))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(D.flaecheListe, lineWidth: 0.5))
     }
 
     // MARK: - Hinweise & Logs
@@ -433,10 +433,10 @@ struct IliasAbgabePanel: View {
                             Text("In ILIAS öffnen")
                         }
                         .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.blue)
+                        .foregroundStyle(D.akzent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                        .background(D.akzent.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
                     }
                     .buttonStyle(.plain)
                 }
@@ -461,8 +461,8 @@ struct IliasAbgabePanel: View {
             }
         }
         .padding(12)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(D.flaecheListe, lineWidth: 0.5))
     }
 
     private var startPruefungHinweis: some View {
@@ -493,7 +493,7 @@ struct IliasAbgabePanel: View {
                 HStack(spacing: 6) {
                     Image(systemName: "camera.fill")
                         .font(.system(size: 10))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(D.statusGruen)
                     Text("Quittung gesichert:")
                         .font(.system(size: 10, design: .rounded))
                         .foregroundStyle(.secondary)
@@ -502,7 +502,7 @@ struct IliasAbgabePanel: View {
                     }
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .buttonStyle(.plain)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(D.akzent)
                 }
                 .padding(.horizontal, 4)
             }

@@ -91,10 +91,7 @@ struct DashboardView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 20)
         }
-        .background {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea(edges: .top)
-        }
+        .dHintergrund()
         .onReceive(NotificationCenter.default.publisher(for: .dashboardEinstellungGeaendert)) { _ in
             kartenVersion = UUID()
         }
@@ -317,14 +314,14 @@ private struct TerminZeile: View {
             Spacer()
             Text(datumText)
                 .font(.system(size: 11, weight: .bold, design: .rounded))
-                .foregroundStyle(datumText == "heute" ? Color.white : Color.primary)
+                .foregroundStyle(datumText == "heute" ? Color.white : D.text2)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
                 .background(
-                    Capsule().fill(datumText == "heute" ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.ultraThinMaterial))
+                    Capsule().fill(datumText == "heute" ? AnyShapeStyle(D.akzentFuellung) : AnyShapeStyle(D.flaecheListe))
                 )
                 .overlay(
-                    Capsule().stroke(datumText == "heute" ? Color.orange.opacity(0.3) : Color.primary.opacity(0.08), lineWidth: 0.5)
+                    Capsule().strokeBorder(datumText == "heute" ? D.akzentFuellung.opacity(0.4) : D.randKarte, lineWidth: 1)
                 )
         }
         .padding(.vertical, 6)
@@ -357,13 +354,14 @@ private struct DashboardKarte<Inhalt: View>: View {
                 Image(systemName: icon)
                     .symbolRenderingMode(.hierarchical)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(D.akzent)
                 Text(titel)
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(D.text)
             }
             inhalt()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 14, padding: 16)
+        .liquidGlassCard(padding: 16)
     }
 }

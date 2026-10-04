@@ -46,7 +46,7 @@ struct RegelChipsZeile: View {
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(hovered ? Color.primary.opacity(0.05) : Color.clear)
+                        .fill(hovered ? D.flaecheListe : Color.clear)
                 )
                 .contentShape(Rectangle())
             }
@@ -130,7 +130,7 @@ struct RegelEingabefeld: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(D.flaecheListe, in: Capsule())
         .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
         .frame(maxWidth: 240)
     }

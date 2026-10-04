@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
     private func baueHauptfenster() {
         let fenster = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -148,13 +148,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         fenster.delegate = self
         fenster.titlebarAppearsTransparent = true
         fenster.titleVisibility = .hidden
+        // Dunkler Fensterrahmen, sonst blitzt beim Start Weiß auf, während die
+        // Spalten ihren Verlauf noch nicht gezeichnet haben.
+        fenster.backgroundColor = D.fensterUnten.alsNSColor
         fenster.toolbar = NSToolbar(identifier: "HauptfensterToolbar")
         fenster.toolbarStyle = .unified
         let host = NSHostingController(rootView: FachListeView().environmentObject(model))
         fenster.contentViewController = host
         // NSHostingController schrumpft das Fenster auf die View-Größe →
         // explizite Fenstergröße setzen (damit die Fächerliste groß erscheint).
-        fenster.setContentSize(NSSize(width: 1000, height: 640))
+        fenster.setContentSize(NSSize(width: 1180, height: 760))
         fenster.setFrameAutosaveName("Hauptfenster")
         fenster.center()
         hauptFenster = fenster
@@ -739,13 +742,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// Erzwingt die eingestellte Seitenleisten-Breite an der NSSplitView des
-    /// Hauptfensters. SwiftUI legt `ideal` nur beim Erstaufbau an – nach einer
-    /// manuell gezogenen Trennlinie bzw. Fenster-Wiederherstellung merkt es sich
-    /// den alten Wert. Deshalb die Breite hier direkt setzen.
+    /// Erzwingt die Seitenleisten-Breite der Variante D (232). SwiftUI legt
+    /// `ideal` nur beim Erstaufbau an – nach einer manuell gezogenen Trennlinie
+    /// bzw. Fenster-Wiederherstellung merkt es sich den alten Wert. Deshalb die
+    /// Breite hier direkt setzen.
     private func wendeSeitenleistenBreiteAn() {
         guard let fenster = hauptFenster, let content = fenster.contentView else { return }
-        let ziel = AppEinstellungen.seitenleistenBreite
+        let ziel = D.sidebarBreite
         var stapel = [content]
         while let view = stapel.popLast() {
             if let teiler = view as? NSSplitView, teiler.subviews.count >= 2 {

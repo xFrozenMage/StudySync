@@ -57,15 +57,15 @@ struct QuellenChipAuswahl: View {
             .padding(.vertical, 6)
             .background {
                 Capsule().fill(zu
-                    ? Color.primary.opacity(0.03)
+                    ? D.flaecheListe
                     : (gewaehlt
                        ? Quellen.farbe(eintrag.farbe).opacity(0.18)
-                       : Color.primary.opacity(0.05)))
+                       : D.flaecheListe))
             }
             .overlay {
                 Capsule().stroke(gewaehlt
                     ? Quellen.farbe(eintrag.farbe).opacity(0.55)
-                    : Color.primary.opacity(0.08), lineWidth: 1)
+                    : D.randKarte, lineWidth: 1)
             }
             .opacity(zu ? 0.45 : 1)
             .contentShape(Capsule())
@@ -152,10 +152,10 @@ struct KursAuswahl: View {
             }
         }
         .frame(height: hoehe - 38)
-        .background(.ultraThinMaterial,
+        .background(D.flaecheListe,
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+            .strokeBorder(D.randKarte, lineWidth: 1))
     }
 
     private var suchZeile: some View {
@@ -180,9 +180,9 @@ struct KursAuswahl: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
+            .strokeBorder(D.randKarte, lineWidth: 1))
     }
 
     /// Nach der Auswahl: der ganze Formularbereich wird zur Zusammenfassung.
@@ -193,7 +193,7 @@ struct KursAuswahl: View {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(D.statusGruen)
                 Text(gewaehlterKurs?.name ?? "")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .lineLimit(2)
@@ -205,7 +205,7 @@ struct KursAuswahl: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.orange)
+                .foregroundStyle(D.statusRot)
                 .help("Anderen Kurs wählen")
             }
             .padding(.horizontal, 10)
@@ -222,10 +222,10 @@ struct KursAuswahl: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color.green.opacity(0.08),
+        .background(D.statusGruen.opacity(0.08),
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .stroke(Color.green.opacity(0.3), lineWidth: 0.8))
+            .stroke(D.statusGruen.opacity(0.3), lineWidth: 0.8))
     }
 
     private var trefferListe: some View {
@@ -288,7 +288,7 @@ struct QuellenFeld: View {
                 .font(.system(size: 13, design: .rounded))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
         }

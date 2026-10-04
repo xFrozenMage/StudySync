@@ -33,6 +33,9 @@ struct LiquidGlassCapsuleSlider<T: Hashable>: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        // Auswahl in Akzent statt System-Orange – sonst stünde im Fenster ein
+        // zweiter Akzent, den Variante D nicht kennt.
+        .tint(D.akzent)
         .fixedSize()
         .overlay(alignment: .topLeading) {
             if badge != nil { badgeOverlay }
@@ -53,7 +56,7 @@ struct LiquidGlassCapsuleSlider<T: Hashable>: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Color.orange, in: Capsule())
+                        .background(D.akzentFuellung, in: Capsule())
                         .position(
                             x: segBreite * CGFloat(index) + segBreite - 9,
                             y: 4

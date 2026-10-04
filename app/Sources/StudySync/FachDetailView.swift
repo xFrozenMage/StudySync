@@ -119,7 +119,7 @@ struct EigenenOrdnerEditor: View {
                 .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(hovered ? Color.primary.opacity(0.05) : Color.clear)
+                        .fill(hovered ? D.flaecheListe : Color.clear)
                 )
                 .contentShape(Rectangle())
             }
@@ -181,7 +181,7 @@ struct EigenenOrdnerEditor: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(D.flaecheListe, in: Capsule())
                     .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
                 }
                 .padding(.top, 4)
@@ -324,7 +324,7 @@ private struct EigenordnerZeile: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(.ultraThinMaterial, in: Capsule())
+                .background(D.flaecheListe, in: Capsule())
                 .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 0.8))
                 .frame(maxWidth: 240)
             }
@@ -335,7 +335,7 @@ private struct EigenordnerZeile: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -381,11 +381,6 @@ struct FachDetailView: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
 
-    /// Akzentfarbe der Tab-Leiste (aktiver Text + Unterstrich). In beiden
-    /// Farbmodi lesbar – der Kopf hat keinen Material-Hintergrund mehr, auf
-    /// dem ein weißer Text im Light Mode verschwände.
-    private static let tabAkzent = Color(red: 0.15, green: 0.58, blue: 1.0)
-
     private let WOCHENTAGE_KEYS = ["montag", "dienstag", "mittwoch", "donnerstag",
                                    "freitag", "samstag", "sonntag"]
 
@@ -410,7 +405,6 @@ struct FachDetailView: View {
     @State private var timelineWochen: [TimelineWoche] = []
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
     @State private var cacheUpdateTrigger = UUID()
-    @State private var idKopiert = false
     // Doppelklick auf die Überschrift benennt das Fach um.
     @State private var nameWirdBearbeitet = false
     @State private var neuerName: String = ""
@@ -531,11 +525,11 @@ struct FachDetailView: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(D.statusRot)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Speicherort nicht geändert")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(D.statusRot)
                     Text(hinweis)
                         .font(.system(size: 11, design: .rounded))
                         .foregroundStyle(.secondary)
@@ -555,11 +549,11 @@ struct FachDetailView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.10),
+            .background(D.statusRot.opacity(0.10),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.25))
+                    .strokeBorder(D.statusRot.opacity(0.25))
             )
         }
     }
@@ -598,16 +592,13 @@ struct FachDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 1. Header (Titel, Website, Aktionen & Tabs)
-            VStack(alignment: .leading, spacing: 14) {
-                kopfBereich
-                tabLeiste
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
+            // 1. Kopf: Titel links, Aktionen rechts – alles in einer Zeile.
+            kopfZeile
 
-            // 2. Aktiver Tab-Inhalt (Pin to top!)
+            // 2. Tabs mit durchlaufender Trennlinie
+            tabLeiste
+
+            // 3. Aktiver Tab-Inhalt (Pin to top!)
             Group {
                 switch ausgewaehlterTab {
                 case .uebersicht:
@@ -624,10 +615,13 @@ struct FachDetailView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .background {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea(edges: .top)
-        }
+        // Der Verlauf gehört in die Spalte selbst: der Split-View darum malt
+        // seinen eigenen undurchsichtigen Hintergrund. Die durchsichtige
+        // Titelleiste darf den Inhalt nicht noch einmal um ihre Höhe
+        // herunterdrücken – darum bis an den oberen Fensterrand.
+        .ignoresSafeArea(edges: .top)
+        .safeAreaPadding(.bottom, D.inhaltRand)
+        .dHintergrund()
         .onAppear {
             uebernehmeNeu(fach)
             ladeTimeline()
@@ -706,49 +700,58 @@ struct FachDetailView: View {
         model.benenneFachUm(id: fach.id, neuerName: name)
     }
 
-    // MARK: - 1. Kopfbereich (Apple Native Hero Header)
+    // MARK: - 1. Kopfbereich (Aktionen + Titel)
 
-    private var kopfBereich: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 10) {
-                    // Klick auf den Namen benennt um – wie in Finder/Notizen.
-                    if nameWirdBearbeitet {
-                        TextField("Name", text: $neuerName)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 22, weight: .bold, design: .rounded))
-                            .focused($nameFeldFokus)
-                            .onSubmit { umbenennenUebernehmen() }
-                            .onExitCommand { nameBearbeitungAbbrechen() }
-                    } else {
-                        Text(fach.name)
-                            .font(.system(size: 22, weight: .bold, design: .rounded))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { nameBearbeitungStarten() }
-                            .help("Doppelklicken zum Umbenennen – auch im Rechtsklick-Menü der Seitenleiste. Der Download-Ordner wandert mit.")
-                    }
+    /// Kopf in einer Zeile: Titel und Seite links, Suchfeld, Menü und Sync
+    /// rechts – auf Höhe der Überschrift, nicht in einer eigenen Leiste darüber.
+    /// Der Titel behält den Rest der Breite und kappt erst zuletzt, damit die
+    /// Aktionen nie springen.
+    private var kopfZeile: some View {
+        HStack(alignment: .center, spacing: 10) {
+            titelBlock
+                .layoutPriority(1)
+            Spacer(minLength: 24)
+            suchFeld
+            aktionsMenue
+            syncButton
+        }
+        .frame(minHeight: D.kopfHoehe)
+        .padding(.horizontal, D.inhaltRand)
+    }
 
-                    quelleBadge
-                }
-
-                if let browserURL {
-                    Text(browserURL.host ?? browserURL.absoluteString)
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .help("Fachseite – öffnen über das Menü „···“ neben der Suche")
-                }
+    private var titelBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            // Klick auf den Namen benennt um – wie in Finder/Notizen.
+            if nameWirdBearbeitet {
+                TextField("Name", text: $neuerName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .tracking(-0.02)
+                    .foregroundStyle(D.text)
+                    .focused($nameFeldFokus)
+                    .onSubmit { umbenennenUebernehmen() }
+                    .onExitCommand { nameBearbeitungAbbrechen() }
+            } else {
+                Text(fach.name)
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .tracking(-0.02)
+                    .foregroundStyle(D.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { nameBearbeitungStarten() }
+                    .help("Doppelklicken zum Umbenennen – auch im Rechtsklick-Menü der Seitenleiste. Der Download-Ordner wandert mit.")
             }
 
-            Spacer()
-
-            // Aktionen rechts: Suche, Überlauf-Menü, primäre Sync-Aktion
-            HStack(spacing: 8) {
-                suchFeld
-                aktionsMenue
-                syncButton
+            // Keine Quellen-Pille mehr: dieselbe Information steht weiter unten
+            // in der Zeile „Lädt von" – zweimal dieselbe Angabe ist einmal zu viel.
+            if let browserURL {
+                Text(browserURL.host ?? browserURL.absoluteString)
+                    .font(.system(size: 15, design: .rounded))
+                    .foregroundStyle(D.text2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("Fachseite – öffnen über das Menü „···“ neben der Suche")
             }
         }
     }
@@ -757,22 +760,26 @@ struct FachDetailView: View {
         Button {
             sync()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
+                // Das Icon behält seine 14px, damit der Button beim Sync nicht
+                // breiter wird und die Leiste springen lässt.
                 if model.syncRunning {
-                    ProgressView().controlSize(.small)
-                        .frame(width: 45)
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .frame(width: 14, height: 14)
                 } else {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 11, weight: .bold))
-                    Text("Sync")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 14, height: 14)
                 }
+                Text("Sync")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background(Color(red: 0.1, green: 0.48, blue: 1.0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .shadow(color: Color(red: 0.1, green: 0.48, blue: 1.0).opacity(0.45), radius: 6, y: 1)
+            .padding(.horizontal, 16)
+            .frame(height: D.inhaltHoehe)
+            .background(D.akzentFuellung, in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(model.syncRunning)
@@ -839,68 +846,55 @@ struct FachDetailView: View {
             // Removed: ID копieren action to prevent exposing the internal ID in header
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 22)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.8))
-                .contentShape(Capsule())
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(D.text2)
+                .frame(width: D.inhaltHoehe, height: D.inhaltHoehe)
+                .background(D.flaecheSuche, in: Circle())
+                .contentShape(Circle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
         .help("Weitere Aktionen")
     }
 
     // Removed: kopiereID() helper (no longer exposing the ID at the top)
 
-    /// Badge mit Name und Symbol der Quelle – kommt aus dem Quellen-Plugin,
-    /// damit eine neu ergänzte Quelle ohne App-Update korrekt beschriftet ist.
-    private var quelleBadge: some View {
-        Group {
-            if let eintrag = model.quelle(fuer: fach) {
-                HStack(spacing: 4) {
-                    Image(systemName: eintrag.symbol)
-                        .font(.system(size: 9, weight: .bold))
-                    Text(eintrag.label)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                }
-                .foregroundStyle(Quellen.farbe(eintrag.farbe))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(Quellen.farbe(eintrag.farbe).opacity(0.15), in: Capsule())
-                .overlay(Capsule().stroke(Quellen.farbe(eintrag.farbe).opacity(0.3), lineWidth: 0.5))
-            }
-        }
-    }
-
     private var suchFeld: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            TextField("Dateien & PDFs suchen …", text: $sucheText)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(D.text2)
+            TextField("Suchen", text: $sucheText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11, design: .rounded))
-                .frame(width: 150)
+                .font(.system(size: 13, design: .rounded))
+                .foregroundStyle(D.text)
+                // Nimmt die Restbreite im Feld, damit das Feld selbst seine
+                // 200 behalten kann und nur der Text kürzer wird.
+                .frame(minWidth: 60)
                 .onSubmit { starteSuche() }
 
             if suchtLaeuft {
-                ProgressView().controlSize(.mini)
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(D.text2)
             } else if !sucheText.isEmpty {
                 Button {
                     sucheText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(D.text2)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.8))
+        .padding(.horizontal, 12)
+        // 200 im Normalfall, bis 140 bei Platzmangel – der Sync-Button links
+        // davon darf nie schrumpfen, das Suchfeld schon.
+        .frame(minWidth: 140, idealWidth: 200, maxWidth: 200)
+        .frame(height: D.inhaltHoehe)
+        .background(D.flaecheSuche, in: Capsule())
         .help("Enter startet Volltextsuche in PDFs & Dateinamen")
         .popover(isPresented: $zeigeSuchPopover, arrowEdge: .bottom) {
             if let suchbegriff = suchSuche {
@@ -909,288 +903,316 @@ struct FachDetailView: View {
         }
     }
 
-    // MARK: - 2. Underline-Tab-Leiste (Apple Style wie Screenshot 1 & 3)
+    // MARK: - 2. Tab-Leiste
 
+    /// Beschriftungen und Trennlinie liegen beide im 36er-Innenabstand, damit
+    /// die Linie mit den Kartenkanten fluchtet und nicht als durchlaufender
+    /// Streifen bis an den Fensterrand läuft.
     private var tabLeiste: some View {
-        // Kein festes Breitenmaß: die Leiste wächst mit ihren Beschriftungen mit
-        // und scrollt nur, wenn das Fenster wirklich zu schmal ist. Eine feste
-        // Breite hätte die Texte shrinking – und damit unlesbar – gemacht.
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 22) {
-                ForEach(verfuegbareTabs, id: \.self) { tab in
-                    let aktiv = ausgewaehlterTab == tab
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                            ausgewaehlterTab = tab
-                        }
-                    } label: {
-                        VStack(spacing: 7) {
-                            HStack(spacing: 5) {
-                                Text(tab.kurztitel)
-                                    .font(.system(size: 14, weight: aktiv ? .semibold : .regular, design: .rounded))
-                                    // `fixedSize` verbietet das Beschneiden und
-                                    // Herunterskalieren – die Leiste darf
-                                    // scrollen, der Text darf nicht leiden.
-                                    .fixedSize()
-                                    .foregroundStyle(aktiv ? Self.tabAkzent : Color.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: D.tabAbstand) {
+                    ForEach(verfuegbareTabs, id: \.self) { tab in
+                        tabKnopf(tab)
+                    }
+                }
+                .padding(.top, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Rectangle()
+                .fill(D.trennTabs)
+                .frame(height: 1)
+        }
+        .padding(.horizontal, D.inhaltRand)
+    }
 
-                                if tab == .abgaben && offeneAbgaben.count > 0 {
-                                    Text("\(offeneAbgaben.count)")
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(Color.orange, in: Capsule())
+    private func tabKnopf(_ tab: FachTab) -> some View {
+        let aktiv = ausgewaehlterTab == tab
+        return Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                ausgewaehlterTab = tab
+            }
+        } label: {
+            VStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(tab.kurztitel)
+                        .font(.system(size: 14, weight: aktiv ? .semibold : .regular, design: .rounded))
+                        // Nur die Linie ist blau. Färbt man auch den Text, konkurriert
+                        // er mit dem Underline und der aktive Tab wirkt doppelt.
+                        .foregroundStyle(aktiv ? D.text : D.text2)
+                    if tab == .abgaben && offeneAbgaben.count > 0 {
+                        // Als Zahl im Akzent, nicht als Pille – eine Pille wäre
+                        // eine zweite Farbfläche im Kopf.
+                        Text("\(offeneAbgaben.count)")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(D.akzent)
+                    }
+                }
+                .fixedSize()
+                .padding(.horizontal, 2)
+                .padding(.bottom, 10)
+                .overlay(alignment: .bottom) {
+                    // Exakt so breit wie das Wort (Overlay der Beschriftung) und
+                    // 1px in die graue Linie hinein, damit sie sie überlappt statt
+                    // darüber zu stehen.
+                    Rectangle()
+                        .fill(aktiv ? D.akzent : .clear)
+                        .frame(height: 2)
+                        .offset(y: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tab.rawValue)
+    }
+
+    // MARK: - Tab 1: Übersicht
+
+    /// Zwei Spalten im Verhältnis 1,7 : 1. Unterhalb von 760px Breite
+    /// stapeln sie sich, damit die Zeilen der Sync-Karte nicht gequetscht
+    /// werden – eine Zeile mit Label und Wert braucht ihre Mindestbreite.
+    ///
+    /// Der Innenabstand sitzt *außerhalb* der Geometrie: sonst würde
+    /// `geo.size.width` weiter die volle Breite melden und das 1,7 : 1 würde
+    /// über den rechten Rand hinausrechnen.
+    private var uebersichtTab: some View {
+        GeometryReader { geo in
+            let spaltenAbstand: CGFloat = 16
+            if geo.size.width >= D.einspaltBreite {
+                HStack(alignment: .top, spacing: spaltenAbstand) {
+                    syncKarte
+                        .frame(width: (geo.size.width - spaltenAbstand) * 1.7 / 2.7)
+                    kennzahlSpalte
+                        .frame(width: (geo.size.width - spaltenAbstand) / 2.7)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: spaltenAbstand) {
+                    syncKarte
+                    kennzahlSpalte
+                }
+            }
+        }
+        .padding(.horizontal, D.inhaltRand)
+        .padding(.top, D.inhaltRand)
+    }
+
+    // MARK: - Linke Spalte: Synchronisation
+
+    private var syncKarte: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(statusPunkt)
+                    .frame(width: 8, height: 8)
+                Text("Synchronisation")
+                    .dLabel()
+            }
+
+            Text(statusText)
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .tracking(-0.02)
+                .foregroundStyle(D.text)
+                .lineLimit(1)
+                .padding(.top, 8)
+
+            Text(zeitplanText)
+                .font(.system(size: 14, design: .rounded))
+                .foregroundStyle(D.text2)
+                .lineLimit(1)
+                .padding(.top, 4)
+
+            // Der Container trägt Weiß 8 %, die Zeilen deckend #202227. Dadurch
+            // bleiben zwischen den Zeilen genau 1px vom Container sichtbar –
+            // das sind die Trennlinien, ohne eine einzige Linie zu zeichnen.
+            VStack(spacing: 1) {
+                statusZeile("Lädt von") {
+                    Text(quellenText)
+                        .dZeilenWert()
+                }
+
+                statusZeile("Gibt ab bei") {
+                    if let abgabeName {
+                        Text(abgabeName)
+                            .dZeilenWert()
+                    } else {
+                        // „Nicht festgelegt" ist der Zustand, „Auswählen" der
+                        // Weg dorthin – beides in einer Zeile.
+                        HStack(spacing: 4) {
+                            Text("Nicht festgelegt")
+                                .dZeilenWert()
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                    ausgewaehlterTab = .regeln
                                 }
+                            } label: {
+                                Text("· Auswählen")
+                                    .dLink()
                             }
-
-                            // Indikator-Unterstrich
-                            RoundedRectangle(cornerRadius: 1.25, style: .continuous)
-                                .fill(aktiv ? Self.tabAkzent : Color.clear)
-                                .frame(height: 2.5)
+                            .buttonStyle(.plain)
+                            .help("Abgabe-Ort in „Regeln & Sync“ festlegen")
                         }
-                        .contentShape(Rectangle())
+                    }
+                }
+
+                statusZeile("Speicherort") {
+                    Button {
+                        zeigeOrdnerPicker = true
+                    } label: {
+                        Text("Ändern …")
+                            .dLink()
                     }
                     .buttonStyle(.plain)
-                    .help(tab.rawValue)
+                    .help("Anderen Speicherort wählen")
                 }
             }
-            .padding(.horizontal, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
+            .background(D.flaecheListe)
+            .clipShape(RoundedRectangle(cornerRadius: D.zeilenRadius, style: .continuous))
+            .padding(.top, 24)
 
-    // MARK: - Tab 1: Übersicht (Glanceable Apple Dashboard)
+            Text(pfadAnzeige)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(D.textPfad)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(D.pfadBox, in: RoundedRectangle(cornerRadius: D.pfadRadius, style: .continuous))
+                .padding(.top, 12)
 
-    private var uebersichtTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                // 3 Liquid Glass Metric-Kacheln
-                HStack(spacing: 12) {
-                    // Kachel 1: Abgabe-Status – nur wenn wirklich abgegeben
-                    // wird. Der Reiter existiert auch ohne Abgabe-Ort (dort
-                    // richtet man ihn ein), aber „Alle Blätter abgegeben ✓"
-                    // wäre dann eine Behauptung, die niemand belegen kann.
-                    if model.hatAbgabeZiel(fuer: fach) {
-                        QuickMetricCard(
-                            icon: "tray.and.arrow.up.fill",
-                            iconColor: offeneAbgaben.isEmpty ? .green : .orange,
-                            title: "Nächste Frist",
-                            value: naechsteAbgabe?.title ?? "Keine offenen",
-                            subtitle: naechsteAbgabe?.deadlineStr ?? "Alle Blätter abgegeben ✓",
-                            badgeText: offeneAbgaben.isEmpty ? "Erledigt" : "Offen (\(offeneAbgaben.count))",
-                            badgeColor: offeneAbgaben.isEmpty ? .green : .orange
-                        ) {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                ausgewaehlterTab = .abgaben
-                            }
-                        }
-                    } else {
-                        QuickMetricCard(
-                            icon: "slider.horizontal.3",
-                            iconColor: .teal,
-                            title: "Sortier-Status",
-                            value: "Aktiv",
-                            subtitle: "\(fach.regeln.folie.count) Folien- / \(fach.regeln.uebung.count) Übungs-Regeln",
-                            badgeText: "Bereit",
-                            badgeColor: .teal
-                        ) {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                ausgewaehlterTab = .regeln
-                            }
-                        }
-                    }
+            pfadHinweisKarte
+                .padding(.top, 12)
 
-                    // Kachel 2: Vorlesungsmaterial
-                    QuickMetricCard(
-                        icon: "folder.fill",
-                        iconColor: .blue,
-                        title: "Materialien",
-                        value: "\(dateienAnzahl) Dateien",
-                        subtitle: "\(timelineWochen.count) Semester-Wochen",
-                        badgeText: "Lokal",
-                        badgeColor: .blue
-                    ) {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                            ausgewaehlterTab = .dateien
-                        }
-                    }
-
-                    // Kachel 3: Altklausuren
-                    QuickMetricCard(
-                        icon: "graduationcap.fill",
-                        iconColor: .purple,
-                        title: "Prüfungen",
-                        value: "KlaDaBa",
-                        subtitle: "Klausuren & Protokolle",
-                        badgeText: "Verfügbar",
-                        badgeColor: .purple
-                    ) {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                            ausgewaehlterTab = .altklausuren
-                        }
-                    }
-                }
-
-                // Statuskarte: Synchronisation + lokaler Speicherort.
-                // Bewusst ohne Buttons – die Aktionen liegen im Kopf-Menü und
-                // im Regeln-Tab. Hier steht nur der Zustand zum Ablesen.
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center, spacing: 12) {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(model.syncRunning ? Color.orange : Color.green)
-                                .frame(width: 8, height: 8)
-                            Text(model.syncRunning ? "Synchronisation läuft …" : "Synchronisation bereit")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-
-                        Spacer(minLength: 12)
-
-                        Label {
-                            Text(aktiveTagePlanText)
-                                .font(.system(size: 11, design: .rounded))
-                                .foregroundStyle(.secondary)
-                        } icon: {
-                            Image(systemName: "clock.arrow.2.circlepath")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                        }
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help("Automatischer Sync-Zeitplan – anpassen im Tab „Regeln & Sync“")
-                    }
-
-                    Divider()
-                        .opacity(0.3)
-
-                    // Klartext statt Fachbegriff. „Anbindung" sagt dem Nutzer
-                    // nichts, und die Plaketten-Kette „A → B" liest sich wie ein
-                    // Ablauf, obwohl Quelle und Abgabe-Ort zwei unabhängige
-                    // Einstellungen sind. Zwei beschriftete Zeilen – „lädt von"
-                    // und „gibt ab bei" – sagen genau das.
-                    VStack(alignment: .leading, spacing: 8) {
-                        statusZeile(symbol: "arrow.down.circle.fill", titel: "Lädt von") {
-                            if fach.bindungen.isEmpty {
-                                Text("keine Quelle gewählt")
-                                    .font(.system(size: 12, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                ForEach(fach.bindungen.prefix(2)) { bindung in
-                                    statusPlakete(
-                                        systemImage: model.quelle(fur: bindung.quelle)?.symbol ?? "arrow.down.circle",
-                                        text: model.quelle(fur: bindung.quelle)?.label ?? bindung.quelle,
-                                        tint: Quellen.farbe(model.quelle(fur: bindung.quelle)?.farbe ?? "gray"))
-                                }
-                            }
-                        }
-
-                        statusZeile(symbol: "tray.and.arrow.up.fill", titel: "Gibt ab bei") {
-                            if let bindung = fach.abgabeBindung {
-                                statusPlakete(
-                                    systemImage: model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.symbol
-                                        ?? "tray.and.arrow.up",
-                                    text: model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.label
-                                        ?? bindung.abgabe,
-                                    tint: Quellen.farbe(model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.farbe
-                                        ?? "orange"))
-                            } else {
-                                Text("nichts – Abgabe-Ort in „Regeln & Sync“ wählen")
-                                    .font(.system(size: 12, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-
-                    Divider()
-                        .opacity(0.3)
-
-                    HStack(spacing: 8) {
-                        Image(systemName: "externaldrive.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Text("Lokaler Speicherort")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            zeigeOrdnerPicker = true
-                        } label: {
-                            Label("Ändern …", systemImage: "folder")
-                        }
-                        .controlSize(.small)
-                        .help("Anderen Speicherort wählen")
-                    }
-
-                    Text(zielText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                                        pfadHinweisKarte
-
-                    if !syncEintraege.isEmpty {
-                        Divider()
-                            .opacity(0.3)
-                        syncKacheln
-                        syncVerlauf
-                    }
-
-                }
-                .liquidGlassCard(cornerRadius: 14, padding: 16)
+            // Bleibt erhalten: der Sync-Verlauf ist die einzige Stelle, die
+            // zeigt, welche Dateien der letzte Lauf tatsächlich geschrieben
+            // hat. Er erscheint nur, wenn es Einträge gibt.
+            if !syncEintraege.isEmpty {
+                syncKacheln
+                    .padding(.top, 16)
+                syncVerlauf
+                    .padding(.top, 12)
             }
-            .padding(24)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dKarte(padding: 26)
     }
 
-    private var aktiveTagePlanText: String {
-        let tage = WOCHENTAGE_KEYS.filter { !(edit.plan[$0] ?? []).isEmpty }
-        if tage.isEmpty { return "Kein automatischer Sync-Zeitplan konfiguriert" }
-        return "Automatischer Sync: " + tage.map { $0.prefix(2).capitalized }.joined(separator: ", ")
-    }
-
-    /// Eine Zeile der Statuskarte: festes Label links, Plaketten dahinter. Die
-    /// feste Labelbreite hält die Werte in einer Spalte – ohne sie springt der
-    /// Wert beim Wechsel zwischen einer und zwei Quellen nach links.
-    private func statusZeile<Inhalt: View>(symbol: String, titel: String,
+    /// Eine Zeile der Liste: Label links, Wert rechts, 44 hoch.
+    private func statusZeile<Inhalt: View>(_ label: String,
                                            @ViewBuilder inhalt: () -> Inhalt) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Label {
-                Text(titel)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-            } icon: {
-                Image(systemName: symbol)
-                    .font(.system(size: 11))
-            }
-            .foregroundStyle(.secondary)
-            .frame(width: 96, alignment: .leading)
-
-            inhalt()
-
+        HStack(spacing: 12) {
+            Text(label)
+                .dZeilenLabel()
             Spacer(minLength: 0)
+            inhalt()
+        }
+        .padding(.horizontal, 16)
+        .frame(height: D.zeilenHoehe)
+        .frame(maxWidth: .infinity)
+        .background(D.zeile)
+    }
+
+    private var statusPunkt: Color {
+        if model.syncRunning { return D.akzent }
+        return syncZaehler.fehler > 0 ? D.statusRot : D.statusGruen
+    }
+
+    private var statusText: String {
+        if model.syncRunning { return "Synchronisiert …" }
+        return syncZaehler.fehler > 0 ? "Fehler" : "Bereit"
+    }
+
+    /// „Kein automatischer Zeitplan eingerichtet" bzw. die Wochentage. Steht
+    /// hier unter dem Status und nicht mehr rechts oben mit Uhr-Icon.
+    private var zeitplanText: String {
+        let tage = WOCHENTAGE_KEYS.filter { !(edit.plan[$0] ?? []).isEmpty }
+        if tage.isEmpty { return "Kein automatischer Zeitplan eingerichtet" }
+        return "Automatisch: " + tage.map { $0.prefix(2).capitalized }.joined(separator: ", ")
+    }
+
+    /// Die Quellen als eine Zeile Text. Mit zwei Quellen stehen beide da –
+    /// stillschweigend eine zu verschweigen hieße, eine falsche Angabe zu
+    /// machen.
+    private var quellenText: String {
+        let namen = fach.bindungen.map { bindung in
+            model.quelle(fur: bindung.quelle)?.label ?? bindung.quelle
+        }
+        return namen.isEmpty ? "Nicht festgelegt" : namen.joined(separator: " · ")
+    }
+
+    private var abgabeName: String? {
+        guard let bindung = fach.abgabeBindung else { return nil }
+        return model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.label ?? bindung.abgabe
+    }
+
+    /// Pfad mit `~` statt des Benutzerordners – der Name ist an keiner Stelle
+    /// Information, ärgert aber, sobald er länger wird als der Rest.
+    private var pfadAnzeige: String {
+        let pfad = zielText
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if pfad == home { return "~" }
+        guard pfad.hasPrefix(home + "/") else { return pfad }
+        return "~" + pfad.dropFirst(home.count)
+    }
+
+    // MARK: - Rechte Spalte: Kennzahlen
+
+    private var kennzahlSpalte: some View {
+        VStack(spacing: 16) {
+            kennzahlKarte(
+                label: "Sortier-Status",
+                wert: "Aktiv",
+                zusatz: "\(fach.regeln.folie.count) Folien- / \(fach.regeln.uebung.count) Übungs-Regeln",
+                sprung: .regeln
+            )
+            kennzahlKarte(
+                label: "Materialien",
+                wert: "\(dateienAnzahl) Dateien",
+                zusatz: "\(timelineWochen.count) Semester-Wochen",
+                sprung: .dateien
+            )
+            kennzahlKarte(
+                label: "Prüfungen",
+                wert: "KlaDaBa",
+                zusatz: "Klausuren & Protokolle",
+                sprung: .altklausuren
+            )
         }
     }
 
-    /// Wert-Plakette der Statuskarte (Quelle bzw. Abgabe-Ort).
-    private func statusPlakete(systemImage: String, text: String, tint: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: systemImage)
-                .font(.system(size: 10, weight: .semibold))
-            Text(text)
-                .font(.system(size: 11, design: .rounded))
+    /// Drei Zeilen: Label, Wert, Zusatz. Ohne Icon-Kreis und ohne Status-Pille –
+    /// beides wäre Farbe ohne Information, und die Pille wiederholte nur den
+    /// Wert, der direkt darunter steht.
+    private func kennzahlKarte(label: String, wert: String, zusatz: String,
+                               sprung: FachTab) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                ausgewaehlterTab = sprung
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(label)
+                    .dLabel()
+                Text(wert)
+                    .dKennzahl()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.top, 4)
+                Text(zusatz)
+                    .dLabel()
+                    .lineLimit(1)
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
+            .dKarte(padding: 0)
+            .contentShape(RoundedRectangle(cornerRadius: D.kartenRadius, style: .continuous))
         }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(tint.opacity(0.12)))
+        .buttonStyle(.plain)
+        .help("Öffnet „\(sprung.rawValue)“")
     }
 
     // MARK: - Tab 2: Dateien & Historie (Timeline in voller Höhe)
@@ -1199,7 +1221,8 @@ struct FachDetailView: View {
         Group {
             if timelineSichtbar {
                 TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
-                    .padding(20)
+                    .padding(.horizontal, D.inhaltRand)
+                    .padding(.top, D.inhaltRand)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "chart.bar.doc.horizontal")
@@ -1224,7 +1247,8 @@ struct FachDetailView: View {
             IliasAbgabePanel(fach: fach) {
                 ausgewaehlterTab = .regeln
             }
-                .padding(20)
+                .padding(.horizontal, D.inhaltRand)
+                .padding(.top, D.inhaltRand)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -1234,7 +1258,8 @@ struct FachDetailView: View {
     private var altklausurenTab: some View {
         ScrollView {
             AltklausurenPanel(fach: fach, zustand: model.altklausurenZustand(fuer: fach))
-                .padding(20)
+                .padding(.horizontal, D.inhaltRand)
+                .padding(.top, D.inhaltRand)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -1257,7 +1282,6 @@ struct FachDetailView: View {
                 // 1. Sortier- und Erkennungsregeln (früher zwei separate Karten)
                 VStack(alignment: .leading, spacing: 12) {
                     KartenKopf(systemImage: "tray.full.fill",
-                               tint: .blue,
                                titel: "Sortier- & Erkennungsregeln")
 
                     Text("Dateien mit diesen Stichworten werden beim Download automatisch in Folien/ oder Übungen/ verschoben, alles andere nach Sonstiges/.")
@@ -1301,12 +1325,11 @@ struct FachDetailView: View {
                     }
                     .liquidGlassGruppe()
                 }
-                .liquidGlassCard(cornerRadius: 14, padding: 18)
+                .liquidGlassCard(padding: 18)
 
                 // 2. Automatischer Sync-Zeitplan
                 VStack(alignment: .leading, spacing: 12) {
                     KartenKopf(systemImage: "clock.arrow.2.circlepath",
-                               tint: .green,
                                titel: "Sync-Zeitplan")
 
                     Text(model.autoSyncInfo)
@@ -1315,12 +1338,11 @@ struct FachDetailView: View {
 
                     PlanEditor(plan: $edit.plan, onAenderung: speicherePlanSofort)
                 }
-                .liquidGlassCard(cornerRadius: 14, padding: 18)
+                .liquidGlassCard(padding: 18)
 
                 // 3. Zielordner – kanonischer Ort für die Ablage-Einstellung
                 VStack(alignment: .leading, spacing: 12) {
                     KartenKopf(systemImage: "folder.fill",
-                               tint: .teal,
                                titel: "Zielordner auf der Festplatte")
 
                     Text("Folien/, Uebungen/ und Sonstiges/ entstehen direkt in diesem Verzeichnis.")
@@ -1337,7 +1359,7 @@ struct FachDetailView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                         HStack(spacing: 8) {
                             Button("Auswählen …") {
@@ -1358,9 +1380,10 @@ struct FachDetailView: View {
                         }
                     }
                 }
-                .liquidGlassCard(cornerRadius: 14, padding: 18)
+                .liquidGlassCard(padding: 18)
             }
-            .padding(24)
+            .padding(.horizontal, D.inhaltRand)
+            .padding(.top, D.inhaltRand)
         }
     }
 
@@ -1458,10 +1481,10 @@ struct FachDetailView: View {
             .padding(10)
         }
         .frame(maxHeight: 180)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                .stroke(D.randKarte, lineWidth: 0.5)
         )
     }
 
@@ -1624,66 +1647,6 @@ struct FachDetailView: View {
 }
 
 // MARK: - UI Bausteine (Liquid Glass & Apple Native)
-
-private struct QuickMetricCard: View {
-    let icon: String
-    let iconColor: Color
-    let title: String
-    let value: String
-    let subtitle: String?
-    let badgeText: String?
-    let badgeColor: Color?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center) {
-                    ZStack {
-                        Circle()
-                            .fill(iconColor.opacity(0.12))
-                            .frame(width: 28, height: 28)
-                        Image(systemName: icon)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(iconColor)
-                    }
-
-                    Spacer()
-
-                    if let badgeText, let badgeColor {
-                        Text(badgeText)
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(badgeColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(badgeColor.opacity(0.12), in: Capsule())
-                            .overlay(Capsule().stroke(badgeColor.opacity(0.2), lineWidth: 0.5))
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                    Text(value)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 11, design: .rounded))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlassCard(cornerRadius: 12, padding: 12, interaktiv: true)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct SyncKachel: View {
     let icon: String
     let farbe: Color
@@ -1704,7 +1667,7 @@ private struct SyncKachel: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(D.flaecheListe, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(farbe.opacity(0.2), lineWidth: 0.8)

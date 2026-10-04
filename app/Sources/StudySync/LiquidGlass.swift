@@ -1,116 +1,70 @@
 import SwiftUI
 
-/// Wiederverwendbarer Karten-Style der App.
+/// Karten-Optik der Variante D – bewusst ohne Material.
 ///
-/// Ab macOS 26 ist das echte System-Liquid-Glas aktiv: `glassEffect` bringt
-/// Material, Reflexionskante und Schatten selbst mit, deshalb wird in diesem
-/// Zweig nichts zusätzlich gemalt. Ältere Systeme fallen auf die handgebaute
-/// Karte aus Material, Verlaufskante und weichem Schatten zurück – so bleibt
-/// das bisherige Erscheinungsbild erhalten, ohne das Deployment-Ziel anzuheben.
+/// `glassEffect` und `ultraThinMaterial` bringen auf macOS 26 Reflexionskanten,
+/// Unschärfe und Schatten mit. Auf dem dunklen Verlauf entstehen dadurch
+/// zusätzliche Helligkeitsstufen, die es sonst nirgends gibt. Deshalb ist die
+/// Karte hier nur noch: weiße Fläche 5 %, 1px-Rand Weiß 8 %, Radius 20.
+///
+/// Der Name bleibt, weil er an ~30 Aufrufstellen unverändert weitergeht – was
+/// die Karte malt, hat nichts mit „Liquid Glass" zu tun.
 struct LiquidGlassCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 14
-    var padding: CGFloat = 16
-    /// `true` bei Karten, die selbst ein Button sind – das Glas reagiert dann
-    /// beim Drücken mit, statt nur statisch zu sein.
-    var interaktiv: Bool = false
+    var padding: CGFloat = 22
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            if interaktiv {
-                content
-                    .padding(padding)
-                    .glassEffect(
-                        .regular.interactive(),
-                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    )
-            } else {
-                content
-                    .padding(padding)
-                    .glassEffect(
-                        .regular,
-                        in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    )
-            }
-        } else {
-            content
-                .padding(padding)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: colorScheme == .dark
-                                    ? [
-                                        Color.white.opacity(0.14),
-                                        Color.white.opacity(0.04)
-                                    ]
-                                    : [
-                                        Color.white.opacity(0.6),
-                                        Color.primary.opacity(0.06)
-                                    ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.8
-                        )
-                )
-                .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.04),
-                    radius: colorScheme == .dark ? 8 : 6,
-                    y: 2
-                )
-        }
+        content
+            .padding(padding)
+            .background(
+                D.flaecheKarte,
+                in: RoundedRectangle(cornerRadius: D.kartenRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: D.kartenRadius, style: .continuous)
+                    .strokeBorder(D.randKarte, lineWidth: 1)
+            )
     }
 }
 
 extension View {
-    func liquidGlassCard(
-        cornerRadius: CGFloat = 14,
-        padding: CGFloat = 16,
-        interaktiv: Bool = false
-    ) -> some View {
-        modifier(
-            LiquidGlassCardModifier(
-                cornerRadius: cornerRadius,
-                padding: padding,
-                interaktiv: interaktiv
-            )
-        )
+    func liquidGlassCard(padding: CGFloat = 22) -> some View {
+        modifier(LiquidGlassCardModifier(padding: padding))
     }
 }
 
-/// Dezente Innenebene innerhalb einer Karte, um verwandte Zeilen zu gruppieren,
-/// ohne Material auf Material zu stapeln.
+/// Dezente Innenebene innerhalb einer Karte, um verwandte Zeilen zu gruppieren.
+/// Weiß 8 %, Radius 12, kein eigener Rand – die 1px-Abstände zwischen den
+/// Zeilen erzeugen die Trennlinien mit.
 struct LiquidGlassGruppeModifier: ViewModifier {
-    var cornerRadius: CGFloat = 11
+    var cornerRadius: CGFloat = D.zeilenRadius
     var padding: CGFloat = 4
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.primary.opacity(0.05), lineWidth: 0.6)
+            .background(
+                D.flaecheListe,
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
     }
 }
 
 extension View {
-    func liquidGlassGruppe(cornerRadius: CGFloat = 11, padding: CGFloat = 4) -> some View {
+    func liquidGlassGruppe(cornerRadius: CGFloat = D.zeilenRadius, padding: CGFloat = 4) -> some View {
         modifier(LiquidGlassGruppeModifier(cornerRadius: cornerRadius, padding: padding))
     }
 }
 
-/// Kleine, halbtransparente Pill für Zähler und Zustände (z. B. „12 Stichworte").
-/// Hält die Kanten, Abstände und Fontgrößen der Pillen im Kopf- und Chip-Bereich zusammen.
+/// Kleine, flache Pill für Zähler und Zustände (z. B. „12 Stichworte").
+///
+/// Bewusst ohne Eigenfarbe: eine Pill, die ihre Farbe aus dem Aufrufer bekommt,
+/// wäre in Variante D eine zweite Farbfläche im Kopf. Aktiv hebt sie sich nur
+/// über den Akzent im Text ab.
 struct LiquidGlassPill: View {
     var text: String
     var systemImage: String?
-    var tint: Color = .accentColor
+    /// Nur noch als Akzent für den Text, wenn `aktiv` ist – kein eigener Farbton.
+    var tint: Color = D.akzent
     var aktiv: Bool = false
 
     var body: some View {
@@ -126,16 +80,12 @@ struct LiquidGlassPill: View {
                 .lineLimit(1)
                 .fixedSize()
         }
-        .foregroundStyle(aktiv ? tint : Color.secondary)
+        .foregroundStyle(aktiv ? tint : D.text2)
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(
             Capsule()
-                .fill(aktiv ? tint.opacity(0.15) : Color.primary.opacity(0.06))
-        )
-        .overlay(
-            Capsule()
-                .stroke(aktiv ? tint.opacity(0.25) : Color.primary.opacity(0.08), lineWidth: 0.6)
+                .fill(aktiv ? D.flaecheAuswahl : D.flaecheListe)
         )
     }
 }
@@ -150,7 +100,6 @@ struct LiquidGlassPill: View {
 /// falsch gelesen werden.
 struct KartenKopf<AKtion: View>: View {
     let systemImage: String
-    let tint: Color
     let titel: String
     /// Ein Satz, der sagt, wofür der Abschnitt steht. Bei Listen, die man
     /// leicht für Filter hält, ist das der Unterschied zwischen beiden.
@@ -161,14 +110,15 @@ struct KartenKopf<AKtion: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: systemImage)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(D.akzent)
             VStack(alignment: .leading, spacing: 2) {
                 Text(titel)
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(D.text)
                 if let Untertitel {
                     Text(Untertitel)
                         .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(D.text2)
                 }
             }
             Spacer(minLength: 8)
@@ -178,8 +128,8 @@ struct KartenKopf<AKtion: View>: View {
 }
 
 extension KartenKopf where AKtion == EmptyView {
-    init(systemImage: String, tint: Color, titel: String, Untertitel: String? = nil) {
-        self.init(systemImage: systemImage, tint: tint, titel: titel,
+    init(systemImage: String, titel: String, Untertitel: String? = nil) {
+        self.init(systemImage: systemImage, titel: titel,
                   Untertitel: Untertitel, aktion: { EmptyView() })
     }
 }
