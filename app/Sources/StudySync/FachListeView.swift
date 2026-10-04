@@ -264,16 +264,17 @@ struct FachListeView: View {
     private var sidebarKopf: some View {
         HStack(spacing: 8) {
             ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 24, height: 24)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
-                    )
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [Color(red: 0.12, green: 0.82, blue: 0.88), Color(red: 0.05, green: 0.58, blue: 0.85)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ))
+                    .frame(width: 26, height: 26)
+                    .shadow(color: Color(red: 0.1, green: 0.8, blue: 0.9).opacity(0.35), radius: 6, x: 0, y: 1.5)
                 Image(systemName: "graduationcap.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
             }
             Text("StudySync")
                 .font(.system(size: 14, weight: .bold, design: .rounded))

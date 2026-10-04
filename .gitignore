@@ -35,3 +35,4 @@ AppIcon.icns
 # Swift Build-Artefakte
 .build/
 *.o
+build.log

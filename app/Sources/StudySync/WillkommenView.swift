@@ -56,7 +56,7 @@ struct WillkommenView: View {
 
             Text("Schritt \(aktuellerSchritt) von \(gesamtSchritte)")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(Color.primary.opacity(0.05), in: Capsule())
@@ -75,7 +75,7 @@ struct WillkommenView: View {
                     .font(.system(size: 24, weight: .bold, design: .rounded))
                 Text("Dein gesamter Uni-Alltag vollautomatisch mit deinem Mac synchronisiert.")
                     .font(.system(size: 13, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .multilineTextAlignment(.center)
             }
 
@@ -121,7 +121,7 @@ struct WillkommenView: View {
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                 Text("So nimmt dir StudySync während des Semesters die Arbeit ab:")
                     .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
 
             VStack(spacing: 10) {
@@ -162,7 +162,7 @@ struct WillkommenView: View {
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                 Text("StudySync läuft leise im Hintergrund und hält deine Daten aktuell.")
                     .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
 
             VStack(spacing: 10) {
@@ -184,7 +184,7 @@ struct WillkommenView: View {
             HStack {
                 Text("Tipp: Aktiviere in den Systemeinstellungen „Dauerhafte Hinweise“, damit wichtige Fristerinnerungen stehen bleiben.")
                     .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
 
                 Spacer()
 
@@ -259,7 +259,7 @@ struct WillkommenView: View {
                     aktuellerSchritt -= 1
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
             } else {
                 Spacer().frame(width: 60)
             }
@@ -315,7 +315,7 @@ struct WillkommenView: View {
             }
             Text(text)
                 .font(.system(size: 11, design: .rounded))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
@@ -336,7 +336,7 @@ struct WillkommenView: View {
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                 Text(text)
                     .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

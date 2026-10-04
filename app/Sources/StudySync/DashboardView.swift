@@ -129,7 +129,7 @@ struct DashboardView: View {
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
                 Text(erklaerungFuer(fehlend, ohneOeffentlichenZugriff: ohneOeffentlichenZugriff))
                     .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
                     model.zeigeAnmeldungen()
@@ -167,7 +167,7 @@ struct DashboardView: View {
                 .font(.system(size: 26, weight: .bold, design: .rounded))
             Text("Sync-Status und anstehende Fristen auf einen Blick.")
                 .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
         .padding(.bottom, 4)
     }
@@ -196,11 +196,11 @@ struct DashboardView: View {
                 }
                 Text(letzterSyncText)
                     .font(.system(size: 13, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 if model.syncRunning {
                     Label("Sync läuft gerade …", systemImage: "hourglass")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
             }
         }
@@ -208,9 +208,9 @@ struct DashboardView: View {
 
     private var autoSyncKarte: some View {
         DashboardKarte(icon: "clock", titel: "Nächster Auto-Sync") {
-            Text(model.autoSyncInfo)
-                .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(.secondary)
+                Text(model.autoSyncInfo)
+                    .font(.system(size: 13, design: .rounded))
+                    .foregroundStyle(Color.secondary)
         }
     }
 
@@ -224,7 +224,7 @@ struct DashboardView: View {
             }
             Text("Zählung begann \(zeitText).")
                 .font(.system(size: 11, design: .rounded))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
                 .padding(.top, 6)
         }
     }
@@ -235,7 +235,7 @@ struct DashboardView: View {
             if termine.isEmpty {
                 Text("Keine anstehenden Abgabefristen.")
                     .font(.system(size: 13, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(termine.prefix(8).enumerated()), id: \.element.id) { index, termin in
@@ -258,7 +258,7 @@ struct DashboardView: View {
                 .monospacedDigit()
             Text(label)
                 .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
     }
 
@@ -306,7 +306,7 @@ private struct TerminZeile: View {
                     .truncationMode(.middle)
                 Text(termin.fachName)
                     .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 if let hinweis = termin.hinweis {
                     Text(hinweis)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -357,7 +357,7 @@ private struct DashboardKarte<Inhalt: View>: View {
                 Image(systemName: icon)
                     .symbolRenderingMode(.hierarchical)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Text(titel)
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
             }

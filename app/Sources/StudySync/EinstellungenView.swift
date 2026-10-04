@@ -2,6 +2,7 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
+import AppKit
 
 /// Rückmeldung nach Config-Import/-Export (als Alert angezeigt).
 private struct ConfigHinweis: Identifiable {
@@ -73,7 +74,8 @@ struct EinstellungenView: View {
 
             bottomHilfeLeiste
         }
-        .frame(width: 520, height: 600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: (NSScreen.main?.frame.width ?? 800) / 2)
         .onAppear {
             aktualisiereStil()
             ladeErinnerungsListen()
