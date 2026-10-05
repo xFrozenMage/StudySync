@@ -43,16 +43,13 @@ _CSRF_INPUT_RE = re.compile(r'name=["\']csrfmiddlewaretoken["\']\s+value=["\']([
 QUELLE = {
     "quelle": "daphne",
     "label": "DaphneTF",
-    "symbol": "network",
-    "farbe": "indigo",
+    "symbol": "leaf.fill",
+    "farbe": "green",
     "reihenfolge": 1,
     "auth": "form_login",
-    # Öffentliche Dateien gehen ohne Anmeldung, geschützte nicht.
+    # DaphneTF hat öffentliche Dateien, nur gewisse Seiten brauchen Login.
     "oeffentlicher_zugriff": True,
-    "felder": [
-        {"typ": "name", "platzhalter": "z. B. Algorithmentheorie"},
-        {"typ": "link", "platzhalter": "https://daphne.tf.uni-freiburg.de/ws2526/AlgoTheo/"},
-    ],
+    "felder": [{"typ": "name"}, {"typ": "link"}],
     "faehigkeiten": ["download"],
 }
 
@@ -468,6 +465,8 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
 def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
               session: DaphneSession | None = None, credentials: tuple[str, str] | None = None):
     """Synchronisiert ein Daphne-Fach mit dem lokalen Dateisystem."""
+    from .. import ermittlung
+
     sess = session or DaphneSession()
 
     # Falls nicht authentifiziert und Credentials vorliegen -> Login versuchen
@@ -481,6 +480,11 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
         raise ValueError("Daphne-Fach hat keinen Link.")
 
     files = collect_files(link, session=sess)
+    # `collect_files` hat den Kurs eben vollständig durchsucht (Kursseite,
+    # Unterseiten, verlinkte Lehrstuhlseiten). Die Dateinamen sind damit
+    # bekannt – sie nur noch in den Endungen-Cache zu schreiben kostet nichts
+    # und erspart der Oberfläche einen zweiten Durchlauf durch den Kurs.
+    ermittlung.beobachte_namen(fach, [name for _, name, _ in files])
     if not files:
         print(f"[!] Keine Dateien für Daphne-Kurs {fach.get('name')} gefunden ({link}).")
         if not sess.is_authenticated():
@@ -531,6 +535,31 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
         time.sleep(0.3)
 
     print(f"[i] Daphne-Sync abgeschlossen: {neu} neu/aktualisiert, {skip} übersprungen.")
+
+
+def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
+    """Die Endungen, die dieser Daphne-Kurs tatsächlich anbietet.
+
+    Reused `collect_files` und damit genau den Kursbaum-Walk des Syncs – also
+    dieselbe Metadaten-Aufzählung inklusive Unterseiten und verlinkter
+    Lehrstuhlseiten, aber ohne einen einzigen Download. Die vorhandene Session
+    wird weiterverwendet; nur wenn sie abgelaufen ist und Zugangsdaten
+    hinterlegt sind, wird neu eingeloggt.
+    """
+    opts = opts or {}
+    link = (fach or {}).get("link")
+    if not link:
+        raise ValueError("Daphne-Bindung hat keinen Link.")
+
+    sess = opts.get("session") or DaphneSession()
+    if not sess.is_authenticated():
+        creds = tuple(opts.get("creds") or ())
+        if len(creds) >= 2 and creds[0] and creds[1]:
+            sess.login(creds[0], creds[1])
+
+    return sorted({e for e in (filetypes.endung_aus_name(n)
+                               for _, n, _ in collect_files(link, session=sess))
+                   if e})
 
 
 # --- Plugin-Schnittstelle -------------------------------------------

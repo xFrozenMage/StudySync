@@ -15,6 +15,11 @@ private struct ConfigHinweis: Identifiable {
 struct EinstellungenView: View {
     private let engine = EngineClient(projectDir: EngineClient.defaultProjectDir)
 
+    /// Der gemeinsame Anmeldezustand. Beobachtet, damit Statuspunkt und
+    /// Formular reagieren, wenn die Anmeldung im Add-Dialog eingegeben wurde –
+    /// und umgekehrt.
+    @ObservedObject private var anmelden = AnmeldeSpeicher.shared
+
     // Sofortige Hilfe beim Hovern
     @State private var aktiveHilfe: String? = nil
 
@@ -40,12 +45,9 @@ struct EinstellungenView: View {
 
     // Anmeldungen & Abgabe
     @State private var ausgewaehlterReiter = 1
-    @State private var getesteteQuelle: String?
     /// Aus der Registry geladen, nicht hart verdrahtet – sonst tauchte eine
     /// neu per Plugin ergänzte Quelle hier nicht auf.
     @State private var quellen: [QuellenEintrag] = Quellen.offline
-    @State private var testLoginLaeuft = false
-    @State private var testLoginErgebnis: (erfolg: Bool, nachricht: String)?
     @State private var abgabeSicherheitsabfrage = AppEinstellungen.abgabeSicherheitsabfrage
     @State private var abgabeCacheStunden = AppEinstellungen.abgabeCacheStunden
 
@@ -394,8 +396,9 @@ struct EinstellungenView: View {
                 Text("Anmeldungen")
             } footer: {
                 Text("Jede Quelle hat ihr eigenes Passwort, gespeichert im Apple Schlüsselbund. "
-                     + "Fehlt eine Anmeldung, lädt die Quelle nur öffentliche Dateien – "
-                     + "geschützte Altklausuren aus ILIAS brauchen zwingend den ILIAS-Login.")
+                     + "Beim Hinzufügen eines Fachs fragt StudySync die Anmeldung direkt im "
+                     + "Dialog ab; hier pflegst und änderst du sie. Ein Fach aus einer Quelle "
+                     + "mit Anmeldung lässt sich erst anlegen, wenn die Zugangsdaten stehen.")
             }
 
             Section {
@@ -443,9 +446,9 @@ struct EinstellungenView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: AppEinstellungen.hatQuellenPasswort(quelle.quelle)
+            Image(systemName: anmelden.hatAnmeldung(quelle)
                   ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(AppEinstellungen.hatQuellenPasswort(quelle.quelle) ? D.statusGruen : D.text2)
+                .foregroundStyle(anmelden.hatAnmeldung(quelle) ? D.statusGruen : D.text2)
                 .font(.system(size: 12))
         }
     }
@@ -461,108 +464,16 @@ struct EinstellungenView: View {
     /// Rückmeldung zum Speichern, je Quelle getrennt (sonst würde der Status
     /// einer Quelle wie der einer anderen aussehen).
     @ViewBuilder
-    private func speicherStatus(_ quelle: QuellenEintrag) -> some View {
-        if AppEinstellungen.hatQuellenPasswort(quelle.quelle) {
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(D.statusGruen)
-                Text("Passwort im Schlüsselbund gespeichert.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } else {
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(D.akzent)
-                Text("Ohne Passwort werden nur öffentliche Dateien geladen.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    /// Eingabefelder einer Quelle. Der State liegt je Quelle, damit Passwörter
-    /// nicht über Quellen hinweg gemischt werden und beim Tippen nichts das
-    /// Feld einer anderen Quelle überschreibt.
+    /// Anmeldefelder einer Quelle.
+    ///
+    /// Dieselbe Ansicht, die auch in den Dialogen zum Hinzufügen steht – dort
+    /// wird sie eingeblendet, sobald man eine Quelle mit Anmeldung zum ersten
+    /// Mal wählt. Der State liegt in `AnmeldeFormular` selbst, weil das
+    /// Einstellungsfenster kein `AppModel` hat: Der Anmeldezustand hängt am
+    /// `AnmeldeSpeicher`, den sich Haupt- und Einstellungsfenster teilen.
     private func anmeldungFelder(_ quelle: QuellenEintrag) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Benutzername - LabeledContent für persistentes Label
-            LabeledContent {
-                TextField("", text: bindeBenutzer(quelle))
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { speichereZugangsdaten(quelle) }
-            } label: {
-                Text("Benutzername")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-            }
-            .help("Deine Benutzerkennung für \(quelle.label). Wird unverschlüsselt in UserDefaults gespeichert und dient nur dazu, den Schlüsselbund-Eintrag zu finden.")
-            .onHover { zeigeHilfe(fuer: "Benutzername: Deine Kennung bei \(quelle.label). Sie wird unverschlüsselt gespeichert und dient nur dazu, den Schlüsselbund-Eintrag zu finden.", wenn: $0) }
-
-            // Passwort - LabeledContent mit Status-Pill
-            LabeledContent {
-                SecureField("", text: bindePasswort(quelle))
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { speichereZugangsdaten(quelle) }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Passwort")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                    LiquidGlassPill(
-                        text: AppEinstellungen.hatQuellenPasswort(quelle.quelle) ? "Gespeichert" : "Nicht gesetzt",
-                        tint: AppEinstellungen.hatQuellenPasswort(quelle.quelle) ? .green : .orange,
-                        aktiv: false
-                    )
-                }
-            }
-            .help("Dein Passwort für \(quelle.label). Wird NUR im macOS Schlüsselbund gespeichert (nie in UserDefaults/Dateien).")
-            .onHover { zeigeHilfe(fuer: "Passwort: Wird von macOS im Schlüsselbund abgesichert und bei jedem Start nur an das Backend auf diesem Rechner gereicht.", wenn: $0) }
-
-            // Aktionsleiste mit klarer Hierarchie
-            HStack(spacing: 10) {
-                Button("Passwort speichern") { speichereZugangsdaten(quelle) }
-                    .disabled(benutzerFuer(quelle).isEmpty || passwortFuer(quelle).isEmpty)
-                    .keyboardShortcut(.defaultAction)
-                    .help("Speichert das Passwort verschlüsselt im Apple Schlüsselbund unter dem Konto „quellen.\(quelle.quelle)“.")
-
-                if AppEinstellungen.hatQuellenPasswort(quelle.quelle) {
-                    Button("Entfernen", role: .destructive) { entferneZugangsdaten(quelle) }
-                        .help("Löscht das Passwort dieser Quelle aus dem Schlüsselbund. Andere Quellen bleiben unberührt.")
-                }
-
-                Spacer()
-
-                Button {
-                    starteLoginTest(quelle)
-                } label: {
-                    if testLoginLaeuft {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        HStack(spacing: 4) {
-                            Image(systemName: "bolt.badge.checkmark.fill")
-                            Text("Verbindung testen")
-                        }
-                    }
-                }
-                .disabled(testLoginLaeuft)
-                .help("Prüft live gegen \(quelle.label), ob Benutzername und Passwort stimmen.")
-                .onHover { zeigeHilfe(fuer: "Verbindung testen: Meldet sich einmal wirklich bei \(quelle.label) an und verwirft die Daten danach wieder.", wenn: $0) }
-            }
-            .buttonStyle(.bordered)
-
-            // Status-Anzeige
-            speicherStatus(quelle)
-
-            if let res = testLoginErgebnis, getesteteQuelle == quelle.quelle {
-                HStack(spacing: 6) {
-                    Image(systemName: res.erfolg ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(res.erfolg ? .green : .red)
-                    Text(res.nachricht)
-                        .font(.caption)
-                        .foregroundStyle(res.erfolg ? .green : .red)
-                }
-            }
-        }
-        .padding(.top, 4)
+        AnmeldeFormular(quelle: quelle, engine: engine)
+            .onHover { zeigeHilfe(fuer: "Anmeldung: Das Passwort liegt im Apple Schlüsselbund und wird nur beim Sync an das Backend auf diesem Rechner gereicht.", wenn: $0) }
     }
 
     // MARK: - Tab 4: Erweitert & Wartung
@@ -718,44 +629,6 @@ struct EinstellungenView: View {
         }
     }
 
-    private func speichereZugangsdaten(_ quelle: QuellenEintrag) {
-        let sauber = benutzerFuer(quelle)
-        AppEinstellungen.setzeQuellenBenutzer(sauber, quelle: quelle.quelle)
-        if Schluesselbund.speicherePasswort(passwortFuer(quelle), quelle: quelle.quelle, benutzer: sauber) {
-            passwortZustand[quelle.quelle] = ""
-            if getesteteQuelle == quelle.quelle { testLoginErgebnis = nil }
-            NotificationCenter.default.post(name: .anmeldungGeaendert, object: nil)
-        }
-    }
-
-    private func entferneZugangsdaten(_ quelle: QuellenEintrag) {
-        Schluesselbund.loeschePasswort(quelle: quelle.quelle, benutzer: benutzerFuer(quelle))
-        AppEinstellungen.setzeQuellenBenutzer("", quelle: quelle.quelle)
-        passwortZustand[quelle.quelle] = ""
-        if getesteteQuelle == quelle.quelle { testLoginErgebnis = nil }
-        NotificationCenter.default.post(name: .anmeldungGeaendert, object: nil)
-    }
-
-    private func starteLoginTest(_ quelle: QuellenEintrag) {
-        let b = benutzerFuer(quelle)
-        let pw = !passwortFuer(quelle).isEmpty
-            ? passwortFuer(quelle)
-            : (Schluesselbund.holePasswort(fuer: quelle.quelle, benutzer: b) ?? "")
-        guard !b.isEmpty, !pw.isEmpty else { return }
-
-        testLoginLaeuft = true
-        testLoginErgebnis = nil
-        getesteteQuelle = quelle.quelle
-
-        Task {
-            // testeQuellenLogin wirft nicht: falsche Zugangsdaten kommen als
-            // (ok: false, meldung) zurück, nicht als Fehler.
-            let res = await engine.testeQuellenLogin(quelle: quelle.quelle, benutzer: b, passwort: pw)
-            self.testLoginErgebnis = (res.ok, res.meldung)
-            self.testLoginLaeuft = false
-        }
-    }
-
     private var loginItemFooterText: String {
         if !beimAnmeldenStarten {
             return "Aus – die App startet beim Anmelden nicht automatisch."
@@ -768,35 +641,6 @@ struct EinstellungenView: View {
         default:
             return "Aktiv – die App startet automatisch mit macOS und läuft im Hintergrund."
         }
-    }
-
-    /// Aktuell getippte Passwörter je Quelle (leer = nichts getippt). Nur hier im
-    /// UI-State, nie in UserDefaults und nie im Klartext in config.json.
-    @State private var passwortZustand: [String: String] = [:]
-
-    private func bindeBenutzer(_ quelle: QuellenEintrag) -> Binding<String> {
-        Binding(
-            get: { AppEinstellungen.quellenBenutzer(quelle.quelle) },
-            set: { neu in
-                AppEinstellungen.setzeQuellenBenutzer(neu, quelle: quelle.quelle)
-                if getesteteQuelle == quelle.quelle { testLoginErgebnis = nil }
-            }
-        )
-    }
-
-    private func bindePasswort(_ quelle: QuellenEintrag) -> Binding<String> {
-        Binding(
-            get: { passwortZustand[quelle.quelle] ?? "" },
-            set: { passwortZustand[quelle.quelle] = $0 }
-        )
-    }
-
-    private func benutzerFuer(_ quelle: QuellenEintrag) -> String {
-        AppEinstellungen.quellenBenutzer(quelle.quelle).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func passwortFuer(_ quelle: QuellenEintrag) -> String {
-        passwortZustand[quelle.quelle] ?? ""
     }
 
     private func aktualisiereStil() {

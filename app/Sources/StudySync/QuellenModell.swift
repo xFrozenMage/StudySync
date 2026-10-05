@@ -24,18 +24,28 @@ struct QuellenEintrag: Identifiable, Codable, Equatable {
     let fehler: String?
     /// true, wenn die Quelle jeden http(s)-Link akzeptiert (nur als Auffangnetz).
     let fallback: Bool?
+    /// Kann die Quelle für eine konkrete Bindung ermitteln, welche Endungen es
+    /// dort tatsächlich gibt? Steht hier `true`, darf die App eine Discovery
+    /// anbieten – das Ergebnis ist aber immer an eine Bindung gebunden, nie an
+    /// die Quelle: derselbe Plugin bedient mehrere Kurse mit verschiedenen
+    /// Dateien.
+    let endungenErmitteln: Bool?
 
     /// Der Vertrag verlangt das Feld – ältere Plugins aus dem Repo ohne es
     /// dürfen die App nicht sprengen, daher Default.
     enum CodingKeys: String, CodingKey {
         case quelle, label, symbol, farbe, reihenfolge, auth, felder, faehigkeiten
         case fehler, fallback
+        // Python schreibt snake_case – ohne diese Zeile wäre `endungenErmitteln`
+        // immer nil und der Knopf „Neu ermitteln" bliebe für immer weg.
+        case endungenErmitteln = "endungen_ermitteln"
         case oeffentlicherZugriff = "oeffentlicher_zugriff"
     }
 
     init(quelle: String, label: String, symbol: String, farbe: String,
          reihenfolge: Int, auth: String, oeffentlicherZugriff: Bool = true,
-         felder: [Feld], faehigkeiten: [String], fehler: String?, fallback: Bool?) {
+         felder: [Feld], faehigkeiten: [String], fehler: String?, fallback: Bool?,
+         endungenErmitteln: Bool? = nil) {
         self.quelle = quelle
         self.label = label
         self.symbol = symbol
@@ -47,6 +57,7 @@ struct QuellenEintrag: Identifiable, Codable, Equatable {
         self.faehigkeiten = faehigkeiten
         self.fehler = fehler
         self.fallback = fallback
+        self.endungenErmitteln = endungenErmitteln
     }
 
     init(from decoder: Decoder) throws {        let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -61,6 +72,7 @@ struct QuellenEintrag: Identifiable, Codable, Equatable {
         faehigkeiten = try c.decode([String].self, forKey: .faehigkeiten)
         fehler = try c.decodeIfPresent(String.self, forKey: .fehler)
         fallback = try c.decodeIfPresent(Bool.self, forKey: .fallback)
+        endungenErmitteln = try c.decodeIfPresent(Bool.self, forKey: .endungenErmitteln)
     }
 
     var id: String { quelle }
@@ -336,4 +348,88 @@ struct DateitypAntwort: Codable {
         let endungen: [String]
         var id: String { typ }
     }
+}
+
+// MARK: - Ermittelte Endungen je Bindung
+
+/// Was **eine** Quellen-Bindung tatsächlich an Dateien anbietet
+/// (`run.py endungen --json`).
+///
+/// Der Grund für diese eigene Antwort: Endungen lassen sich nur je Bindung
+/// ermitteln, nicht je Quelle. Ein ILIAS-Kurs hat Übungsblätter (`.zip`,
+/// `.py`), der nächste nicht – dieselbe Quelle, verschiedene Kurse. Eine
+/// statische Liste je Plugin wäre hier schlicht falsch.
+///
+/// Deshalb hängt hier auch nur das *Ergebnis* einer konkreten Bindung, ohne
+/// Dateiregeln: was der Nutzer auswählt, bleibt in `Fach`, unverändert.
+struct EndungsEintrag: Identifiable, Codable, Equatable {
+    /// Schlüssel `fachId:bindungKennung` – die Bindung ist das Eindeutige,
+    /// nicht der Name des Fachs.
+    let id: String
+    let fach: String
+    let fachId: Int?
+    let quelle: String
+    let bindung: String
+    /// `nil` = noch nicht ermittelt. Bewusst **nicht** `[]`: eine leere Liste
+    /// heißt "ermittelt, die Quelle hat nichts gefunden".
+    let endungen: [String]?
+    /// Nach Typ gruppiert, damit die Oberfläche nicht selbst sortieren muss.
+    let typen: [DateitypAntwort.DateitypGruppe]
+    /// Unix-Zeitpunkt der letzten Prüfung.
+    let geprueft: Double
+    let fehler: String?
+    /// Der letzte erfolgreiche Stand, aber zu alt für eine Entscheidung.
+    let veraltet: Bool
+    let unterstuetzt: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, fach, quelle, bindung, endungen, typen, geprueft, fehler
+        case veraltet, unterstuetzt
+        case fachId = "fach_id"
+    }
+
+    init(id: String, fach: String, fachId: Int?, quelle: String, bindung: String,
+         endungen: [String]?, typen: [DateitypAntwort.DateitypGruppe],
+         geprueft: Double, fehler: String?, veraltet: Bool, unterstuetzt: Bool) {
+        self.id = id
+        self.fach = fach
+        self.fachId = fachId
+        self.quelle = quelle
+        self.bindung = bindung
+        self.endungen = endungen
+        self.typen = typen
+        self.geprueft = geprueft
+        self.fehler = fehler
+        self.veraltet = veraltet
+        self.unterstuetzt = unterstuetzt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fach = try c.decode(String.self, forKey: .fach)
+        quelle = try c.decode(String.self, forKey: .quelle)
+        bindung = try c.decodeIfPresent(String.self, forKey: .bindung) ?? "0"
+        endungen = try c.decodeIfPresent([String].self, forKey: .endungen)
+        typen = try c.decodeIfPresent([DateitypAntwort.DateitypGruppe].self,
+                                      forKey: .typen) ?? []
+        geprueft = try c.decodeIfPresent(Double.self, forKey: .geprueft) ?? 0
+        fehler = try c.decodeIfPresent(String.self, forKey: .fehler)
+        veraltet = try c.decodeIfPresent(Bool.self, forKey: .veraltet) ?? false
+        unterstuetzt = try c.decodeIfPresent(Bool.self, forKey: .unterstuetzt) ?? true
+        fachId = try c.decodeIfPresent(Int.self, forKey: .fachId)
+        // Die Kennung kommt aus dem Python-Wert, damit beide Seiten denselben
+        // Schlüssel benutzen – sonst fände die App ihren eigenen Eintrag nicht.
+        id = "\(fachId.map(String.init) ?? fach)#\(bindung)"
+    }
+
+    /// Die Endungen als flache Menge – für „alle wählen/abwählen".
+    var menge: Set<String> { Set(endungen ?? []) }
+
+    /// Der Fall, in dem die Oberfläche die globale Liste zeigen muss: nichts
+    /// Ermitteltes vorhanden.
+    var istErmittelt: Bool { endungen != nil }
+}
+
+struct EndungsAntwort: Codable {
+    let bindungen: [EndungsEintrag]
 }

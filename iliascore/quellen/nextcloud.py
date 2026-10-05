@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import downloadlimit, tls
+from .. import filetypes
 from .. import versions
 from ..filetypes import SUPPORTED_EXTENSIONS
 from ._support import gewaehlte_endungen, melde_uebersprungen, ueberspringgrund
@@ -147,7 +148,8 @@ class WebSession:
                 dates.append(rel)
         return dates, ordner
 
-    def walk(self, endungen: set[str] | None = None) -> list[str]:
+    def walk(self, endungen: set[str] | None = None,
+             beobachte: list | None = None) -> list[str]:
         """Alle Dateien des Shares (relative Pfade) über einen einzigen
         PROPFIND Depth:infinity auf das Wurzelverzeichnis. Das ist zum einen
         sparsamer, zum anderen stabiler als rekursives Listen einzelner
@@ -157,21 +159,27 @@ class WebSession:
         ``KEEP_EXTENSIONS``, also exakt der Stand vor den Datei-Regeln. Der
         Filter sitzt hier bewusst *vor* dem Download statt erst im Sync: sonst
         liefe der Server für Dateien, die ohnehin fliegen, erst noch an.
+
+        ``beobachte`` sammelt alle Namen, die der PROPFIND **überhaupt**
+        gesehen hat – auch die, die der Filter gerade verwirft. Das kostet
+        nichts: dieselbe Antwort wird ohnehin gelesen, und nur so sieht die
+        Oberfläche auch eine Endung, die der Sync gar nicht laden würde.
         """
         erlaubt = KEEP_EXTENSIONS if endungen is None else endungen
-        self._throttle()
-        xml = self.propfind("/", depth="infinity")
-        dates = []
-        # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>",
-        # und die href kann relativ ODER eine absolute URI (https://…) sein.
-        for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
-            rel = self._dav_rel_from_href(href)
-            if rel is None or not rel or href.endswith("/"):
-                continue
-            if Path(rel).suffix.lower() not in erlaubt:
-                continue
-            dates.append(rel)
-        return dates
+        return _alle_pfade(self, lambda name: filetypes.endung_erlaubt(name, erlaubt),
+                           beobachte=beobachte)
+
+    def alle_endungen(self) -> set[str]:
+        """Welche Endungen in **diesem** Share tatsächlich vorkommen.
+
+        Für die Datei-Regeln: dort soll nur stehen, was dieser eine Share
+        hergibt. Ermittelt wird das über denselben einen PROPFIND wie der Sync
+        – kein zweiter Durchlauf, kein Download, nur die Endung des Namens.
+        Bewusst ohne Filter: eine Endung, die der Sync später doch nicht
+        laden würde (``.mp4``), muss hier sichtbar sein, sonst könnte der
+        Nutzer sie nicht bewusst einschalten.
+        """
+        return {e for e in (filetypes.endung_aus_name(n) for n in _alle_pfade(self)) if e}
 
     def download(self, rel_path: str, dest: Path) -> str:
         """Lädt eine Datei herunter und schreibt sie nach dest.
@@ -207,6 +215,36 @@ class WebSession:
             fh.flush()
             os.fsync(fh.fileno())
         return versions.ersetze_mit_version(tmp, dest)
+
+
+def _alle_pfade(sess, behalte=None, beobachte: list | None = None) -> list[str]:
+    """Alle Dateipfade eines Shares aus EINEM Depth:infinity-PROPFIND.
+
+    ``behalte`` ist ein optionaler Filter auf den relativen Pfad. Der PROPFIND
+    ist der teure Teil – deshalb teilen sich Sync und Endungs-Ermittlung diesen
+    einen Durchlauf hier, statt ihn zu duplizieren. ``sess`` ist bewusst nur
+    „irgendwas mit propfind/_throttle", damit die Tests eine Attrappe einsetzen
+    können, ohne den Browser zu starten.
+
+    ``beobachte`` bekommt **jeden** Dateinamen dieser Antwort, also auch die,
+    die ``behalte`` verwirft. Die Antwort ist dieselbe; nur die Python-Seite
+    schaut anders hin. Genau das macht die Beobachtung beim Sync gratis – und
+    nur so sieht die Oberfläche eine Endung, die der Filter nicht laden würde.
+    """
+    sess._throttle()
+    xml = sess.propfind("/", depth="infinity")
+    dates = []
+    # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>"
+    # – und die href kann relativ ODER eine absolute URI (https://…) sein.
+    for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
+        rel = sess._dav_rel_from_href(href)
+        if rel is None or not rel or href.endswith("/"):
+            continue
+        if beobachte is not None:
+            beobachte.append(rel)
+        if behalte is None or behalte(rel):
+            dates.append(rel)
+    return dates
 
 
 def _requesttoken_from_html(html: str) -> str:
@@ -267,8 +305,24 @@ def _open_with(pw, host: str, token: str, link: str) -> WebSession:
     return WebSession(host, token, cookie, rt)
 
 
+def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
+    """Die Endungen, die **dieser** Share wirklich enthält.
+
+    Läuft über genau den einen PROPFIND, den der Sync auch macht, und liest
+    nur die Namen – kein Download. Damit steht in den Datei-Regeln nicht eine
+    Schätzung, sondern der Share-Inhalt: ein Nextcloud-Link mit Übungsblättern
+    hat ``.pdf`` und ``.zip``, ein zweiter mit Filmen gar nichts davon.
+    """
+    link = (fach or {}).get("link")
+    if not link:
+        raise ValueError("Nextcloud-Bindung hat keinen Link.")
+    session = open_session(link, pw=(opts or {}).get("pw"))
+    return sorted(session.alle_endungen())
+
+
 def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     """Lädt alle Dateien eines Nextcloud-Fachs sortiert nach Ziel herunter."""
+    from .. import ermittlung
     from ..organize import Sorter
 
     link = fach.get("link")
@@ -277,7 +331,13 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     session = open_session(link, pw=pw)
     sorter = Sorter(fach, target_root)
 
-    baum = session.walk(gewaehlte_endungen(fach))
+    gesehen: list[str] = []
+    baum = session.walk(gewaehlte_endungen(fach), beobachte=gesehen)
+    # Der PROPFIND eben hat den ganzen Share gesehen – auch das, was die
+    # Auswahl des Nutzers ausschließt. Genau das sind die Endungen, die in
+    # den Datei-Regeln stehen sollen, sonst könnte er sie nicht einschalten.
+    # Kein zweiter PROPFIND, kein Download.
+    ermittlung.beobachte_namen(fach, gesehen)
     if not baum:
         print("[!] Keine Dateien im Share gefunden.")
         return

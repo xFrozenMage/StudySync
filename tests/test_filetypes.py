@@ -71,6 +71,43 @@ class MedienErkennungTest(unittest.TestCase):
         self.assertFalse(filetypes.is_media_file("", ""))
 
 
+class MedienSkipWirktTest(unittest.TestCase):
+    """Die Zusage, die das Ausgrauen der Medien in der Oberfläche trägt.
+
+    Die App zeigt Audio und Video grau und nicht angeklickt – mit der
+    Begründung, sie würden ohnehin nicht übertragen. Das stimmt nur, solange
+    `run.py` den Medien-Skip erreicht, und der hängt an genau zwei Bedingungen:
+
+    1. ``get_supported_extension`` liefert für eine Mediendatei **nichts** –
+       das Feld ``sfx`` in ``download_one`` bleibt also leer.
+    2. ``MIME_TO_EXTENSION`` führt **keine** Video-/Audio-Typen – sonst würde
+       der Content-Type des Servers ``sfx`` doch noch setzen.
+
+    Trägt jemand eine ``video/mp4``-Zeile in ``MIME_TO_EXTENSION`` ein, ist
+    ``sfx`` gesetzt, der Skip greift nicht mehr, und jedes Semester wird das
+    komplette Video übertragen und danach verworfen. Genau das war der
+    ursprüngliche Fehler, und genau diese Zusage wäre danach falsch.
+    """
+
+    def test_medien_haben_keine_unterstuetzte_endung(self):
+        """Bedingung 1: `sfx` bleibt leer, damit der Skip greift."""
+        for name in ("VL01.mp4", "A1.mp3", "ton.wav", "clip.mkv", "vl.mov"):
+            self.assertEqual(filetypes.get_supported_extension(name), "", name)
+            self.assertFalse(filetypes.is_supported_file(name), name)
+
+    def test_mime_tabelle_enthält_keine_medien(self):
+        """Bedingung 2: kein Content-Type darf `sfx` für Medien setzen."""
+        medien = [mime for mime in filetypes.MIME_TO_EXTENSION
+                  if mime.startswith(("video/", "audio/"))]
+        self.assertEqual(medien, [], medien)
+
+    def test_keine_mediendatei_ist_unterstuetzt(self):
+        """Gegenprobe über die ganze Liste: `.mp4` darf nirgends auftauchen."""
+        self.assertEqual(
+            filetypes.MEDIA_EXTENSIONS & filetypes.SUPPORTED_EXTENSIONS,
+            set())
+
+
 # --- Vorgabe-Verhalten der Datei-Regeln -------------------------------
 #
 # Kernversprechen: wer nichts anklickt, bekommt exakt den Stand von vor den

@@ -24,6 +24,9 @@ logs/
 .datei_hashes.json
 .datei_hashes.json.lock
 
+# Ermittelte Dateiendungen je Quellen-Bindung
+.endungen_cache.json
+
 # Abgabetermin-Bestätigungen / Vorschläge
 .abgaben_bestaetigt.json
 AppIcon.icns

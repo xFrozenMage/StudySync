@@ -25,17 +25,19 @@ struct QuellenBindung: Identifiable, Codable, Equatable {
     struct Dateiregeln: Codable, Equatable {
         var endungen: [String]?
         var ausschlussStichworte: [String]?
+        var includeStichworte: Bool?
 
         /// Leere Regeln: der Zustand ohne jede Auswahl.
         static let standard = Dateiregeln(endungen: nil, ausschlussStichworte: nil)
 
         var istLeer: Bool {
-            (endungen?.isEmpty ?? true) && (ausschlussStichworte?.isEmpty ?? true)
+            (endungen?.isEmpty ?? true) && (ausschlussStichworte?.isEmpty ?? true) && ((includeStichworte ?? false) == false)
         }
 
         enum CodingKeys: String, CodingKey {
             case endungen
             case ausschlussStichworte = "ausschluss_stichworte"
+            case includeStichworte = "include_stichworte"
         }
 
         init(endungen: [String]?, ausschlussStichworte: [String]?) {

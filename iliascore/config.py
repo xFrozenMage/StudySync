@@ -278,6 +278,10 @@ def fuer_quelle(fach: dict, quelle) -> dict | None:
     kurs_id = bindung.get("kurs_id")
     if kurs_id is not None:
         sicht["id"] = int(kurs_id)
+        # Und zusätzlich unter dem eindeutigen Namen: `id` allein sagt nicht,
+        # ob es die Fach- oder die Kurs-ID ist, und genau diese Verwechslung
+        # hat schon einmal zwei Fächer denselben Cache-Schlüssel geben lassen.
+        sicht["kurs_id"] = int(kurs_id)
     if bindung.get("link"):
         sicht["link"] = bindung["link"]
     else:
@@ -307,6 +311,9 @@ def bindungs_regeln(bindung: dict) -> dict:
     stichworte = regeln.get("ausschluss_stichworte")
     if isinstance(stichworte, list):
         r["ausschluss_stichworte"] = normalisiere_stichworte(stichworte)
+    include_stichworte = regeln.get("include_stichworte")
+    if isinstance(include_stichworte, bool):
+        r["include_stichworte"] = include_stichworte
     return r
 
 
@@ -325,6 +332,20 @@ def gruppiere_nach_quelle(faecher: list[dict]) -> dict[str, list[dict]]:
             if sicht is not None:
                 gruppen.setdefault(quelle, []).append(sicht)
     return gruppen
+
+
+def faecher_mit_quelle(faecher: list[dict], quelle: str) -> list[dict]:
+    """Die Fächer, die an **diese** Quelle gebunden sind – als Fach-Dicts.
+
+    Das Gegenstück zu `gruppiere_nach_quelle`, das Sichten liefert. Nötig, wo
+    nicht das Plugin arbeiten soll, sondern das Endungen-Caching: dessen
+    Schlüssel wird aus Fach **und** Bindung gebaut, und aus einer Sicht allein
+    käme ein anderer heraus – die App fände ihren eigenen Eintrag nicht wieder.
+    """
+    gesucht = str(quelle or "")
+    return [f for f in faecher or []
+            if any(str(b.get("quelle") or "") == gesucht
+                   for b in fach_quellen(f))]
 
 
 def fach_abgaben(fach: dict) -> list[dict]:

@@ -304,8 +304,8 @@ struct QuellenHinweis: View {
 
     var body: some View {
         Text(quelle.brauchtAnmeldung
-             ? "Lädt automatisch herunter. Für die Anmeldung bei \(quelle.label) wird das Passwort aus den Einstellungen (→ Anmeldungen) verwendet."
-             : "Lädt automatisch herunter – kein Login nötig. Regeln, Abgabe-Erkennung & Sync funktionieren wie gewohnt.")
+             ? "Lädt automatisch herunter. Die Anmeldung für \(quelle.label) steht oben im Dialog; StudySync merkt sich das Passwort im Schlüsselbund."
+             : "Lädt automatisch herunter – kein Login nötig. Regeln, Abgabe-Erkennung & Sync funktionen wie gewohnt.")
             .font(.system(size: 11, design: .rounded))
             .foregroundStyle(D.text2)
             .padding(.top, 2)

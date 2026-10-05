@@ -270,6 +270,14 @@ struct TimelineDiffView: View {
         }
         .padding()
         .frame(minWidth: 620, minHeight: 460)
+        // Dieselben drei Vorgaben wie die beiden Quellen-Dialoge. Ohne sie
+        // bekam dieses Sheet den hellen Systemstandard und stand als graue,
+        // fremde Box im dunklen Fenster.
+        .background {
+            DVerlauf()
+        }
+        .preferredColorScheme(.dark)
+        .tint(D.akzentFuellung)
         .task(id: zielIndex) {
             await ladeDiff()
         }

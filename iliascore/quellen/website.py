@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .. import filetypes
 from .. import downloadlimit, tls
 from .. import versions
 from ..filetypes import is_supported_file
@@ -37,10 +38,7 @@ QUELLE = {
     # Link-Erkennung nur zuletzt drankommen, sonst würde sie jede neue,
     # spezifischere Quelle (Moodle, Moodle-Link, ...) verschlucken.
     "fallback": True,
-    "felder": [
-        {"typ": "name", "platzhalter": "z. B. Vorlesungsseite"},
-        {"typ": "link", "platzhalter": "https://beispiel.de/vorlesung"},
-    ],
+    "felder": [{"typ": "name"}, {"typ": "link"}],
     "faehigkeiten": ["download"],
 }
 
@@ -139,18 +137,39 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     return versions.ersetze_mit_version(tmp, dest)
 
 
+def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
+    """Die Endungen, die auf **dieser** Seite verlinkt sind.
+
+    Ein GET auf die Seite, dieselbe Aufzählung wie der Sync – nur ohne den
+    Download. Ohne Datei-Anhang (z.B. weil die Seite JS lädt) kommt eine leere
+    Liste zurück; der Aufrufer meldet das als „nicht ermittelt", statt eine
+    leere Auswahl zu erfinden.
+    """
+    link = (fach or {}).get("link")
+    if not link:
+        raise ValueError("Website-Bindung hat keinen Link.")
+    return sorted({e for e in (filetypes.endung_aus_name(name)
+                               for _, name, _ in collect_pdfs(link)) if e})
+
+
 def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     """Lädt alle PDFs der Website sortiert nach Ziel herunter.
 
     pw wird nicht benötigt (kein Login/Browser) und nur der API-Konsistenz
     mit weblink.sync_fach wegen zulässig.
     """
+    from .. import ermittlung
     from ..organize import Sorter
 
     link = fach.get("link")
     if not link:
         raise ValueError("Link-Fach hat keinen Link.")
     pdfs = collect_pdfs(link)
+    # Was die Seite verlinkt, gilt auch ohne Download – die Aufzählung oben
+    # ist der komplette Bestand. Damit sind die Datei-Regeln dieser Bindung
+    # nach jedem Sync aktuell, ohne dass die Seite ein zweites Mal gelesen
+    # werden muss.
+    ermittlung.beobachte_namen(fach, [name for _, name, _ in pdfs])
     if not pdfs:
         print(f"[!] Keine PDF-Dateien auf {link} gefunden.")
         print("[i] Es werden nur direkte .pdf-Download-Links auf genau dieser Seite eingelesen (keine Unterseiten).")

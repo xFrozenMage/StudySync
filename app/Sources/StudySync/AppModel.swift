@@ -10,6 +10,12 @@ final class AppModel: ObservableObject {
     @Published var faecher: [Fach] = []
     @Published var kurse: [Kurs] = []
     @Published var errorMessage: String?
+    /// Fehler, der eine Handlung anbietet – anders als `errorMessage`, das nur
+    /// einen Knopf hat. Entsteht, wenn ein Befehl an einer fehlenden Anmeldung
+    /// scheitert: der Rohfehler des Backends ist eine halbe Seite Text, die dem
+    /// Nutzer nichts sagt, was er tun soll. Diese Meldung erklärt es in einem
+    /// Satz und führt ihn mit einem Knopf zu den Anmeldungen.
+    @Published var einstellungsDialog: EinstellungsDialog?
     @Published var syncRunning = false
     @Published var kurseLaeuft = false
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
@@ -114,6 +120,19 @@ final class AppModel: ObservableObject {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             ErinnerungenStore.shared.voranmelden()
+        }
+        // Wer gerade neue Zugangsdaten eingegeben hat, erwartet, dass sie
+        // verwendet werden. Ohne das bleibt die Auto-Login-Sperre nach drei
+        // Fehlversuchen noch 15 Minuten stehen, und das im Dialog angelegte Fach
+        // käme ohne Ermittlung daher – der Nutzer hielte sein Passwort für
+        // falsch, obwohl es stimmt.
+        NotificationCenter.default.addObserver(
+            forName: .anmeldungGeaendert, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.autoLoginFehlschlaege = 0
+                self?.autoLoginGesperrtBis = nil
+            }
         }
     }
 
@@ -310,7 +329,94 @@ final class AppModel: ObservableObject {
         Task { @MainActor in
             abgabeorte = await engine.holeAbgabeorte()
             dateitypen = await engine.holeDateitypen()
+            await ladeEndungen()
         }
+    }
+
+    // MARK: - Ermittelte Endungen
+
+    /// Der Stand je Quellen-Bindung, aus dem Cache des Backends.
+    ///
+    /// Geladen wird beim Start und nach jedem Sync. Der Aufruf liest nur den
+    /// Cache (`run.py endungen --json` ohne Fach-Angabe ermittelt nichts neu),
+    /// kostet also kaum mehr als ein Dateilesen. Neu ermittelt wird nur auf
+    /// ausdrücklichen Wunsch – `ermittleEndungenNeu`.
+    @Published private(set) var endungen: [String: EndungsEintrag] = [:]
+
+    /// Läuft gerade eine Ermittlung? Für den Knopf im Datei-Regeln-Fenster.
+    @Published private(set) var ermitteltGerade: Set<String> = []
+
+    /// Fächer, für die gerade ohne Klick ermittelt wird: das Anlegen und der
+    /// erste Sync. Beide füllen den Endungen-Cache, beide sieht der Nutzer
+    /// nicht am Knopf – ohne diesen zweiten Satz zeigte „Neu ermitteln" einen
+    /// aktiven Knopf, während ILIAS gerade befragt wird. Ein Klick darauf wäre
+    /// eine zweite Sitzung für genau dieselbe Frage.
+    @Published private(set) var ermittlungLaeuft: Set<String> = []
+
+    /// Muss die Oberfläche für dieses Fach gerade ein Zahnrad zeigen?
+    func ermittelt(fach: Fach, bindung: QuellenBindung) -> Bool {
+        ermitteltGerade.contains("\(fach.id)#\(bindung.kennung)")
+            || ermittlungLaeuft.contains("\(fach.id)")
+    }
+
+    /// Sperrt den Knopf für ein Fach und gibt die Sperre wieder frei – auch
+    /// dann, wenn die Arbeit mit einem Fehler endet.
+    func mitErmittlungssperre<T>(_ fachId: String,
+                                 _ arbeit: () async throws -> T) async rethrows -> T {
+        ermittlungLaeuft.insert(fachId)
+        defer { ermittlungLaeuft.remove(fachId) }
+        return try await arbeit()
+    }
+
+    /// Der Cache-Stand für eine Bindung, oder nil, wenn nichts ermittelt wurde.
+    func endungsEintrag(fach: Fach, bindung: QuellenBindung) -> EndungsEintrag? {
+        endungen["\(fach.id)#\(bindung.kennung)"]
+    }
+
+    func ladeEndungen() async {
+        let geladen = await engine.holeEndungen()
+        endungen = Dictionary(uniqueKeysWithValues: geladen.map { ($0.id, $0) })
+    }
+
+    /// Ermittelt die Endungen einer Bindung frisch und übernimmt das Ergebnis.
+    ///
+    /// Der alte Stand bleibt sichtbar, solange nichts Neues da ist – ein
+    /// fehlgeschlagener Klick auf „Neu ermitteln" soll die Liste nicht
+    /// verschwinden lassen. Der Fehler steht im Eintrag und wird im Fenster
+    /// als Hinweis angezeigt.
+    func ermittleEndungenNeu(fach: Fach, bindung: QuellenBindung) async {
+        let schluessel = "\(fach.id)#\(bindung.kennung)"
+        guard !ermitteltGerade.contains(schluessel) else { return }
+        ermitteltGerade.insert(schluessel)
+        defer { ermitteltGerade.remove(schluessel) }
+
+        let neu = await engine.ermittleEndungenNeu(
+            fachId: fach.id, bindung: bindung.kennung,
+            zugangsdaten: stdinZugangsdaten())
+        guard !neu.isEmpty else {
+            // Nichts bekommen – vorhandene Werte stehen lassen und die
+            // Ursache aus dem Cache holen, sie enthält den Fehlertext.
+            Benachrichtigung.logg("ermittleEndungenNeu fach=\(fach.id) bindung=\(bindung.kennung)"
+                                  + " quelle=\(bindung.quelle): leere Antwort")
+            let alt = endungen[schluessel]
+            endungen[schluessel] = EndungsEintrag(
+                id: schluessel, fach: fach.name, fachId: fach.id,
+                quelle: bindung.quelle, bindung: bindung.kennung,
+                endungen: alt?.endungen, typen: alt?.typen ?? [],
+                geprueft: alt?.geprueft ?? 0,
+                fehler: "Der Aufruf ist fehlgeschlagen oder es kam nichts zurück.",
+                veraltet: true, unterstuetzt: true)
+            return
+        }
+        for eintrag in neu {
+            endungen[eintrag.id] = eintrag
+        }
+    }
+
+    /// Kann der Klick überhaupt etwas ermitteln? Steht in `QuellenEintrag`, weil
+    /// ein Plugin den Haken auch gar nicht haben kann.
+    func kannEndungenErmitteln(fach: Fach, bindung: QuellenBindung) -> Bool {
+        quelle(fur: bindung.quelle)?.endungenErmitteln ?? false
     }
 
     // MARK: - Quellen-Bindungen eines Faches
@@ -433,7 +539,8 @@ final class AppModel: ObservableObject {
     /// gesendet, nicht als leere Liste: eine leere Liste bedeutet im Backend
     /// „keine Dateien", das wäre ein stiller Datenverlust.
     func setzeDateiregeln(fach: Fach, bindung: QuellenBindung,
-                          endungen: [String]?, stichworte: [String]) {
+                          endungen: [String]?, stichworte: [String],
+                          includeStichworte: Bool? = nil) {
         var args = ["fach", "set-dateiregeln", "--id", "\(fach.id)",
                     "--bindung", bindung.kennung]
         if let endungen {
@@ -443,6 +550,9 @@ final class AppModel: ObservableObject {
         }
         if !stichworte.isEmpty {
             args += ["--ausschluss-stichworte", stichworte.joined(separator: ",")]
+        }
+        if let includeStichworte, includeStichworte {
+            args += ["--include-stichworte"]
         }
         runFach(args)
     }
@@ -526,13 +636,18 @@ final class AppModel: ObservableObject {
     /// Bewusst gefiltert: wer nur Nextcloud- oder Website-Fächer hat, sieht diese
     /// Liste leer und wird nicht unnötig zu einer Anmeldung gedrängt. Quellen
     /// mit Plugin-Fehler tauchen nicht auf – zu denen gibt es nichts einzurichten.
+    ///
+    /// Die Karte im Dashboard hängt an der Notification `.anmeldungGeaendert`,
+    /// nicht an einem Zähler hier: Die Anmeldung kann in drei Fenstern geändert
+    /// werden – im Add-Dialog, im Quellen-Sheet und in den Einstellungen – und
+    /// keines davon ist dieses Objekt.
     var quellenOhneAnmeldung: [QuellenEintrag] {
         let genutzt = Set(faecher.map { $0.quelle ?? "ilias" })
         return quellen.filter {
             $0.brauchtAnmeldung
                 && $0.fehler == nil
                 && genutzt.contains($0.quelle)
-                && !AppEinstellungen.hatQuellenPasswort($0.quelle)
+                && !AnmeldeSpeicher.shared.hatAnmeldung($0.quelle)
         }
     }
 
@@ -677,6 +792,9 @@ final class AppModel: ObservableObject {
                  felder: [String: String] = [:], kursId: Int? = nil, pfad: String? = nil,
                  fertig: (() -> Void)? = nil) {
         Task {
+            // Vor dem `do`, damit der `catch` die Sperre wieder freigeben kann:
+            // Sonst drehte das Zahnrad endlos weiter, wenn das Anlegen scheitert.
+            let sperre = quelle.hatKursliste ? kursId.map(String.init) : nil
             do {
                 var args = ["fach", "add", "--quelle", quelle.quelle, "--name", name]
                 if let link, !link.isEmpty {
@@ -692,15 +810,86 @@ final class AppModel: ObservableObject {
                 if let pfad, !pfad.isEmpty {
                     args += ["--pfad", pfad]
                 }
-                try await engine.runAsync(args) { _ in }
+                // `runFach` hängt an `fach add` das `--no-browser` und – bei
+                // vorhandenen Zugangsdaten – das `--auto-login` an. Dieser Weg
+                // ging direkt an die Engine und bekam beides nicht: eine Quelle
+                // mit Anmeldung stand damit grundlos als "nicht ermittelt" da,
+                // weil die Ermittlung beim Anlegen/Login scheitern durfte.
+                // Beides ist hier Pflicht, sonst entsteht genau die Lücke, die
+                // der Klick auf "Neu ermitteln" flicken muss.
+                args += ["--no-browser"]
+                if quelle.brauchtAnmeldung && hatPasswortFuer(quelle.quelle) {
+                    args += ["--auto-login"]
+                }
+                let zugangsdaten: String? = quelle.brauchtAnmeldung
+                    && hatPasswortFuer(quelle.quelle)
+                    ? stdinZugangsdaten() : nil
+                // Die Ausgabe nicht wegwerfen: `fach add` meldet eine misslungene
+                // Ermittlung nur als eine Zeile auf stdout. Ohne sie zu lesen,
+                // bleibt ein Fehler beim Anlegen völlig stumm – so ist der
+                // TypeError in `_ermittle_bindungen` lange unentdeckt geblieben.
+                //
+                // Die Sperre um den ganzen Aufruf: `fach add` ermittelt die
+                // Endungen im selben Lauf, und das dauert bei ILIAS gut eine
+                // Minute. Ohne sie zeigte „Neu ermitteln" in diesem Fenster
+                // einen aktiven Knopf, während genau diese Frage schon läuft –
+                // ein Klick wäre eine zweite ILIAS-Sitzung für dieselbe Antwort.
+                //
+                // Die Fach-ID kennt nur der Kurs-Pfad: `run.py` bildet sie bei
+                // `--keine-endungen`: Das Anlegen schreibt nur config.json und
+                // ist damit in unter einer Sekunde durch. Vorher hat `fach add`
+                // die Endungen im selben Lauf ermittelt, und das dauert bei
+                // ILIAS gut eine Minute – `reloadAll()` kam erst danach. Das
+                // neue Fach war damit bis zu einer Minute lang nirgends zu
+                // sehen, und wer in dieser Zeit noch einmal klickt oder das
+                // Fenster für geschlossen hält, glaubt, es sei nicht angelegt
+                // worden. Die Ermittlung läuft jetzt als eigener Schritt weiter
+                // (unten), sichtbar am Zahnrad.
+                args += ["--keine-endungen"]
+                if let sperre { ermittlungLaeuft.insert(sperre) }
+                let ausgabe = try await engine.runAsyncSammleAusgabe(
+                    args, stdinText: zugangsdaten)
+                for zeile in ausgabe.split(separator: "\n") {
+                    Benachrichtigung.logg("fach add: \(zeile)")
+                }
+                // Sofort: das Fach ist jetzt in config.json und gehört in die
+                // Seitenleiste, ohne auf die Ermittlung zu warten.
                 reloadAll()
                 // Erst danach: `fertig` sucht das neue Fach in der Liste, und
                 // die ist ohne reloadAll noch leer.
                 fertig?()
+                guard let sperre else { return }
+                // Die Endungen der neuen Bindung ermitteln. Läuft absichtlich
+                // hinter dem Anlegen: der Nutzer sieht das Fach sofort, und das
+                // Zahnrad zeigt, dass noch nicht alle Dateiendungen bekannt sind.
+                await ermittleEndungenNachAnlegen(
+                    fachId: sperre, quelle: quelle,
+                    zugangsdaten: zugangsdaten)
             } catch {
+                // Auch im Fehlerfall die Sperre freigeben, sonst dreht das
+                // Zahnrad endlos.
+                if let sperre { ermittlungLaeuft.remove(sperre) }
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    /// Ermittelt die Endungen einer gerade angelegten Bindung.
+    ///
+    /// Läuft nach `reloadAll`, damit das Fach schon sichtbar ist, und hält die
+    /// Sperre aus `addFach` – die wird hier freigegeben, sobald ILIAS
+    /// geantwortet hat. Läuft das Ganze in einem eigenen Task, wartet der
+    /// aufrufende Dialog nicht darauf.
+    private func ermittleEndungenNachAnlegen(fachId: String,
+                                             quelle: QuellenEintrag,
+                                             zugangsdaten: String?) async {
+        defer { ermittlungLaeuft.remove(fachId) }
+        guard let id = Int(fachId) else { return }
+        let neu = await engine.ermittleEndungenNeu(
+            fachId: id, bindung: "0", zugangsdaten: zugangsdaten)
+        Benachrichtigung.logg("ermittleEndungenNachAnlegen fach=\(fachId)"
+                              + " -> \(neu.count) Eintrag/Einträge")
+        await ladeEndungen()
     }
 
     /// Benennt ein Fach um. Der Name ist zugleich Ordnername, deshalb wandert
@@ -951,7 +1140,30 @@ final class AppModel: ObservableObject {
             var args = arguments
             var stdinText: String?
             let istKurse = arguments.first == "kurse"
+            let istAnlegen = arguments.first == "fach"
+                && (arguments.dropFirst().first == "add"
+                    || arguments.dropFirst().first == "quelle-hinzu")
             if istKurse {
+                // Die Kursliste kommt ausschließlich von ILIAS. Fehlt dafür das
+                // Passwort, kann der Lauf nur scheitern – und der Fehler des
+                // Backends ist ein halber Textblock, den der Nutzer nicht
+                // auflösen kann. Also vorher fragen und gar nicht erst starten.
+                //
+                // Der Dialog verweist auf die Einstellungen: Er entsteht genau
+                // dann, wenn jemand „Kurse aktualisieren" außerhalb des
+                // Hinzufügen-Dialogs klickt – im Anlegen-Dialog steht das
+                // Anmeldeformular direkt daneben.
+                if !hatPasswortFuer("ilias") {
+                    einstellungsDialog = EinstellungsDialog(
+                        titel: "Für die Kursliste braucht es eine Anmeldung",
+                        text: "StudySync holt die Kurse aus ILIAS. Trage unter "
+                            + "Einstellungen → Anmeldungen deinen ILIAS-Benutzernamen "
+                            + "und dein Passwort ein, dann funktioniert "
+                            + "„Kurse aktualisieren“. Beim Anlegen eines Fachs "
+                            + "fragt StudySync die Zugangsdaten direkt im Dialog ab.",
+                        knopf: "Zu den Anmeldungen")
+                    return
+                }
                 kurseLaeuft = true
                 // Die Kursliste kommt ausschließlich von ILIAS – also nur dann
                 // Auto-Login anfordern, wenn ILIAS auch ein Passwort hat. Sonst
@@ -963,6 +1175,25 @@ final class AppModel: ObservableObject {
                 // einem Browser, der Fehler landet stattdessen als Meldung hier.
                 args += ["--no-browser"]
                 stdinText = stdinZugangsdaten()
+            } else if istAnlegen && !arguments.contains("--keine-endungen") {
+                // Beim Anlegen wird die neue Bindung einmal vermessen, damit die
+                // Datei-Regeln sofort etwas zeigen. Eine Quelle mit Anmeldung
+                // braucht dafür die hinterlegten Zugangsdaten – sonst stünde
+                // sie grundlos als „nicht ermittelt" da.
+                //
+                // `--no-browser` ist Pflicht: es läuft im Hintergrund, und ein
+                // Fenster, das der Nutzer erst suchen muss, wäre schlimmer als
+                // die globale Liste mit einem Hinweis. „Neu ermitteln" im
+                // Regel-Fenster ist der bewusste Weg für den Ernstfall.
+                let quelleKennung = arguments.firstIndex(of: "--quelle")
+                    .flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+                if let quelleKennung,
+                   quelle(fur: quelleKennung)?.brauchtAnmeldung == true,
+                   hatPasswortFuer(quelleKennung) {
+                    args += ["--auto-login"]
+                    stdinText = stdinZugangsdaten()
+                }
+                args += ["--no-browser"]
             }
             defer {
                 if istKurse { kurseLaeuft = false }
@@ -974,11 +1205,41 @@ final class AppModel: ObservableObject {
             }
             Benachrichtigung.logg("runFach fertig: \(arguments.first ?? "")")
             reloadAll()
+            // Beim Anlegen und beim Anhängen einer Quelle hat das Backend die
+            // Endungen der neuen Bindung ermittelt und in den Cache gelegt.
+            // `reloadAll` liest nur config.json – ohne diesen Aufruf stünde im
+            // Fenster weiter die globale Schätzung, bis zum nächsten Start.
+            if istAnlegen {
+                await ladeEndungen()
+            }
             completion?()
         } catch {
             Benachrichtigung.logg("runFach Fehler: \(error.localizedDescription)")
+            // Auch bei hinterlegtem Passwort kann die Anmeldung scheitern
+            // (abgelaufene Sitzung, falsches Passwort). Dann denselben Dialog
+            // zeigen statt des Rohfehlers – und die Rohmeldung trotzdem
+            // protokollieren, damit der Grund in der Logdatei steht.
+            if istAnmeldeFehler(error.localizedDescription) {
+                einstellungsDialog = EinstellungsDialog(
+                    titel: "Die Anmeldung hat nicht geklappt",
+                    text: "StudySync konnte sich nicht bei ILIAS anmelden. Prüfe "
+                        + "unter Einstellungen → Anmeldungen deinen Benutzernamen "
+                        + "und dein Passwort.",
+                    knopf: "Zu den Anmeldungen")
+                return
+            }
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Erkennt die Fehlermeldung des Backends, die eine fehlende oder
+    /// fehlgeschlagene Anmeldung meint. Bewusst am Wort, nicht an der
+    /// Zeilenzahl: der Text ist stabil, die Länge nicht.
+    private func istAnmeldeFehler(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.contains("nicht eingeloggt")
+            || t.contains("keine gültige sitzung")
+            || t.contains("nur mit anmeldung")
     }
 
     func syncAlle(onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
@@ -1075,6 +1336,12 @@ final class AppModel: ObservableObject {
             return
         }
         syncRunning = true
+        // Der erste Sync eines Faches ermittelt dessen Endungen mit – der
+        // Kursbaum wird dabei sowieso durchlaufen. Ohne diese Sperre läge der
+        // Knopf „Neu ermitteln" im Regel-Fenster aktiv da, während ILIAS für
+        // genau diese Fach-ID schon befragt wird; ein Klick darauf wäre eine
+        // zweite Sitzung für dieselbe Antwort.
+        ermittlungLaeuft.insert("\(id)")
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
@@ -1091,6 +1358,7 @@ final class AppModel: ObservableObject {
                 errorMessage = fehler
             }
             syncRunning = false
+            ermittlungLaeuft.remove("\(id)")
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
             NotificationCenter.default.post(name: .abgabenCacheAktualisiert, object: nil)
             completion(fehler)
@@ -1100,6 +1368,10 @@ final class AppModel: ObservableObject {
                 if let fach = faecher.first(where: { $0.id == id }) {
                     benachrichtigeBeiNeuenAbgaben(fach: fach)
                 }
+                // Der Sync hat die Endungen im Backend neu ermittelt. Ohne das
+                // zeigte das Regel-Fenster bis zum nächsten Programmstart den
+                // alten Stand – der Aufruf liest nur den Cache, ist also billig.
+                await ladeEndungen()
             }
             aktualisiereLeereFaecher()
             erneuereOrdnerWatching()
@@ -1281,7 +1553,7 @@ final class AppModel: ObservableObject {
 
     /// Ist für diese Quellen-Kennung ein Passwort hinterlegt?
     private func hatPasswortFuer(_ kennung: String) -> Bool {
-        AppEinstellungen.hatQuellenPasswort(kennung)
+        AnmeldeSpeicher.shared.hatAnmeldung(kennung)
     }
 
     /// Quellen, die bei diesem Lauf tatsächlich vorkommen.
@@ -1855,4 +2127,15 @@ private func berechneLeereFaecher(faecher: [Fach], engine: EngineClient) -> Set<
         leer.insert(fach.id)
     }
     return leer
+}
+
+/// Meldung mit einem Knopf, der die Anmeldungen öffnet.
+///
+/// `id` nur, damit SwiftUI den Dialog als Element erkennt; der Inhalt selbst
+/// entscheidet, ob er wieder aufgeht.
+struct EinstellungsDialog: Identifiable {
+    let id = UUID()
+    let titel: String
+    let text: String
+    let knopf: String
 }

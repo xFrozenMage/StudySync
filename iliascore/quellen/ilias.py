@@ -80,6 +80,49 @@ def _offline_kurse() -> list[dict]:
     return [dict(k) for k in offline]
 
 
+def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
+    """Die Endungen, die dieser ILIAS-Kurs tatsächlich enthält.
+
+    Nutzt die bestehende ILIAS-Sitzung und liest nur den Kursbaum aus – es wird
+    keine Datei übertragen. Weil ILIAS ohne Anmeldung komplett dicht ist, wird
+    hier **kein** sichtbares Browserfenster geöffnet: ohne gültige Session und
+    ohne Auto-Login endet die Ermittlung mit einer Fehlermeldung, die die
+    Oberfläche als „nicht ermittelt" zeigt. Der Nutzer entscheidet dann, ob er
+    die Endungen per Klick selbst nachlädt.
+    """
+    opts = opts or {}
+    r = _run()
+    kurs_id = (fach or {}).get("id")
+    if kurs_id is None:
+        raise ValueError("ILIAS-Bindung hat keine Kurs-ID.")
+
+    creds = tuple(opts.get("creds") or ())
+    auto_login = len(creds) >= 2 and bool(creds[0] and creds[1])
+
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        try:
+            browser, context, page = r.ensure_logged_in(
+                pw, auto_login=auto_login, no_browser_fallback=True)
+        except r.AutoLoginFehler as e:
+            raise ValueError(str(e)) from e
+        try:
+            url = None
+            for k in r.get_courses(page):
+                if int(k.get("id", -1)) == int(kurs_id):
+                    url = k.get("url")
+                    break
+            if not url:
+                raise ValueError(
+                    f"Kurs {kurs_id} steht nicht in deiner ILIAS-Kursliste – "
+                    "die Endungen konnten nicht ermittelt werden.")
+            return sorted(r.ermittle_kurs_endungen(page, url))
+        finally:
+            context.close()
+            browser.close()
+
+
 def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
     """Alle ILIAS-Fächer mit EINER Browser-Sitzung syncen.
 

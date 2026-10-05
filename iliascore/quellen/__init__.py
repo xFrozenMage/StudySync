@@ -47,6 +47,28 @@ Optional, nur wo es die Fähigkeiten verlangen::
     def list_eintraege(creds=None) -> list[dict]: ...   # für "kursliste"
     def pruefe_login(creds) -> tuple[bool, str]: ...   # für auth != "keine"
 
+Optional, für die Datei-Regeln::
+
+    def ermittle_endungen(fach, opts) -> list[str]: ...
+
+## Der Hook ``ermittle_endungen``
+
+Die Datei-Regeln sollen je Bindung nur die Endungen zeigen, die dort
+tatsächlich vorkommen. Das weiß nur die Quelle selbst – und zwar nur für
+**eine** Bindung, nicht für die Quelle als Ganzes: derselbe Plugin bedient
+beliebig viele ILIAS-Kurse, und die haben völlig verschiedene Dateien.
+
+``fach`` ist die Plugin-Sicht aus ``config.fuer_quelle`` (enthält ``id`` bzw.
+``link`` und ``dateiregeln``), ``opts`` wie bei ``sync_alle`` (``creds``,
+``pw``). Die Regeln sind Absicht: Ein Plugin meldet, was **es** anbietet –
+eine Dateiendung, die der eigene Sync ohnehin nie herunterlädt, gehört nicht
+in die Liste. Ein Fehler wird mit ``raise`` gemeldet; der Aufrufer behält
+dann den letzten gültigen Stand.
+
+Der Aufwand muss gering bleiben: vorhandene Sitzung weiterverwenden, nur
+Metadaten lesen, **nichts herunterladen**. Aufrufer ist
+``iliascore.ermittlung``, das das Ergebnis pro Bindung cacht.
+
 ## Feld-Typen für ``QUELLE["felder"]``
 
     {"typ": "name"}       Pflicht: Anzeigename des Faches
@@ -113,6 +135,9 @@ def _validiere(quelle: str, mod: ModuleType) -> None:
         raise ValueError("is_supported() fehlt")
     if not any(callable(getattr(mod, fn, None)) for fn in ("sync_fach", "sync_alle")):
         raise ValueError("sync_fach() oder sync_alle() fehlt")
+    hook = getattr(mod, "ermittle_endungen", None)
+    if hook is not None and not callable(hook):
+        raise ValueError("ermittle_endungen ist vorhanden, aber nicht aufrufbar")
 
 
 def _lade_alle() -> None:
@@ -159,7 +184,16 @@ def plugin(quelle: str) -> ModuleType:
 
 def metadaten() -> list[dict]:
     """Die Registry als JSON-serialisierbare Liste, sortiert für die App."""
-    return [dict(mod.QUELLE, fehler=_FEHLER.get(q)) for q, mod in plugins().items()]
+    out = []
+    for q, mod in plugins().items():
+        eintrag = dict(mod.QUELLE, fehler=_FEHLER.get(q))
+        # Was die App über die Discovery wissen muss – als zwei boolesche
+        # Flags statt als Zahlen. Die Endungen selbst stehen hier *nicht*:
+        # sie hängen an der Bindung, nicht an der Quelle.
+        eintrag["endungen_ermitteln"] = callable(
+            getattr(mod, "ermittle_endungen", None))
+        out.append(eintrag)
+    return out
 
 
 def fehler() -> dict[str, str]:
@@ -170,6 +204,16 @@ def fehler() -> dict[str, str]:
 
 def quellen_mit_faehigkeit(faehigkeit: str) -> list[ModuleType]:
     return [m for m in plugins().values() if faehigkeit in m.QUELLE["faehigkeiten"]]
+
+
+def kann_endungen_ermitteln(quelle: str) -> bool:
+    """Kann dieses Plugin für eine konkrete Bindung Endungen ermitteln?
+
+    Nur Information für die Oberfläche: sie darf eine Discovery anbieten,
+    ohne vorher einen Aufruf zu riskieren, den das Plugin gar nicht kann.
+    """
+    mod = _lade(quelle)
+    return mod is not None and callable(getattr(mod, "ermittle_endungen", None))
 
 
 def erkenn_quelle(text: str) -> ModuleType | None:
@@ -265,6 +309,6 @@ def _mit_kurs_id(mod: ModuleType, fach: dict) -> dict:
 
 
 __all__ = [
-    "QUELLE", "erkenn_quelle", "fehler", "host_von", "metadaten",
-    "plugin", "plugins", "quellen_mit_faehigkeit", "sync_quelle",
+    "QUELLE", "erkenn_quelle", "fehler", "host_von", "kann_endungen_ermitteln",
+    "metadaten", "plugin", "plugins", "quellen_mit_faehigkeit", "sync_quelle",
 ]

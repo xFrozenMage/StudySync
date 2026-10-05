@@ -11,6 +11,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import run
 from iliascore import quellen
 from iliascore.quellen import _support
 
@@ -471,4 +472,82 @@ def test_nextcloud_sync_reicht_die_auswahl_an_walk():
     import inspect
     from iliascore.quellen import nextcloud
     quelle = inspect.getsource(nextcloud.sync_fach)
-    assert "session.walk(gewaehlte_endungen(fach))" in quelle
+    assert "session.walk(gewaehlte_endungen(fach)" in quelle
+
+
+def test_nextcloud_ermittelt_ohne_filter_alle_endungen():
+    """Die Discovery zeigt, was im Share liegt – nicht, was der Sync nimmt.
+
+    Der Unterschied ist der ganze Punkt: `.mp4` und `.psb` fliegen ohne Auswahl
+    raus, sind aber vorhanden. Wer sie in den Datei-Regeln ankreuzt, erwartet
+    genau sie – also müssen sie in der Liste stehen.
+    """
+    from iliascore.quellen import nextcloud
+    endungen = nextcloud.WebSession.alle_endungen(_Sitzung(_DAV))
+    assert endungen == {".pdf", ".mp4", ".psb"}
+
+
+def test_nextcloud_discovery_teilt_sich_den_propfind_mit_dem_sync():
+    """Der PROPFIND ist der teure Teil – er darf nicht doppelt laufen."""
+    import inspect
+    from iliascore.quellen import nextcloud
+    quelle = inspect.getsource(nextcloud.WebSession)
+    assert quelle.count('_alle_pfade(self') == 2  # walk + alle_endungen
+
+
+def test_nextcloud_beobachtet_auch_die_ausgefilterten_dateien():
+    """Beim Sync meldet der Filter „fliegt raus" – die Oberfläche muss es trotzdem
+    sehen, sonst könnte der Nutzer `.mp4` gar nicht einschalten."""
+    from iliascore.quellen import nextcloud
+    gesehen: list[str] = []
+    baum = nextcloud.WebSession.walk(_Sitzung(_DAV), {".pdf"}, beobachte=gesehen)
+    assert [p.rsplit("/", 1)[-1] for p in baum] == ["Blatt03.pdf"]
+    assert {p.rsplit(".", 1)[-1] for p in gesehen} == {"pdf", "mp4", "psb"}
+
+
+def test_nextcloud_beobachtet_genau_einmal_pro_propfind():
+    """Ein PROPFIND, eine Beobachtungsliste – sonst zählt dieselbe Datei
+    mehrfach, sobald der Sync sie erneut aufruft."""
+    from iliascore.quellen import nextcloud
+
+    class Zaehler(_Sitzung):
+        aufrufe = 0
+
+        def propfind(self, pfad, depth=None):
+            Zaehler.aufrufe += 1
+            return self.xml
+
+    gesehen: list[str] = []
+    nextcloud.WebSession.walk(Zaehler(_DAV), beobachte=gesehen)
+    assert Zaehler.aufrufe == 1
+    assert len(gesehen) == 3
+
+
+def test_nextcloud_sync_beobachtet_die_endungen():
+    """Der Sync soll den Endungen-Cache füllen, ohne einen zweiten PROPFIND."""
+    import inspect
+    from iliascore.quellen import nextcloud
+    quelle = inspect.getsource(nextcloud.sync_fach)
+    assert "ermittlung.beobachte_namen(fach, gesehen)" in quelle
+
+
+def test_website_sync_beobachtet_die_endungen():
+    import inspect
+    from iliascore.quellen import website
+    quelle = inspect.getsource(website.sync_fach)
+    assert "ermittlung.beobachte_namen(fach" in quelle
+
+
+def test_daphne_sync_beobachtet_die_endungen():
+    import inspect
+    from iliascore.quellen import daphne
+    quelle = inspect.getsource(daphne.sync_fach)
+    assert "ermittlung.beobachte_namen(fach" in quelle
+
+
+def test_ilias_sync_beobachtet_die_endungen():
+    """Auch ILIAS: der Kursbaum wird beim Sync gelaufen, das Ergebnis zählt."""
+    import inspect
+    quelle = inspect.getsource(run.download_course_sorted)
+    assert "ermittlung.beobachte(fach, gesehen)" in quelle
+    assert "endungen_gesehen=gesehen" in quelle

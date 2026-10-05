@@ -1,11 +1,14 @@
 import argparse
 import contextlib
 from email.message import Message
+import inspect
 import io
 import json
+import logging
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import iliascore.config as cfgmod
 import iliascore.organize as organize
@@ -1369,3 +1372,253 @@ class QuellenBindungenTest(unittest.TestCase):
         self.assertEqual([b["kennung"] for b in daten["quellen"]], ["0", "1"])
         self.assertTrue(daten["quellen"][0]["abgabe"])
         self.assertFalse(daten["quellen"][1].get("abgabe"))
+
+
+class IliasEndungenSichtTest(unittest.TestCase):
+    """Welche Endung ein ILIAS-Eintrag trägt – ohne die Datei zu berühren.
+
+    Der Kursbaum meldet Links und Titel, und beides mal nicht die Endung:
+    „Blatt 3" ohne Endung, `goto.php`-Links, die auf den nächsten Menüpunkt
+    zeigen. Was hier falsch herauskäme, landete als Auswahl in config.json.
+    """
+
+    def _endung(self, name, href):
+        return run._endung_von_ilias_eintrag({"name": name, "href": href})
+
+    def test_titel_endung_gewinnt(self):
+        self.assertEqual(self._endung("Blatt04.pdf", "/goto.php?target=_file_1_2/download"),
+                         ".pdf")
+
+    def test_href_endung_wenn_der_titel_keine_trägt(self):
+        self.assertEqual(self._endung("Blatt 5", "/ilias/fileadmin/Blatt05.pdf"), ".pdf")
+
+    def test_sprungdatei_ist_keine_endung(self):
+        """`/goto.php?target=…` zeigt nicht auf eine Datei – `.php` wäre gelogen."""
+        self.assertEqual(self._endung("Blatt 3", "/goto.php?target=_file_1_1/download"), "")
+
+    def test_echte_php_datei_bleibt_phi(self):
+        self.assertEqual(self._endung("loesung.php", "/goto.php?target=_file_1_3/download"),
+                         ".php")
+
+    def test_tar_gz_bleibt_ganz(self):
+        self.assertEqual(self._endung("Backup", "/x/backup.tar.gz?download=1"), ".tar.gz")
+
+    def test_ohne_endung_bleibt_es_leer(self):
+        self.assertEqual(self._endung("README", "/x/README"), "")
+
+    def test_download_ohne_ende_beobachtet_nichts(self):
+        self.assertEqual(self._endung("", "/goto.php?ref_id=9&cmd=download"), "")
+
+
+class IliasDateinameSichtTest(unittest.TestCase):
+    """Die echte Datei – nicht die Endungslose Anzeige in der Zeile.
+
+    In der ILIAS-Version der Uni Freiburg trägt der Titel nur die
+    endungslose Kurzfassung („Vorlesungsfolien-2026-04-20") und der Link ein
+    `cmd=sendfile` ohne Namen. Beides zusammen führt auf `ilias.php` und damit
+    auf keine Endung – so kam bei jedem ILIAS-Fach „0 Endungen" heraus. Der
+    Name steht im `aria-label` des Aktions-Knopfes und – als schwächere Quelle –
+    als Typ in den Zeileneigenschaften.
+    """
+
+    LIVE = {
+        "kind": "file",
+        "name": "Vorlesungsfolien-2026-04-20",
+        "typ": "pdf",
+        "href": ("https://ilias.uni-freiburg.de/ilias.php?baseClass="
+                 "ilrepositorygui&cmdClass=ilObjFileGUI&cmd=sendfile&ref_id=4207812"),
+    }
+
+    def _zeile(self, roh):
+        self.assertEqual(run._dateiname_aus_zeile(roh),
+                         run.sanitize(roh["datei"]) if roh.get("datei") else "")
+        return run._dateiname_aus_zeile(roh)
+
+    def test_echte_zeile_liefert_die_endung(self):
+        """Der Live-Fall: kein `.php`, kein leeres Ergebnis, sondern `.pdf`."""
+        self.assertEqual(run._endung_von_ilias_eintrag(self.LIVE), ".pdf")
+
+    def test_typ_allein_reicht_wenn_kein_aria_label_da_ist(self):
+        self.assertEqual(
+            run._endung_von_ilias_eintrag(
+                {"name": "Blatt 3", "typ": "mp4", "href": "/ilias.php?ref_id=9&cmd=sendfile"}),
+            ".mp4")
+
+    def test_eigenschaftstext_erfindet_keine_endung(self):
+        """„Anzahl Seiten: 27" ist kein Dateityp – daraus darf nichts werden."""
+        self.assertEqual(
+            run._endung_von_ilias_eintrag(
+                {"name": "Blatt 3", "typ": "Anzahl Seiten: 27",
+                 "href": "/ilias.php?ref_id=9&cmd=sendfile"}),
+            "")
+
+    def test_dateiname_der_zeile_ist_der_plattenname(self):
+        """Der Sync speichert nach `name` – ohne Endung läge die Datei falsch."""
+        roh = {"datei": "Mathe-II-Informatik-SS2026-complete.pdf", "typ": "pdf"}
+        self.assertEqual(self._zeile(roh), "Mathe-II-Informatik-SS2026-complete.pdf")
+
+    def test_ohne_aria_label_bleibt_es_beim_titel(self):
+        self.assertEqual(run._dateiname_aus_zeile({"datei": "", "typ": "pdf"}), "")
+
+    def test_endung_aus_name_gewinnt_gegen_den_typ(self):
+        """Ein echter Dateiname ist belastbarer als der geratene Typ."""
+        self.assertEqual(
+            run._endung_von_ilias_eintrag(
+                {"name": "Anhang.docx", "typ": "pdf",
+                 "href": "/ilias.php?ref_id=9&cmd=sendfile"}),
+            ".docx")
+
+    def test_endung_ueberlebt_markup_im_label(self):
+        """Das Label kann HTML enthalten – die Endung muss trotzdem stimmen.
+
+        Der ILIAS-Seitenkopf trägt `aria-label="Aktionen für <span…>Aktionen
+        </span>"`. Wird das Markup nicht entfernt, landet es im Dateinamen, und
+        der Sync speichert unter einem Namen, den es im Repository nicht gibt.
+        """
+        verschmutzt = ('Aktionen für <span class="hidden-xs">Aktionen</span> '
+                       "Folien-2026-04-20.pdf")
+        name = run.sanitize(verschmutzt.split(" für ", 1)[1])
+        self.assertNotIn("<", name)
+        self.assertNotIn(">", name)
+        self.assertEqual(run._endung_von_ilias_eintrag(
+            {"name": name, "typ": "",
+             "href": "/ilias.php?ref_id=9&cmd=sendfile"}), ".pdf")
+
+    def test_dateiname_darf_selbst_fuer_enthalten(self):
+        """„Skript für Klausur.pdf“ – das zweite „für“ gehört zum Namen."""
+        zeile = {"datei": "Skript für Klausur.pdf", "typ": ""}
+        self.assertEqual(self._zeile(zeile), run.sanitize("Skript für Klausur.pdf"))
+        self.assertEqual(run._endung_von_ilias_eintrag(
+            {"name": run.sanitize(zeile["datei"]), "typ": "",
+             "href": "/ilias.php?ref_id=9&cmd=sendfile"}), ".pdf")
+
+
+    def test_ermittlung_sammelt_typen_aus_echten_zeilen(self):
+        """Der ganze Baum, nicht nur die oberste Ebene."""
+        baum = {
+            "/kurs": [
+                {"kind": "file", "name": "Vorlesungsfolien-2026-04-20", "typ": "pdf",
+                 "href": "/ilias.php?ref_id=1&cmdClass=ilObjFileGUI&cmd=sendfile"},
+                {"kind": "folder", "name": "Uebungen", "typ": "",
+                 "href": "/ilias.php?ref_id=2&cmdClass=ilObjFolderGUI&cmd=view"},
+            ],
+            "/ilias.php?ref_id=2&cmdClass=ilObjFolderGUI&cmd=view": [
+                {"kind": "file", "name": "Aufgabe-1", "typ": "pdf",
+                 "href": "/ilias.php?ref_id=3&cmdClass=ilObjFileGUI&cmd=sendfile"},
+            ],
+        }
+
+        def sammle(_page, url, _visited):
+            return baum.get(url)
+
+        with mock.patch.object(run, "_sammle_eintraege", side_effect=sammle):
+            gefunden = run.ermittle_kurs_endungen(None, "/kurs")
+        self.assertEqual(gefunden, {".pdf"})
+
+
+class IliasBeobachtungTest(unittest.TestCase):
+    """Der Sync meldet den Kursbaum, nicht nur die gerade geladenen Dateien."""
+
+    BAUM = {
+        "/kurs": [
+            {"kind": "file", "href": "/x/Blatt01.pdf", "name": "Blatt01.pdf"},
+            {"kind": "file", "href": "/goto.php?target=_file_1_2/download", "name": "Blatt 2"},
+            {"kind": "folder", "href": "/x/ordner", "name": "Lösung"},
+        ],
+        "/x/ordner": [
+            {"kind": "file", "href": "/x/ordner/backup.tar.gz", "name": "Backup"},
+        ],
+    }
+
+    def test_endungen_werden_beim_durchlaufen_gesammelt(self):
+        gesehen: set[str] = set()
+
+        def sammle(_page, url, _visited, _depth):
+            # Der echte Lauf bekommt absolute ILIAS-URLs; hier reicht das Ende.
+            for suffix, eintraege in self.BAUM.items():
+                if url == suffix or url.endswith(suffix):
+                    return eintraege
+            return None
+
+        with mock.patch.object(run, "_sammle_eintraege", side_effect=sammle), \
+             mock.patch.object(run, "http_opener", return_value=(None, None)):
+            run.download_item_recursive(
+                None, "/kurs", Path(tempfile.mkdtemp()), set(), 0,
+                endungen_gesehen=gesehen,
+                fach_regeln={"endungen": [".pdf"]})
+        # `.tar.gz` steckt im Unterordner, den die Auswahl gar nicht anfasst –
+        # genau deshalb wird der ganze Baum gesammelt und nicht nur der Filter.
+        self.assertEqual(gesehen, {".pdf", ".tar.gz"})
+
+
+class ErmittlungBeimAnlegenTest(unittest.TestCase):
+    """`fach add` ermittelt die Endungen einmal – ohne TypeError im Weg."""
+
+    FACH = {"id": 4711, "name": "Test", "quelle": "web", "quellen": [
+        {"quelle": "web", "id": "0", "kurs_id": 4711,
+         "link": "https://example.invalid/s/abc"}]}
+
+    def _bericht(self):
+        with mock.patch("iliascore.ermittlung.ermittle_alle",
+                        return_value=[{"fach": "Test", "quelle": "web",
+                                       "endungen": [".pdf"], "anzahl": 1,
+                                       "fehler": None}]) as m:
+            bericht = run._ermittle_bindungen([self.FACH], nur_fehlende=False,
+                                              auto_login=False, no_browser=True)
+        return bericht, m
+
+    def test_keine_endungen_sind_kein_leerer_bericht(self):
+        # Vorher landete `no_browser` in den kwargs von `ermittle_alle`, das
+        # die Funktion nicht kennt: TypeError, von der except-Zeile geschluckt,
+        # Ergebnis `[]`. Die Oberfläche zeigte danach die globale Liste und
+        # niemand erfuhr, dass nie ermittelt wurde.
+        bericht, mock_alle = self._bericht()
+        self.assertEqual(len(bericht), 1)
+        self.assertEqual(bericht[0]["endungen"], [".pdf"])
+
+    def test_no_browser_und_creds_gehoeren_in_opts(self):
+        _bericht, mock_alle = self._bericht()
+        kwargs = mock_alle.call_args.kwargs
+        self.assertIn("opts", kwargs, "opts muss übergeben werden")
+        self.assertTrue(kwargs["opts"]["no_browser"])
+        self.assertIn("creds", kwargs["opts"])
+        # ... und nicht in den kwargs, wo es den Aufruf kippt.
+        self.assertNotIn("no_browser", kwargs)
+
+    def test_argumente_passen_zur_echten_signatur(self):
+        # Der Aufruf muss auch gegen die echte Signatur halten, nicht nur gegen
+        # eine Attrappe: genau daran ist es vorher gescheitert. Geprüft wird die
+        # Signatur, nicht das Ergebnis – ein echter Lauf würde die Quelle
+        # abfragen, und ein Test darf keine Netzanfrage machen.
+        from iliascore import ermittlung
+        erlaubt = set(inspect.signature(ermittlung.ermittle_alle).parameters)
+        _bericht, mock_alle = self._bericht()
+        kwargs = mock_alle.call_args.kwargs
+        self.assertTrue(erlaubt.issuperset(kwargs),
+                        f"unbekannte Argumente: {set(kwargs) - erlaubt}")
+class AsyncioRueckschwaermTest(unittest.TestCase):
+    """Playwright-Rauschen beim Abbruch darf die Fehlermeldung nicht zudecken."""
+
+    def _record(self, meldung: str) -> logging.LogRecord:
+        return logging.getLogger("asyncio").makeRecord(
+            "asyncio", logging.ERROR, __file__, 1, meldung, None, None)
+
+    def test_destroyed_task_verschwindet(self):
+        r = self._record("Task was destroyed but it is pending!\n"
+                         "task: <Task cancelling name='Task-3' ...>")
+        self.assertFalse(run._AsyncioRuemaus().filter(r))
+
+    def test_nicht_abgerufene_future_verschwindet(self):
+        r = self._record("Future exception was never retrieved\n"
+                         "future: <Future finished exception=TargetClosedError(...)>")
+        self.assertFalse(run._AsyncioRuemaus().filter(r))
+
+    def test_echter_fehler_bleibt(self):
+        r = self._record("Connection refused")
+        self.assertTrue(run._AsyncioRuemaus().filter(r))
+
+    def test_filter_haengt_am_asyncio_logger(self):
+        # Ohne das Anbringen am Logger waere der Filter wirkungslos: Die
+        # Meldungen entstehen in fremdem Code, nicht über run.py.
+        filter_typen = [type(f) for f in logging.getLogger("asyncio").filters]
+        self.assertIn(run._AsyncioRuemaus, filter_typen)

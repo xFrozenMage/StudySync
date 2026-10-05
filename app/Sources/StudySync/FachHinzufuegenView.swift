@@ -25,7 +25,19 @@ struct FachHinzufuegenView: View {
     @State private var kursSuche: String = ""
     /// Selbst gewählter Zielordner. `nil` = Standard aus den Einstellungen.
     @State private var gewaehlterPfad: String?
-    @State private var zeigeOrdnerPicker = false
+
+    /// Der Nutzer hat für diese Quelle bewusst auf „Später" geklickt.
+    ///
+    /// Der Anmeldeblock ist die Voreinstellung, nicht die Bremse: Wer nur
+    /// öffentliche Dateien braucht, soll das Fach auch ohne Konto anlegen
+    /// können (Daphne bietet genau das an). Deshalb bleibt der Ausweg da –
+    /// er kostet einen Klick und ist danach weg, beim nächsten Anlegen fragt
+    /// die Quelle wieder.
+    @State private var anmeldeUebersprungen = false
+
+    /// Der gemeinsame Anmeldezustand. Beobachtet, damit der Knopf
+    /// „Hinzufügen" nach dem Speichern der Zugangsdaten frei wird.
+    @ObservedObject private var anmelden = AnmeldeSpeicher.shared
 
     private var quellen: [QuellenEintrag] { model.quellen }
 
@@ -82,13 +94,20 @@ struct FachHinzufuegenView: View {
             // kommenden Abschnitt mit.
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if !quellen.isEmpty {
-                        QuellenChipAuswahl(quellen: quellen, auswahl: $gewaehlteQuelle)
+                    QuellenChipAuswahl(quellen: quellen, auswahl: $gewaehlteQuelle)
+                    DTrennlinie()
+                    // Ganz oben, direkt über den Eingabefeldern: Die
+                    // Anmeldung ist die Voraussetzung für alles Weitere, und
+                    // sie soll nicht unter einem Formular stehen, das man
+                    // schon ausfüllt. Wer den ILIAS-Chip nimmt, sieht
+                    // zuerst die Frage nach den Zugangsdaten und erst danach
+                    // das Feld, in das der Kurs gehört.
+                    if brauchtAnmeldung {
+                        anmeldeBlock
                         DTrennlinie()
-                        formular
-                        DTrennlinie()
-                        speicherOrtWahl
                     }
+                    formular
+                    speicherOrtWahl
                 }
                 .padding(.vertical, 16)
             }
@@ -101,7 +120,7 @@ struct FachHinzufuegenView: View {
         .padding(20)
         // Höhe passt sich dem Inhalt an, aber nur bis zur Bildschirmhöhe –
         // sonst würde der Dialog auf einem kleinen Bildschirm unten abgeschnitten.
-        .frame(width: 540, height: min(620, hoeheImFenster))
+        .frame(width: 540, height: min(750, hoeheImFenster))
         .background {
             DVerlauf()
         }
@@ -112,25 +131,27 @@ struct FachHinzufuegenView: View {
         .preferredColorScheme(.dark)
         // Systemknöpfe, Checkbox und Fokusringe der Ablaufsteuerung.
         .tint(D.akzentFuellung)
-        .onAppear {
-            if gewaehlteQuelle.isEmpty {
-                gewaehlteQuelle = quellen.first?.quelle ?? ""
-            }
+.onAppear {
+        if gewaehlteQuelle.isEmpty {
+            gewaehlteQuelle = model.quellen.first?.quelle ?? ""
         }
+        // Sicherheit: falls quellen mal leer sein sollte, default auf ILIAS
+        if model.quellen.isEmpty {
+            model.quellen.append(Quellen.offline[0])
+        }
+    }
         .onChange(of: gewaehlteQuelle) { _, _ in
             // Werte gehören zur Quelle – nicht mitnehmen in die nächste.
             werte = [:]
             gewaehlterKurs = nil
             kursSuche = ""
+            // Ein offener Namens-Dialog gehört zum vorherigen Fach.
+            aufraeumen()
         }
-        .fileImporter(isPresented: $zeigeOrdnerPicker,
-                      allowedContentTypes: [.folder],
-                      allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                _ = url.startAccessingSecurityScopedResource()
-                gewaehlterPfad = url.path
-            }
-        }
+        // „Kurse aktualisieren" sitzt in diesem Sheet; ohne den Alert hier
+        // erschiene der Hinweis auf fehlende Anmeldung erst nach dem
+        // Schließen über „Abbrechen".
+        .anmeldeDialog()
         .alert(bestaetigungsTitel, isPresented: zeigeBestaetigung) {
             TextField("Name", text: $bestaetigterName)
             Button("Hinzufügen") { hinzufuegenBestaetigt() }
@@ -150,6 +171,7 @@ struct FachHinzufuegenView: View {
             set: { if !$0 { aufraeumen() } }
         )
     }
+
 
     private var bestaetigungsTitel: String {
         bestaetigterKurs.map { "\($0.name) hinzufügen?" } ?? "Hinzufügen"
@@ -212,6 +234,52 @@ struct FachHinzufuegenView: View {
     /// Zielordner-Wahl, bewusst unterhalb des Formulars und damit an
     /// derselben Stelle für **alle** Quellentypen: Wer den Chip wechselt,
     /// soll nichts verschieben sehen. Für ILIAS sitzt sie unter dem
+    /// Muss sich der Nutzer für die gewählte Quelle zuerst anmelden?
+    ///
+    /// Nur dann, wenn die Quelle eine Anmeldung braucht **und** noch keine
+    /// hinterlegt ist. Wer schon angemeldet ist – oder eine Quelle ohne Login
+    /// gewählt hat – sieht nichts zusätzlich und arbeitet wie bisher weiter.
+    ///
+    /// Kein Ausweg: Wer ohne Anmeldung anlegt, bekommt ein Fach, das sich
+    /// grundsätzlich nicht leeren lässt. ILIAS ist ohne Sitzung dicht, und
+    /// Daphne lädt ohne Konto nur die öffentlichen Dateien – beides merkt man
+    /// erst Wochen später, wenn der Ordner leer bleibt.
+    private var brauchtAnmeldung: Bool {
+        guard let quelle, quelle.brauchtAnmeldung else { return false }
+        return !anmelden.hatAnmeldung(quelle)
+    }
+
+    /// Die Anmeldung direkt im Dialog. Das ist der Grund, warum es hier steht:
+    /// Wer zum ersten Mal auf den ILIAS- oder Daphne-Chip geht, weiß an dieser
+    /// Stelle ohne Umweg, dass er sich erst anmelden muss – nicht erst, wenn
+    /// Wochen später beim ersten Sync nichts passiert.
+    private var anmeldeBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "key.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(D.akzent)
+                Text("Für \(quelle?.label ?? "diese Quelle") anmelden")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(D.text)
+                Spacer(minLength: 0)
+            }
+
+            if let quelle {
+                AnmeldeFormular(quelle: quelle, engine: model.engine, kompakt: true)
+            }
+
+            Text("Pflicht für diese Quelle – ohne Anmeldung lässt sich das Fach "
+                 + "nicht anlegen. Später änderbar unter Einstellungen → Anmeldungen.")
+                .font(.system(size: 10, design: .rounded))
+                .foregroundStyle(D.text2)
+        }
+        .padding(12)
+        .background(D.flaecheKarte, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(D.akzent.opacity(0.35), lineWidth: 1))
+    }
+
     /// Kurs-Dropdown, bei den Link-Quellen mit Abstand unter dem
     /// Link-Kasten – beides ist derselbe Block.
     private var speicherOrtWahl: some View {
@@ -231,7 +299,7 @@ struct FachHinzufuegenView: View {
                     .help(speicherortText)
             }
             Spacer(minLength: 8)
-            Button("Auswählen …") { zeigeOrdnerPicker = true }
+            Button("Auswählen …") { waehleZielordner() }
                 .dLinkKnopf()
                 .help("Eigenen Zielordner für dieses Fach wählen")
             if gewaehlterPfad != nil {
@@ -241,6 +309,29 @@ struct FachHinzufuegenView: View {
             }
         }
         .frame(height: 46, alignment: .top)
+    }
+
+    /// Zielordner für dieses Fach wählen.
+    ///
+    /// Bewusst `NSOpenPanel` und nicht der `fileImporter` von SwiftUI: Im
+    /// Sheet dieses Dialogs wurde darüber gar kein Panel geöffnet – der Knopf
+    /// blieb ohne Wirkung. Die Einstellungen und die Abgabe-Panels wählen
+    /// ihre Ordner seit jeher so.
+    private func waehleZielordner() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Als Speicherort wählen"
+        panel.message = "Wähle den Ordner, in dem der Sync die Dateien zu diesem Fach ablegt:"
+        let start = gewaehlterPfad ?? model.downloadDir
+        if !start.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: start, isDirectory: true)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            gewaehlterPfad = url.path
+        }
     }
 
     /// Der Ordner, den der Sync für dieses Fach anlegen würde.
@@ -282,13 +373,22 @@ struct FachHinzufuegenView: View {
                             .controlSize(.small)
                             .tint(D.akzent)
                     } else {
-                        Label("Kurse aktualisieren", systemImage: "arrow.clockwise")
+                        Label(brauchtAnmeldung
+                              ? "Nach Anmeldung: Kurse aktualisieren"
+                              : "Kurse aktualisieren",
+                              systemImage: "arrow.clockwise")
                             .font(.system(size: 12, design: .rounded))
                     }
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(D.akzent)
-                .disabled(model.kurseLaeuft)
+                // Ohne Anmeldung liefert der Lauf nichts: Das Backend müsste
+                // sich einloggen und kann es nicht. Der Knopf bleibt deshalb
+                // sichtbar – mit dem Hinweis, was zuerst zu tun ist – aber tot.
+                .disabled(model.kurseLaeuft || brauchtAnmeldung)
+                .help(brauchtAnmeldung
+                      ? "Erst oben anmelden – ohne Zugangsdaten kann StudySync die Kursliste nicht laden."
+                      : "Lädt die Kursliste aus ILIAS.")
             }
 
             if model.vorlageVorhanden {
@@ -327,14 +427,36 @@ struct FachHinzufuegenView: View {
         }
     }
 
+    /// Die Namensbestätigung als Block im Dialog, nicht als Alert darüber.
+    ///
+    /// Der ILIAS-Name ist lang und maschinell („Mathematik II für Studierende
+    /// der Informatik - Vorlesung | SoSe 26"). Der soll nicht der Name sein,
+    /// mit dem man selbst arbeitet – aber er muss auch kein Pflichtfeld zum
+    /// Ändern sein. Deshalb steht hier ein fertiges Textfeld: leer ist der
+    /// Rückfall auf den ILIAS-Namen, und „Hinzufügen" legt in jedem Fall an.
     private func hinzufuegen() {
         guard let quelle else { return }
         if quelle.hatKursliste {
             guard let id = gewaehlterKurs, let kurs = kurse.first(where: { $0.id == id }) else { return }
-            // Vor dem Anlegen kurz nachfragen: Bei ILIAS ist der Kursname ein
-            // langer, maschineller String – meist will man "Mathe II" darin.
-            bestaetigterKurs = kurs
-            bestaetigterName = kurs.name
+            // Nachfragen lohnt nur, wenn der Name vom ILIAS-Namen abweicht: Der
+            // ILIAS-Name ist lang und maschinell („… | SoSe 26"), und meist
+            // will man etwas Kürzeres – dann ist die Nachfrage nützlich, weil sie
+            // sagt, dass daraus auch der Ordnername wird.
+            //
+            // Bleibt der Name unverändert, wird ohne Umweg angelegt. Vorher
+            // führte jeder ILIAS-Kurs über den Namens-Alert, und dort war das
+            // Textfeld beim Absenden leer – `guard !name.isEmpty` kehrte dann
+            // kommentarlos zurück und es passierte gar nichts. Wer einfach nur
+            // durchklicken wollte, sah danach nur einen geschlossenen Dialog und
+            // kein Fach.
+            let gewaehlt = (werte["name"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if gewaehlt.isEmpty || gewaehlt == kurs.name {
+                legeAn(quelle: quelle, kurs: kurs, name: gewaehlt.isEmpty ? kurs.name : gewaehlt)
+            } else {
+                bestaetigterKurs = kurs
+                bestaetigterName = gewaehlt
+            }
         } else {
             fuegeDirektHinzu(quelle: quelle)
         }
@@ -342,17 +464,31 @@ struct FachHinzufuegenView: View {
 
     private func hinzufuegenBestaetigt() {
         guard let quelle, let kurs = bestaetigterKurs else { return }
-        let name = bestaetigterName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        // Leer ist kein Fehler, sondern der ausdrücklich erlaubte Fall: dann
+        // gewinnt der ILIAS-Name. Ohne diesen Fallstrick hieß ein leeres Feld
+        // „tun nichts und nichts sagen".
+        let getippt = bestaetigterName.trimmingCharacters(in: .whitespacesAndNewlines)
+        legeAn(quelle: quelle, kurs: kurs, name: getippt.isEmpty ? kurs.name : getippt)
+    }
+
+    /// Der eine Weg, auf dem ein Fach mit Kursliste tatsächlich angelegt wird –
+    /// egal ob mit oder ohne Namensbestätigung.
+    private func legeAn(quelle: QuellenEintrag, kurs: Kurs, name: String) {
+        guard !name.isEmpty else {
+            // Nur möglich, wenn ILIAS selbst keinen Namen liefert – dann gibt
+            // es nichts zu benennen, was der Nutzer auch nicht sehen kann.
+            aufraeumen()
+            return
+        }
         // Die Kurs-ID wird mitgegeben, weil run.py den Kurs sonst über den Namen
         // auflöst – und der Name ist jetzt ein frei gewählter.
         model.addFach(quelle: quelle, name: name, link: nil, kursId: kurs.id,
                       pfad: gewaehlterPfad)
-        dismiss()
         if vorlageAnwenden {
             model.runFach(["fach", "vorlage-anwenden", "--name", name])
         }
         aufraeumen()
+        dismiss()
     }
 
     private func aufraeumen() {
@@ -377,6 +513,10 @@ struct FachHinzufuegenView: View {
 
     private var istHinzufuegenMoeglich: Bool {
         guard let quelle else { return false }
+        // Anmeldung zuerst: Ein Fach ohne Zugangsdaten wäre zwar angelegt, aber
+        // könnte nie syncen. Der Dialog sagt das oben deutlich – hier passiert
+        // es nur auch.
+        if brauchtAnmeldung { return false }
         if quelle.hatKursliste {
             return gewaehlterKurs != nil
         }

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import http.cookiejar
 import json
+import logging
 import os
 import queue
 import re
@@ -46,6 +47,32 @@ MEIN_BEREICH_URL = (
 HERE = Path(__file__).resolve().parent
 SESSION_FILE = HERE / "session.json"
 CONFIG_FILE = HERE / "config.json"
+
+
+class _AsyncioRuemaus(logging.Filter):
+    """Schluckt die Abbruch-Spuren von Playwright.
+
+    Bricht ein Lauf ab, bevor Playwright seine Ereignisschleife sauber schließt,
+    schreibt asyncio zwei Meldungen auf stderr: "Task was destroyed but it is
+    pending!" und "Future exception was never retrieved", gefolgt vom
+    TargetClosedError-Trace. Die sagen nichts über den Fehler aus – der eigent-
+   liche Grund steht weiter oben – und in der App hängen sie als Textwüste unter
+    der Meldung, die der Nutzer braucht. Es sind genau diese beiden Meldungen;
+    ein echter Fehler aus der Schleife bleibt sichtbar.
+    """
+
+    _MUSTER = (
+        "Task was destroyed but it is pending",
+        "Future exception was never retrieved",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        meldung = record.getMessage()
+        return not any(m in meldung for m in self._MUSTER)
+
+
+logging.getLogger("asyncio").addFilter(_AsyncioRuemaus())
+
 
 # Wird auf "positiv eingeloggt" geprüft (Elemente, die NUR im eingeloggten Zustand existieren)
 from iliascore import quellen
@@ -818,17 +845,26 @@ def wait_for_container_items(page, timeout: float = 3.0) -> None:
         page.wait_for_timeout(750)
 
 
-def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int,
-                            sorter=None, folder_context: str = "",
-                            fach_regeln: dict | None = None):
+def _sammle_eintraege(page, url: str, visited: set, depth: int = 0) -> list[dict] | None:
+    """Einen ILIAS-Ordner anfahren und alle Kopfzeilen in EINEM DOM-Pass lesen.
+
+    Gibt die Datei- und Ordner-Einträge zurück, oder None, wenn die Seite
+    nicht ladbar / bereits besucht war.
+
+    Das Auslesen ist bewusst von der Übertragung getrennt: der Sync
+    (`download_item_recursive`) und die Endungs-Ermittlung
+    (`ermittle_kurs_endungen`) lesen damit denselben Kursbaum, ohne dass die
+    Navigation doppelt implementiert – und ohne dass die Ermittlung auch nur
+    eine Datei anfassen muss.
+    """
     if url in visited:
-        return
+        return None
     visited.add(url)
     if depth > 20:
-        return
+        return None
     if not goto_with_retry(page, url):
         print(f"  [fehler] Seite nicht ladbar: {url}")
-        return
+        return None
     wait_for_container_items(page)
 
     # Alle Kopfzeilen in EINEM DOM-Pass einsammeln (viel schneller als viele Locator-Aufrufe)
@@ -836,7 +872,40 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         ".il_ContainerItemTitle",
         """nodes => nodes.map(n => {
             const a = n.querySelector('a[href*="ilias.php"], a[href*="goto.php"], a[href*="_file_"], a[href*="_fold_"]');
-            return { href: a ? a.getAttribute('href') : '', text: (n.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 120) };
+            // Der echte Dateiname steht in dieser ILIAS-Version weder im Titel
+            // noch im Link: Der Titel ist der Dateiname OHNE Endung
+            // („Vorlesungsfolien-2026-04-20"), der Link ein `cmd=sendfile` ohne
+            // Namen. Er steht im aria-label des Aktions-Knopfes der Zeile.
+            const zeile = n.closest('.il_ContainerListItem') || n.parentElement;
+            let datei = '';
+            const knopf = zeile && zeile.querySelector('button[aria-label*=" für "]');
+            if (knopf) {
+                // Das Label kann maschinelles HTML enthalten – der Seitenkopf
+                // trägt „Aktionen für <span class="hidden-xs">Aktionen</span>“.
+                // Erst die Tags entfernen und die Entitäten lesbar machen, sonst
+                // landet der Markup-Text im Dateinamen.
+                const roh = (knopf.getAttribute('aria-label') || '')
+                    .replace(/<[^>]*>/g, ' ')
+                    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+                    .replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+                    .replace(/&#(\\d+);/g, (_, n) => String.fromCharCode(+n))
+                    .replace(/\\s+/g, ' ').trim();
+                // Der Dateiname steht hinter „für“. Greedy bis zum Ende, nicht
+                // lazy: ein Dateiname darf selbst „für“ enthalten
+                // („Skript für Klausur.pdf“), das gehört zum Namen.
+                const m = roh.match(/\\ für\\s+(.+)$/);
+                if (m) { datei = m[1].trim(); }
+            }
+            // Andere Oberflächen: der Typ steht als erstes `il_ItemProperty`
+            // („pdf“ statt „.pdf“). Nur als Ersatz – er ist geraten, nicht belegt.
+            let typ = '';
+            const prop = zeile && zeile.querySelector('.il_ItemProperties .il_ItemProperty');
+            if (prop) { typ = (prop.textContent || '').trim(); }
+            return {
+                href: a ? a.getAttribute('href') : '',
+                text: (n.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 120),
+                datei: datei, typ: typ
+            };
         })""",
     )
     entries = []
@@ -851,10 +920,135 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
                 continue
             seen.add(ref)
             txt = (r.get("text") or "").strip()
+            # Der Dateiname aus dem aria-label ist der Name, den die Datei auf
+            # der Platte hat. Der sichtbare Titel ist es nicht – er ist die
+            # Endungslose Kurzfassung. Für einen Download ist der Unterschied
+            # der Unterschied zwischen `Blatt.pdf` und `Blatt`.
+            datei = _dateiname_aus_zeile(r)
+            titel = sanitize(txt) if txt else str(ref)
             entries.append({"kind": kind, "ref": ref, "href": href,
-                            "name": sanitize(txt) if txt else str(ref)})
+                            "name": datei or titel,
+                            "titel": titel,
+                            "typ": (r.get("typ") or "").strip()})
         except Exception:
             continue
+    return entries
+
+
+def _dateiname_aus_zeile(r: dict) -> str:
+    """Der echte Dateiname einer ILIAS-Zeile, oder "" wenn keiner dasteht.
+
+    `aria-label="Aktionen für Blatt03.pdf"` ist die verlässlichste Quelle: Sie
+    nennt genau den Namen, den die Datei im Repository trägt. Der Titel der
+    Zeile ist dagegen die endungslose Anzeigename – und genau daran ist die
+    Endungs-Ermittlung bisher gescheitert, weil weder Titel noch Link eine
+    Endung tragen.
+    """
+    datei = str(r.get("datei") or "").strip()
+    return sanitize(datei) if datei else ""
+
+
+# Sprungdateien des ILIAS-Kursbaums. Ein Link auf `/goto.php?target=…` zeigt
+# nicht auf eine Datei, sondern auf den nächsten Menüpunkt – die Endung `.php`
+# sagt also nichts über den Inhalt aus.
+_ILIAS_SPRUNG = ("goto.php", "ilias.php", "index.php", "login.php")
+
+
+def _endung_von_ilias_eintrag(e: dict) -> str:
+    """Die Endung eines ILIAS-Datei-Eintrags – ohne die Datei zu berühren.
+
+    Zuerst der echte Dateiname aus dem ``aria-label`` der Zeile, dann der
+    Dateityp aus den Zeileneigenschaften, zuletzt der Linktext und der
+    ``href``. Diese Reihenfolge ist nicht willkürlich: In der ILIAS-Version
+    der Uni Freiburg trägt der Titel die Endungslose Kurzfassung
+    („Vorlesungsfolien-2026-04-20") und der href nur ein ``cmd=sendfile`` ohne
+    Namen – beide führen auf ``ilias.php`` und damit auf nichts. Nur das
+    ``aria-label`` nennt den Namen, den die Datei wirklich trägt.
+
+    Der Dateityp („pdf" statt „.pdf") ist die schwächste Quelle und nur für
+    Oberflächen gedacht, die kein ``aria-label`` mitbringen. Er wird nur
+    akzeptiert, wenn er wie eine Endung aussieht – ein Eigenschaftstext wie
+    „Anzahl Seiten: 27" darf keine Endung erfinden.
+
+    Was übrig bleibt, ist lieber „unbekannt" als geraten: Eine Sprungdatei wie
+    ``/goto.php?target=_file_1_1/download`` wird übersprungen, sonst hätte
+    jede ILIAS-Bindung `.php` in der Liste stehen – eine Endung, die der Nutzer
+    nie auswählen würde und die beim Speichern als Auswahl gelandet wäre.
+    """
+    for kandidat in (e.get("name") or "", e.get("href") or ""):
+        text = str(kandidat)
+        ohne_query = text.split("?", 1)[0].rsplit("/", 1)[-1].strip().lower()
+        if ohne_query in _ILIAS_SPRUNG:
+            continue
+        ext = filetypes.endung_aus_name(text)
+        if ext:
+            return ext
+
+    # Der Typ steht ohne Punkt: „pdf“, „docx“, „mp4“. Nur nehmen, was wirklich
+    # wie eine Endung aussieht – sonst wird aus „Anzahl Seiten“ eine Endung.
+    typ = str(e.get("typ") or "").strip().lower()
+    if re.fullmatch(r"[a-z0-9][a-z0-9+._-]{0,9}", typ) and typ not in _ILIAS_SPRUNG:
+        return f".{typ}"
+    return ""
+
+
+def ermittle_kurs_endungen(page, course_url: str, max_ordner: int = 400) -> set[str]:
+    """Welche Dateiendungen hat dieser ILIAS-Kurs? Ohne einen Download.
+
+    Läuft denselben Kursbaum ab wie der Sync, wertet aber nur die Namen der
+    Datei-Einträge aus. Das ist der teuerste Fall der Ermittlung (navigieren,
+    ja – aber nichts übertragen), deshalb begrenzt ``max_ordner`` den
+    Durchlauf: ein Broken-Link-Baum soll den Aufrufer nicht ewig hängen lassen.
+
+    Iterativ statt rekursiv, damit ein tiefer Baum nicht am Python-Recursion-
+    Limit scheitert.
+    """
+    endungen: set[str] = set()
+    besuchte: set[str] = set()
+    stapel = [course_url]
+    ordner = 0
+    while stapel:
+        if ordner >= max_ordner:
+            print(f"  [i] Endungs-Ermittlung nach {ordner} Ordnern abgebrochen "
+                  f"– Liste ist unvollständig.")
+            break
+        entries = _sammle_eintraege(page, stapel.pop(), besuchte)
+        if entries is None:
+            continue
+        ordner += 1
+        for e in entries:
+            if e["kind"] == "file":
+                ext = _endung_von_ilias_eintrag(e)
+                if ext:
+                    endungen.add(ext)
+            elif e["kind"] in ("folder", "course", "group"):
+                stapel.append(resolve_folder_url(e["href"]))
+    print(f"  [i] {len(endungen)} Endung(en) in {ordner} ILIAS-Ordner(n) gefunden.")
+    return endungen
+
+
+def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int,
+                            sorter=None, folder_context: str = "",
+                            fach_regeln: dict | None = None,
+                            endungen_gesehen: set[str] | None = None):
+    """Lädt einen Ordner und seine Unterordner.
+
+    ``endungen_gesehen`` sammelt nebenbei jede Endung, die dieser Lauf im
+    Kursbaum angetroffen hat – auch die, die ``fach_regeln`` gerade aussortiert.
+    Der Aufrufer schreibt das in den Endungen-Cache und hat damit die
+    Datei-Regeln dieser Bindung ohne einen zweiten Durchlauf durch den Kurs
+    aktuell. Kostet nur ein ``set.add`` je Eintrag.
+    """
+    entries = _sammle_eintraege(page, url, visited, depth)
+    if entries is None:
+        return
+
+    if endungen_gesehen is not None:
+        for e in entries:
+            if e["kind"] == "file":
+                ext = _endung_von_ilias_eintrag(e)
+                if ext:
+                    endungen_gesehen.add(ext)
 
     # Phase 2: Dateien herunterladen (keine Navigation nötig, Seite bleibt stabil)
     # Pro Datei ein Thread mit hartem Timeout, damit hängende Server-Streams blockieren
@@ -924,7 +1118,7 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         sub_dir.mkdir(parents=True, exist_ok=True)
         sub_url = resolve_folder_url(e["href"])
         download_item_recursive(page, sub_url, sub_dir, visited, depth + 1, sorter,
-                                sub_ctx, fach_regeln)
+                                sub_ctx, fach_regeln, endungen_gesehen)
 
 
 def cmd_login(pw):
@@ -993,17 +1187,29 @@ def cmd_select(pw):
 def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
     """Lädt einen Kurs direkt sortiert (sorter-Modus) herunter."""
     import iliascore.organize as org
+    from iliascore import ermittlung
 
     target_root = Path(os.path.expanduser(cfg["download_dir"]))
     sorter = org.Sorter(fach, target_root)
     sorter.cdir.mkdir(parents=True, exist_ok=True)
     cleanup_part_files(sorter.cdir)
     print(f"\n=== Fach: {course['name']} ===")
+    gesehen: set[str] = set()
     download_item_recursive(
         page, course["url"], sorter.cdir, visited=set(), depth=0,
         sorter=sorter, folder_context="",
         fach_regeln=fach.get("dateiregeln") or None,
+        endungen_gesehen=gesehen,
     )
+    # Der Kursbaum ist eben vollständig gelaufen. Was dabei an Endungen
+    # aufgetaucht ist, kommt jetzt in den Endungen-Cache – ohne den Kurs ein
+    # zweites Mal zu betreten. Genau das ist der Punkt: die Datei-Regeln der
+    # App sollen den Bestand zeigen, ohne dass dafür irgendetwas erneut
+    # abgefragt werden muss.
+    eintrag = ermittlung.beobachte(fach, gesehen)
+    if eintrag and eintrag.get("endungen"):
+        print(f"[i] Datei-Regeln: {len(eintrag['endungen'])} Endung(en) in diesem "
+              f"Kurs – {', '.join(eintrag['endungen'])}")
 
     # Opportunistischer Abgabe-Scan während des regulären Syncs:
     # Da Playwright bereits auf ILIAS angemeldet und auf der Kursseite ist, erfassen wir die Abgabeeinheiten
@@ -1040,8 +1246,56 @@ def _schreibe_sync_marker(fach_id: int | None = None):
         pass
 
 
+def _ermittle_bindungen(faecher: list[dict], auto_login: bool = False,
+                        nur_fehlende: bool = True, ttl: float | None = None,
+                        refresh: bool = False, no_browser: bool = True) -> list[dict]:
+    """Ermittle die Endungen der Bindungen – aufgerufen nach dem Sync.
+
+    Nach dem Sync ist das nur noch der **Rückfall**: Die Quellen-Plugins legen
+    das, was sie beim Auflisten gesehen haben, selbst im Cache ab
+    (`ermittlung.beobachte`), und solange dieser Stand frisch ist, wird hier
+    nichts angefasst. Übrig bleibt, was ein Plugin nicht melden konnte.
+
+    Ein Fehler ist hier ausdrücklich **kein** Fehler: der Cache ist eine
+    Information für die Oberfläche, kein Teil des Syncs. Deshalb wird hier
+    nichts weitergegeben – der Aufrufer meldet höchstens eine Zeile.
+    """
+    from iliascore import ermittlung
+
+    creds: dict[str, tuple[str, str]] = {}
+    if auto_login:
+        for q in sorted(quellen.plugins()):
+            c = get_stdin_credentials(q)
+            if c and c[0] and c[1]:
+                creds[q] = c
+    # `no_browser` gehört in `opts`, nicht in die kwargs von `ermittle_alle`.
+    # Als kwargs übergeben, scheitert der Aufruf an einem TypeError – und den
+    # fängt die except-Zeile unten stillschweigend ab. Beim Anlegen wurde
+    # dadurch nie ermittelt, und die Oberfläche zeigte kommentarlos die
+    # globale Liste.
+    opts: dict = {"creds": creds, "no_browser": no_browser}
+    kwargs: dict = {"nur_fehlende": nur_fehlende, "refresh": refresh}
+    if ttl is not None:
+        kwargs["ttl"] = ttl
+    try:
+        return ermittlung.ermittle_alle(faecher, opts=opts, **kwargs)
+    except Exception as e:  # noqa: BLE001
+        print(f"[i] Endungen konnten nicht ermittelt werden: {e}")
+        return []
+
+
+def _melde_ermittlung(bericht: dict) -> None:
+    """Eine Zeile über den ermittelten Stand – oder über seinen Fehler."""
+    if bericht.get("fehler"):
+        print(f"[i] Endungen für '{bericht.get('fach')}' nicht ermittelt: "
+              f"{bericht['fehler']}")
+    elif bericht.get("anzahl"):
+        print(f"[i] Datei-Regeln: {bericht.get('fach')} kennt "
+              f"{bericht['anzahl']} Endung(en) – {', '.join(bericht['endungen'])}")
+
+
 def _host_von_fach(fach: dict) -> str:
-    """Host eines Faches – kommt jetzt aus dem Quellen-Plugin."""
+    """Host eines Fachs – kommt jetzt aus dem Quellen-Plugin."""
     return quellen.host_von(fach)
 
 
@@ -1284,6 +1538,16 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             }
             if not quellen.sync_quelle(quelle_faecher, cfg, opts):
                 gescheitert = True
+            # Rückfall: Was beim Sync **nicht** beobachtet wurde – also eine
+            # Quelle, die nicht mitzählt, oder ein Lauf, der abgebrochen wurde
+            # – wird hier nachermittelt. Alles, was die Plugins gemeldet haben,
+            # ist frisch und wird übersprungen. `faecher` (nicht
+            # `quelle_faecher`) ist bewusst richtig: der Cache-Schlüssel wird
+            # aus Fach + Bindung gebaut, und aus einer Plugin-Sicht allein käme
+            # ein anderer heraus.
+            for bericht in _ermittle_bindungen(
+                    cfgmod.faecher_mit_quelle(faecher, quelle), auto_login):
+                _melde_ermittlung(bericht)
 
         # Erfolgs-Marker nur bei einem fehlerfreien Lauf: Der App-/Daemon-Dedup
         # (".autosync_ausgefuehrt.json") verlässt sich auf den Exit-Code 0, und
@@ -1369,6 +1633,117 @@ def cmd_kurse(pw, auto_login=False, no_browser_fallback=False) -> int:
     print(f"[ok] {len(kurse)} Kurse gespeichert in config.json (Offline-Snapshot).")
     for c in kurse:
         print(f"  - {c['name']}  [{c['id']}]")
+    return 0
+
+
+def cmd_endungen(args) -> int:
+    """Ermittelte Dateiendungen je Quellen-Bindung.
+
+    Schnittstelle für die Datei-Regeln der App. Ohne Fach-Angabe wird nur der
+    Cache gelesen – das ist der Normalfall beim Programmstart und kostet
+    keinen einzigen Netzaufruf. Mit ``--id``/``--name`` wird ermittelt, wenn
+    der Stand fehlt oder älter als ``--max-age`` ist.
+
+    Exit-Code bleibt bewusst 0: eine nicht ermittelbare Bindung ist kein
+    Programmfehler, sondern ein Zustand, den die Oberfläche als Hinweis
+    darstellt. Nur ``--refresh`` ist ein echter Arbeitsauftrag, und auch dort
+    entscheidet der Erfolg der Quelle, nicht der Aufruf.
+    """
+    import iliascore.config as cfgmod
+    from iliascore import ermittlung
+
+    cfg = cfgmod.load_config()
+    faecher = cfg.get("fach") or []
+
+    # Nur lesen, wenn niemand eine Neuermittlung verlangt hat. Beim
+    # Programmstart der App ist genau das der Fall – ein Netzaufruf für eine
+    # Liste, die der Sync vorhin schon erzeugt hat, wäre Verschwendung.
+    ermitteln = bool(args.refresh or args.max_age is not None
+                     or args.id is not None or args.name)
+
+    ziele: list[tuple[dict, dict]] = []
+    for fach in faecher:
+        if args.id is not None and str(fach.get("id")) != str(args.id):
+            continue
+        if args.name and str(fach.get("name", "")).strip().lower() != str(args.name).strip().lower():
+            continue
+        for bindung in cfgmod.fach_quellen(fach):
+            quelle = str(bindung.get("quelle") or "")
+            if args.quelle and quelle != args.quelle:
+                continue
+            kennung = cfgmod.quelle_bindung_id(fach, bindung)
+            if args.bindung and kennung != str(args.bindung):
+                continue
+            if not quellen.kann_endungen_ermitteln(quelle):
+                continue
+            ziele.append((fach, bindung))
+
+    if (args.id is not None or args.name) and not ziele:
+        print(f"[fehler] Fach {args.id or args.name!r} nicht gefunden oder ohne "
+              f"Bindung, die Endungen ermitteln kann.", file=sys.stderr)
+        return 1
+
+    opts = {
+        # Zugangsdaten je Quelle – ILIAS-Daten dürfen nicht bei Nextcloud
+        # landen. `ermittlung` löst sie pro Bindung auf.
+        "creds": {q: get_stdin_credentials(q) for q in sorted(quellen.plugins())},
+        "pw": None,
+        "no_browser": bool(args.no_browser),
+    }
+    ttl = args.max_age if args.max_age is not None else ermittlung.TTL_STD
+
+    bericht: list[dict] = []
+    for fach, bindung in ziele:
+        eintrag = (ermittlung.ermittle(fach, bindung, opts, ttl=ttl,
+                                       refresh=bool(args.refresh))
+                   if ermitteln else ermittlung.stand(fach, bindung))
+        bericht.append({
+            "fach": str(fach.get("name") or ""),
+            "fach_id": fach.get("id"),
+            "quelle": str(bindung.get("quelle") or ""),
+            "bindung": cfgmod.quelle_bindung_id(fach, bindung),
+            "endungen": eintrag.get("endungen"),
+            "typen": eintrag.get("typen") or [],
+            "geprueft": eintrag.get("geprueft") or 0.0,
+            "fehler": eintrag.get("fehler"),
+            "veraltet": bool(eintrag.get("veraltet")),
+            "unterstuetzt": bool(eintrag.get("unterstuetzt")),
+        })
+
+    if args.json:
+        print(json.dumps({"bindungen": bericht}, ensure_ascii=False, indent=2))
+        return 0
+
+    if not bericht:
+        print("[i] Keine Bindung mit Endungs-Ermittlung gefunden.")
+        return 0
+    for b in bericht:
+        # Drei Zustände, nicht zwei: `null` heißt "noch nicht ermittelt",
+        # `[]` heißt "ermittelt, aber die Quelle hat nichts gefunden". Beides
+        # zusammenzuwerfen würde ein leeres Share wie einen Fehler melden.
+        endungen = b["endungen"]
+        if b["fehler"]:
+            zustand = f"nicht ermittelt ({b['fehler']})"
+        elif endungen is None:
+            zustand = "noch nicht ermittelt (Cache leer – 'endungen --refresh')"
+        elif not endungen:
+            zustand = "ermittelt, aber nichts gefunden"
+        else:
+            zustand = f"{len(endungen)}: {', '.join(endungen)}"
+        if b["veraltet"]:
+            zustand += "  (veraltet)"
+        print(f"{b['fach']} [{b['quelle']}#{b['bindung'] or '0'}]: {zustand}")
+    return 0
+
+    if not bericht:
+        print("[i] Keine Bindung mit Endungs-Ermittlung gefunden.")
+        return 0
+    for b in bericht:
+        stand_ = ", ".join(b["endungen"] or [])
+        zustand = (f"nicht ermittelt ({b['fehler']})" if b["fehler"]
+                   else (f"{len(b['endungen'])}: {stand_}" if b["endungen"]
+                         else "leer (keine Dateien gefunden)"))
+        print(f"{b['fach']} [{b['quelle']}#{b['bindung'] or '0'}]: {zustand}")
     return 0
 
 
@@ -1462,6 +1837,12 @@ def _dateiregeln_aus_args(args) -> dict | None:
     if ausschluss is not None:
         regeln["ausschluss_stichworte"] = normalisiere_stichworte(
             [w for w in str(ausschluss).split(",") if w.strip()])
+    if getattr(args, "include_stichworte", None) is not None:
+        regeln["include_stichworte"] = bool(getattr(args, "include_stichworte"))
+    elif getattr(args, "ausschluss_stichworte_invert", None) is not None:
+        regeln["include_stichworte"] = bool(
+            getattr(args, "ausschluss_stichworte_invert")
+        )
     return regeln or None
 
 
@@ -1601,6 +1982,18 @@ def cmd_fach(args):
         if fach.get("pfad"):
             print(f"     Ziel: {fach['pfad']}")
         print("     Regeln:", cfgmod.regeln_text(fach))
+        # Die neue Bindung einmal vermessen, damit die Datei-Regeln sofort
+        # etwas zu zeigen haben. Best-Effort: das Anlegen darf nie daran
+        # hängen. Mit `--auto-login` werden die hinterlegten Zugangsdaten
+        # benutzt, damit eine Quelle, die eine Anmeldung braucht, nicht
+        # grundlos als „nicht ermittelt" dasteht – ein sichtbares Fenster
+        # entsteht dabei trotzdem nicht (`no_browser`).
+        if created and not getattr(args, "keine_endungen", False):
+            for bericht in _ermittle_bindungen(
+                    [fach], nur_fehlende=False,
+                    auto_login=bool(getattr(args, "auto_login", False)),
+                    no_browser=not bool(getattr(args, "no_browser", False))):
+                _melde_ermittlung(bericht)
 
     elif args.fach_cmd == "quellen":
         f = _find_fach_arg(cfgmod, cfg, args)
@@ -1684,6 +2077,14 @@ def cmd_fach(args):
         if daten["kurs_id"] == f.get("id"):
             print("[i] Diese Kurs-ID ist schon als eigene Quelle am Fach – "
                   "beide Bindungen liefern dieselben Dateien.")
+        # Gleiches wie beim Anlegen: einmal vermessen, mit Zugangsdaten, wenn
+        # welche da sind – und ohne Fenster, das der Nutzer suchen müsste.
+        if not getattr(args, "keine_endungen", False):
+            for bericht in _ermittle_bindungen(
+                    [f], nur_fehlende=False,
+                    auto_login=bool(getattr(args, "auto_login", False)),
+                    no_browser=not bool(getattr(args, "no_browser", False))):
+                _melde_ermittlung(bericht)
 
     elif args.fach_cmd == "quelle-weg":
         f = _find_fach_arg(cfgmod, cfg, args)
@@ -3116,6 +3517,25 @@ def main():
                            help="Dateiendungen nach Typ für die Auswahl in den Regeln")
     p_dty.add_argument("--json", action="store_true", help="JSON-Ausgabe")
 
+    # Die Datei-Regeln zeigen je Bindung nur die Endungen, die dort wirklich
+    # vorkommen. Dieses Kommando liefert sie; ohne Fach-Angabe liest es nur den
+    # Cache, mit Fach-Angabe ermittelt es bei Bedarf neu.
+    p_end = sub.add_parser(
+        "endungen",
+        help="Ermittelte Dateiendungen je Quellen-Bindung (für die Datei-Regeln)")
+    p_end.add_argument("--id", type=int, help="Fach per ID")
+    p_end.add_argument("--name", help="Fach per Name")
+    p_end.add_argument("--quelle", help="Nur diese Quellen-Kennung (z.B. ilias)")
+    p_end.add_argument("--bindung", help="Nur diese Bindung des Fachs (Kennung aus 'fach quellen')")
+    p_end.add_argument("--refresh", action="store_true",
+                       help="Cache ignorieren und frisch ermitteln")
+    p_end.add_argument("--max-age", type=float, default=None,
+                       help="Cache in Sekunden für abgelaufen erklären (z.B. 0 = immer neu)")
+    p_end.add_argument("--no-browser", action="store_true",
+                       help="Kein sichtbares Fenster (Vorgabe – die Ermittlung "
+                            "öffnet grundsätzlich keinen)")
+    p_end.add_argument("--json", action="store_true", help="JSON-Ausgabe")
+
     p_abg_list = abgsub.add_parser("list", help="Abgaben und Gruppen eines Kurses auflisten")
     p_abg_list.add_argument("--course", "-c", required=True, help="Kurs-ID (z. B. 4165011)")
     p_abg_list.add_argument("--group", "-g", help="Optionale Tutoratsgruppen-ID oder Name")
@@ -3156,6 +3576,13 @@ def main():
     p_add.add_argument("--pfad",
                        help="Eigener Zielordner; leer = Standard (downloads/<Fachname>). "
                             "Beim Anlegen wird nichts verschoben – der Ordner entsteht erst beim Sync.")
+    p_add.add_argument("--keine-endungen", dest="keine_endungen", action="store_true",
+                       help="Beim Anlegen keine Endungen ermitteln (spart einen Netzzugriff)")
+    p_add.add_argument("--auto-login", action="store_true",
+                       help="Zugangsdaten via stdin für die Endungs-Ermittlung "
+                            "(nur nötig, wenn die Quelle eine Anmeldung braucht)")
+    p_add.add_argument("--no-browser", action="store_true",
+                       help="Bei der Ermittlung kein sichtbares Browserfenster öffnen")
     fsub.add_parser("list", help="Fächer anzeigen")
 
     # --- Quellen- und Abgabe-Bindungen eines Faches ---
@@ -3181,6 +3608,12 @@ def main():
     p_fqh.add_argument("--endungen", help="Dateiendungen dieser Quelle (kommagetrennt, z. B. .pdf,.png)")
     p_fqh.add_argument("--ausschluss-stichworte",
                        help="Nie herunterladen, wenn der Pfad diese Wörter enthält (kommagetrennt)")
+    p_fqh.add_argument("--keine-endungen", dest="keine_endungen", action="store_true",
+                       help="Beim Hängen keine Endungen ermitteln (spart einen Netzzugriff)")
+    p_fqh.add_argument("--auto-login", action="store_true",
+                       help="Zugangsdaten via stdin für die Endungs-Ermittlung")
+    p_fqh.add_argument("--no-browser", action="store_true",
+                       help="Bei der Ermittlung kein sichtbares Browserfenster öffnen")
 
     p_fqw = fsub.add_parser("quelle-weg", help="Quelle von einem Fach entfernen")
     p_fqw.add_argument("--id", type=int, help="Fach per ID")
@@ -3237,6 +3670,10 @@ def main():
     p_fdr.add_argument("--bindung", required=True, help="Kennung der Bindung (siehe 'fach quellen')")
     p_fdr.add_argument("--endungen", help="Dateiendungen (kommagetrennt); leer = keine")
     p_fdr.add_argument("--ausschluss-stichworte", help="Nie herunterladen (kommagetrennt)")
+    p_fdr.add_argument("--include-stichworte", action="store_true",
+                       help="Nur Dateien mit Stichworten herunterladen (invertiert Ausschluss)")
+    p_fdr.add_argument("--ausschluss-stichworte-invert", action="store_true",
+                       help="Alias für --include-stichworte")
     p_fdr.add_argument("--standard", action="store_true",
                        help="Regeln entfernen: wieder exakt das Verhalten ohne Auswahl")
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
@@ -3333,6 +3770,10 @@ def main():
             "standard": sorted(filetypes.SUPPORTED_EXTENSIONS),
         }, ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "endungen":
+        sys.exit(cmd_endungen(args))
+        return
 
     if args.cmd == "quellen":
         sys.exit(cmd_quellen(args))

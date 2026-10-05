@@ -172,6 +172,10 @@ struct FachListeView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        // Eigener Dialog, weil er mehr kann als „OK": hier führt ein Knopf
+        // direkt zu den Anmeldungen. `errorMessage` dafür zu zweckentfremden
+        // hieße, den Knopf im Fehlerfenster zu verstecken.
+        .anmeldeDialog()
         .onAppear {
             if selection == nil {
                 selection = Self.dashboardID
@@ -431,5 +435,33 @@ struct FachListeView: View {
                 .replacingOccurrences(of: "[!] ", with: "")
                 .trimmingCharacters(in: .whitespaces)
         }
+    }
+}
+
+/// Zeigt den Anmelde-Dialog dort, wo er gerade sichtbar ist.
+///
+/// Der Knopf „Kurse aktualisieren" liegt in zwei Sheets, nicht im Hauptfenster.
+/// Auf macOS stellt ein Fenster keinen Alert, solange ein Sheet darüber liegt –
+/// der Dialog wartet dann, bis der Nutzer das Sheet mit „Abbrechen" schließt,
+/// und kommt erst dort. Genau deshalb hängt der Alert an den Sheets *und* am
+/// Hauptfenster; es ist immer die vorderste Ansicht, die ihn zeigt.
+struct AnmeldeDialog: ViewModifier {
+    @EnvironmentObject var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.alert(item: $model.einstellungsDialog) { dialog in
+            Alert(title: Text(dialog.titel),
+                  message: Text(dialog.text),
+                  primaryButton: .default(Text(dialog.knopf)) {
+                      model.zeigeAnmeldungen()
+                  },
+                  secondaryButton: .cancel())
+        }
+    }
+}
+
+extension View {
+    func anmeldeDialog() -> some View {
+        modifier(AnmeldeDialog())
     }
 }

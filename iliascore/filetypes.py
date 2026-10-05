@@ -89,6 +89,32 @@ def is_supported_file(name_or_path: str | Path) -> bool:
     return bool(get_supported_extension(name_or_path))
 
 
+def endung_aus_name(name_or_url: str | Path) -> str:
+    """Die Endung, die in einem Dateinamen, Pfad oder Download-Link steht.
+
+    Für die Endungs-Ermittlung – bewusst **nicht** ``is_supported_file``:
+    dort zählt auch eine Endung, die der Sync gar nicht laden kann. Ein
+    Nextcloud-Share mit einem ``.mp4`` muss das anzeigen, sonst kann der
+    Nutzer die Datei nicht bewusst einschalten.
+
+    Gegenüber ``Path(...).suffix`` zwei Unterschiede, beide nötig:
+
+    * ``.tar.gz`` bleibt ganz. ``Path`` liefert ``.gz`` – eine Auswahl, die auf
+      ``.gz`` zeigt, würde aber auch ``Blatt.tar.gz`` durchlassen.
+    * Query-Strings und Fragmente fallen weg. ILIAS verlinkt Dateien als
+      ``…/Blatt.pdf?download=1``; ohne das Abschneiden wäre die Endung ``.pdf?download=1``.
+
+    Eine Datei ganz ohne Endung ergibt ``""`` – das ist „gibt es nicht",
+    nicht „``.``".
+    """
+    s = str(name_or_url or "").strip().lower()
+    s = s.split("#", 1)[0].split("?", 1)[0]
+    name = s.rsplit("/", 1)[-1]
+    if name.endswith(".tar.gz"):
+        return ".tar.gz"
+    return Path(name).suffix
+
+
 def detect_magic_bytes(header: bytes) -> str | None:
     """Erkennt Dateitypen anhand der ersten Bytes (Magic Bytes)."""
     if not header:
@@ -163,6 +189,33 @@ def endungen_nach_typ() -> list[dict]:
     """
     return [{"typ": typ, "endungen": list(ENDUNGEN_NACH_TYP.get(typ, ()))}
             for typ in TYPEN if ENDUNGEN_NACH_TYP.get(typ)]
+
+
+def typen_fuer(endungen) -> list[dict]:
+    """Eine beliebige Endungsmenge nach Typ gruppieren: [{typ, endungen}].
+
+    Dieselbe Form wie ``endungen_nach_typ()``, nur für eine konkrete Liste –
+    etwa die, die eine Quellen-Bindung tatsächlich anbietet. Die Reihenfolge
+    der Typen bleibt die aus ``TYPEN``, damit ein Fenster mit drei Endungen
+    genauso sortiert ist wie eines mit neunzig.
+
+    Endungen, die keinem Typ zugeordnet sind (etwa ``.psb`` aus einer
+    Discovery), landen unter „sonstiges" – sie zu verwerfen wäre stiller
+    Datenverlust: der Nutzer soll wählen können, was die Quelle hergibt.
+    """
+    menge = set(normalisiere_endungen(endungen))
+    gruppen: list[dict] = []
+    for typ in TYPEN:
+        treffer = [e for e in ENDUNGEN_NACH_TYP.get(typ, ()) if e in menge]
+        if treffer:
+            gruppen.append({"typ": typ, "endungen": treffer})
+    if not gruppen:
+        return []
+    bekannt = {e for g in gruppen for e in g["endungen"]}
+    unbekannt = sorted(menge - bekannt)
+    if unbekannt:
+        gruppen.append({"typ": "sonstiges", "endungen": unbekannt})
+    return gruppen
 
 
 def typ_der_endung(endung: str) -> str:
@@ -290,12 +343,25 @@ def datei_ueberspringen(name: str, regeln: dict | None) -> str | None:
     sichtbar bleibt, warum eine Datei fehlt, die man sonst für vermisst hält.
 
     ``regeln`` ist die Bindungs-Regel einer Quelle:
-      {"endungen": [...], "ausschluss_stichworte": [...]}
+      {"endungen": [...], "ausschluss_stichworte": [...], "include_stichworte": bool}
     """
     regeln = regeln or {}
     endungen = regeln.get("endungen")
     if endungen is not None and not endung_erlaubt(name, endungen):
         return f"Endung {get_supported_extension(name) or Path(name).suffix or '?'} nicht ausgewählt"
-    if stichwort_ausgeschlossen(name, regeln.get("ausschluss_stichworte")):
+
+    ausschluss_stichworte = regeln.get("ausschluss_stichworte")
+    include_stichworte = regeln.get("include_stichworte", False)
+
+    name_match_ausgeschlossen = stichwort_ausgeschlossen(
+        name, ausschluss_stichworte
+    ) if ausschluss_stichworte else False
+
+    if include_stichworte:
+        if stichwort_ausgeschlossen(name, ausschluss_stichworte):
+            return None
+        return "Stichwort-Ausschluss"
+
+    if name_match_ausgeschlossen:
         return "Stichwort-Ausschluss"
     return None

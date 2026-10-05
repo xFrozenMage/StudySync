@@ -18,15 +18,44 @@ struct EngineClient {
     var runPy: URL { projectDir.appendingPathComponent("run.py") }
     var configUrl: URL { projectDir.appendingPathComponent("config.json") }
 
-    func runAsync(_ arguments: [String], stdinText: String? = nil, onLine: @escaping (String) -> Void) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+    /// Startet run.py und liefert Zeile für Zeile den Output.
+    ///
+    /// `onLine` kommt **nach** Prozess-Ende garantiert vollständig an: Die
+    /// Ausgabe wird hierzu synchron gesammelt und erst danach auf den
+    /// Main-Thread gespiegelt.
+    ///
+    /// Das war vorher anders und hat echte Fehler erzeugt: onLine wurde per
+    /// `DispatchQueue.main.async` weitergereicht, während die Fortsetzung sofort
+    /// auf dem Hintergrund-Thread weiterlief. Ein schneller Aufruf – und genau
+    /// das ist `endungen --refresh` – hatte dann seine Antwort schon im Rohr,
+    /// aber noch nicht im Puffer des Aufrufers: der sah „nichts zurück" und
+    /// meldete einen Aufrufsfehler, den es nicht gab.
+    func runAsync(_ arguments: [String], stdinText: String? = nil,
+                  onLine: @escaping (String) -> Void) async throws {
+        let ausgabe = try await runAsyncSammleAusgabe(arguments, stdinText: stdinText)
+        // onLine berührt UI-State => immer auf dem Main-Thread ankommen lassen.
+        await MainActor.run {
+            for zeile in ausgabe.split(separator: "\n", omittingEmptySubsequences: false)
+            where !zeile.isEmpty {
+                onLine(String(zeile))
+            }
+        }
+    }
+
+    /// Wie `runAsync`, liefert aber die **vollständige** Ausgabe als String.
+    ///
+    /// Das ist die Form, die `holeJSON` braucht: Sie darf nicht auf zeilenweise
+    /// Zustellung warten, weil die Antwort genau dann schon fertig ist, wenn der
+    /// Prozess beendet ist.
+    func runAsyncSammleAusgabe(_ arguments: [String],
+                               stdinText: String? = nil) async throws -> String {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
             DispatchQueue.global().async {
                 do {
-                    try run(arguments, stdinText: stdinText) { zeile in
-                        // onLine berührt UI-State => immer auf dem Main-Thread ankommen lassen.
-                        DispatchQueue.main.async { onLine(zeile) }
-                    }
-                    cont.resume()
+                    // onLine bleibt hier leer: gesammelt wird in `run` ohnehin,
+                    // und jede Zeile extra zu spiegeln wäre doppelte Arbeit.
+                    let ausgabe = try run(arguments, stdinText: stdinText) { _ in }
+                    cont.resume(returning: ausgabe)
                 } catch {
                     cont.resume(throwing: error)
                 }
@@ -35,8 +64,11 @@ struct EngineClient {
     }
 
     /// Synchron (auf Hintergrund-Thread), liest config.json zurück.
+    ///
+    /// Liefert die vollständige Ausgabe zurück – siehe `runAsyncSammleAusgabe`.
+    @discardableResult
     func run(_ arguments: [String], stdinText: String? = nil, onLine: ((String) -> Void)? = nil,
-             timeout: TimeInterval = 7200) throws {
+             timeout: TimeInterval = 7200) throws -> String {
         let proc = Process()
         proc.executableURL = python
         proc.arguments = [runPy.path] + arguments
@@ -176,6 +208,7 @@ struct EngineClient {
         if proc.terminationStatus != 0 {
             throw EngineError.nonZero(gesamtAusgabe)
         }
+        return gesamtAusgabe
     }
 
     /// Blockiert bis Prozess-Ende, maximal `sekunden` lang. Liefert false bei Timeout.
@@ -297,27 +330,14 @@ struct EngineClient {
     /// Backend), bleibt der eingebaute Stand – der Add-Dialog ist also nie
     /// leer und eine Quelle nie unbenutzbar.
     func holeQuellen() async -> [QuellenEintrag] {
-        var gesamt = ""
-        do {
-            try await runAsync(["quellen"]) { zeile in
-                gesamt += zeile + "\n"
-            }
-        } catch {
-            return Quellen.offline
-        }
-        // Die Ausgabe kann Logzeilen enthalten – erst ab der ersten Zeile, die
-        // mit "{" beginnt, ist es das JSON.
-        guard let start = gesamt.indices.filter({ gesamt[$0] == "{" || gesamt[$0] == "[" }).first,
-              let data = String(gesamt[start...]).data(using: .utf8) else {
-            return Quellen.offline
-        }
+        // `quellen list --json` ist die Schnittstelle. Ohne `--json` gibt
+        // run.py die menschenlesbare Liste aus – es gab hier einmal `["quellen"]`,
+        // was still auf `Quellen.offline` landete und damit auch auf `false`
+        // für endungen_ermitteln: der Knopf „Neu ermitteln" war unsichtbar.
         struct Antwort: Decodable { let quellen: [QuellenEintrag] }
-        do {
-            let antwort = try JSONDecoder().decode(Antwort.self, from: data)
-            return antwort.quellen.isEmpty ? Quellen.offline : antwort.quellen
-        } catch {
-            return Quellen.offline
-        }
+        return await holeJSON(["quellen", "list", "--json"]) { (antwort: Antwort) in
+            antwort.quellen.isEmpty ? Quellen.offline : antwort.quellen
+        } ?? Quellen.offline
     }
 
     /// Holt die verfügbaren Abgabe-Plattformen (`run.py abgabe orte --json`).
@@ -339,25 +359,143 @@ struct EngineClient {
         await holeJSON(["dateitypen", "--json"]) { (antwort: DateitypAntwort) in antwort }
     }
 
+    /// Holt die ermittelten Endungen aller Bindungen (`run.py endungen --json`).
+    ///
+    /// Dieser Aufruf liest **nur den Cache** – ohne Fach-Angabe ermittelt das
+    /// Backend nichts neu. Er kostet deshalb kaum mehr als ein Dateilesen und
+    /// ist damit unkritisch beim Programmstart aufrufbar. Neu ermittelt wird
+    /// erst auf ausdrückliche Anforderung, siehe `ermittleEndungenNeu`.
+    func holeEndungen() async -> [EndungsEintrag] {
+        await holeJSON(["endungen", "--json"]) { (antwort: EndungsAntwort) in
+            antwort.bindungen
+        } ?? []
+    }
+
+    /// Ermittelt die Endungen **einer** Bindung frisch (`--refresh`).
+    ///
+    /// Das ist die teure Variante: sie kann einen ILIAS-Kursbaum ablaufen und
+    /// braucht dort eine gültige Sitzung. Deshalb nur ausdrücklich anfordern –
+    /// aus dem Klick auf „Neu ermitteln" im Datei-Regeln-Fenster.
+    ///
+    /// Kommt nichts Brauchbares zurück, bleibt der Aufrufer beim alten Stand;
+    /// der Fehler steckt in `EndungsEintrag.fehler` und wird dort angezeigt.
+    func ermittleEndungenNeu(fachId: Int, bindung: String,
+                             zugangsdaten: String?) async -> [EndungsEintrag] {
+        // `--json` ist Pflicht, nicht Kosmetik: ohne die Flag druckt run.py die
+        // Kurzform ("Cplus [html#0]: 2: .pdf, .tsv") und der Decoder sieht
+        // Text. Das Ergebnis war richtig – es kam nur nicht als JSON an, was
+        // als "Aufruf fehlgeschlagen" endete.
+        let args = ["endungen", "--id", "\(fachId)", "--bindung", bindung,
+                    "--refresh", "--no-browser", "--json"]
+        return await holeJSON(args, stdinText: zugangsdaten) {
+            (antwort: EndungsAntwort) in antwort.bindungen
+        } ?? []
+    }
+
     /// Einen `run.py`-Aufruf, dessen Ausgabe JSON ist, mit Rückfallwert.
     ///
     /// Die Ausgabe kann Logzeilen enthalten – wie bei `holeQuellen` zählt erst
     /// die erste Zeile ab dem ersten `{`. Deshalb steht das Zusammensuchen
     /// hier einmal und nicht in jedem Aufrufer.
     private func holeJSON<D: Decodable, R>(_ args: [String],
+                                          stdinText: String? = nil,
                                           _ auswertung: @escaping (D) -> R) async -> R? {
-        var gesamt = ""
+        let gesamt: String
         do {
-            try await runAsync(args) { zeile in gesamt += zeile + "\n" }
+            gesamt = try await runAsyncSammleAusgabe(args, stdinText: stdinText)
         } catch {
+            Benachrichtigung.logg("holeJSON \(args.joined(separator: " ")): "
+                                  + "run.py-Fehler -> \(error)")
             return nil
         }
-        guard let start = gesamt.indices.filter({ gesamt[$0] == "{" || gesamt[$0] == "[" }).first,
-              let data = String(gesamt[start...]).data(using: .utf8),
-              let wert = try? JSONDecoder().decode(D.self, from: data) else {
-            return nil
+        let decoder = JSONDecoder()
+        let ausschnitte = Self.jsonAusschnitte(gesamt)
+        var letzterFehler: Error?
+        for ausschnitt in ausschnitte {
+            guard let data = ausschnitt.data(using: .utf8) else { continue }
+            do {
+                return auswertung(try decoder.decode(D.self, from: data))
+            } catch {
+                // Bewusst still: `jsonAusschnitte` probiert auch jede Logzeile
+                // durch, die mit „[i]" oder „[ok]" beginnt. Ein Fehler pro
+                // Versuch zu protokollieren hieß, vier „Dekodierfehler" zu
+                // schreiben und den Aufruf danach als defekt aussehen zu
+                // lassen, obwohl die Antwort eine Zeile später sauber da war.
+                letzterFehler = error
+            }
         }
-        return auswertung(wert)
+        // Nichts war brauchbar. Das ist bisher nur als „nichts zurück" gelandet,
+        // ohne Hinweis, woran es lag – dabei ist die Ursache meist eine Zeile
+        // Logtext, die man im Terminal nie sieht.
+        Benachrichtigung.logg("holeJSON \(args.joined(separator: " ")): keine verwertbare "
+                              + "Antwort. \(gesamt.count) Zeichen, "
+                              + "\(ausschnitte.count) JSON-Kandidat(en), "
+                              + "letzter Versuch: \(letzterFehler.map(String.init(describing:)) ?? "-"), "
+                              + "Anfang: "
+                              + String(gesamt.prefix(200)).replacingOccurrences(of: "\n", with: " | "))
+        return nil
+    }
+
+    /// Alle Stellen in einer Ausgabe, an denen ein vollständiger JSON-Wert
+    /// stehen könnte – in Textreihenfolge.
+    ///
+    /// Nötig, weil stderr im selben Rohr landet wie stdout: Playwright schreibt
+    /// beim Beenden gelegentlich „Task was destroyed but it is pending!" dazu,
+    /// und ein Decoder, der bis zum letzten Byte liest, scheitert daran. Die
+    /// Antwort wäre damit weg, nur weil sich eine Bibliothek hinterher
+    /// beschwert – bei der Endungs-Ermittlung mit Browser genau der Fall, der
+    /// den Nutzer gerade denkt, es gäbe keine Dateien.
+    ///
+    /// Die Aufruferin probiert die Ausschnitte der Reihe nach durch: Der erste
+    /// muss nicht das gesuchte JSON sein, eine Logzeile wie „[i] läuft" sieht
+    /// strukturell genauso aus.
+    private static func jsonAusschnitte(_ text: String) -> [String] {
+        let zeichen = Array(text)
+        var gefunden: [String] = []
+        for start in zeichen.indices where zeichen[start] == "{" || zeichen[start] == "[" {
+            guard let ende = auslaufendeKlammer(zeichen, ab: start) else { continue }
+            let von = text.index(text.startIndex, offsetBy: start)
+            let bis = text.index(text.startIndex, offsetBy: ende)
+            gefunden.append(String(text[von...bis]))
+        }
+        return gefunden
+    }
+
+    /// Index der Klammer, die zu `ab` gehört.
+    ///
+    /// Arbeitset mit einem Stapel statt mit einer Zähler-Tiefe, und prüft **jede**
+    /// Klammerart. Zwei Gründe: Ein `}` in einer Fehlermeldung („kein Login }")
+    /// darf den Zähler nicht aus dem Tritt bringen, und – wichtiger – eine Log-
+    /// Zeile wie „[i] Ermittlung läuft" darf nicht als Anfang des JSON gelten.
+    /// Bei reiner Tiefenzählung würde der erste `[` dieser Zeile den echten
+    /// Wert einschließen und mit einem `}` geschlossen aussehen; die Typprüfung
+    /// verwirft den Versuch, und der Aufrufer probiert den nächsten Anfang.
+    private static func auslaufendeKlammer(_ zeichen: [Character], ab: Int) -> Int? {
+        var stapel: [Character] = []
+        var imString = false
+        var maskiert = false
+        for i in ab..<zeichen.count {
+            let c = zeichen[i]
+            if imString {
+                if maskiert { maskiert = false }
+                else if c == "\\" { maskiert = true }
+                else if c == "\"" { imString = false }
+                continue
+            }
+            switch c {
+            case "\"": imString = true
+            case "{", "[":
+                stapel.append(c)
+            case "}", "]":
+                guard let offen = stapel.popLast() else { return nil }
+                if (c == "}" && offen != "{") || (c == "]" && offen != "[") {
+                    return nil  // passt nicht zusammen: hier beginnt kein JSON
+                }
+                if stapel.isEmpty { return i }
+            default: break
+            }
+        }
+        return nil
     }
 
     /// Listet die Einträge eines Kurses.

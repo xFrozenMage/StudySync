@@ -17,6 +17,7 @@ import threading
 import pytest
 
 from iliascore import config as cfgmod
+from iliascore import ermittlung
 from iliascore import versions
 
 
@@ -81,6 +82,25 @@ def echter_hash_cache_nicht_verschmutzen(monkeypatch, tmp_path, request):
     yield
 
 
+@pytest.fixture(autouse=True)
+def echter_endungen_cache_nicht_beschmutzen(monkeypatch, tmp_path, request):
+    """Gleiche Wache für `.endungen_cache.json` – aus demselben Grund.
+
+    Der Endungen-Cache behauptet gegenüber der App, was in einem Kurs liegt.
+    Ein Testlauf, der dort eine Mock-Klausel einträgt, macht der App etwas
+    glauben, was nicht stimmt: der Nutzer sieht im Dialog Dateiendungen, die
+    es nie gab, und nach einem echten Sync fällt es nicht mal auf, weil der
+    Eintrag eine gültige Prüfzeit trägt. Deshalb bekommt jeder Test seinen
+    eigenen Pfad – der echte wird nie erreicht.
+    """
+    if "touch_real_state" in request.keywords:
+        yield
+        return
+
+    monkeypatch.setattr(ermittlung, "CACHE_DATEI", tmp_path / "endungen_cache.json")
+    yield
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
@@ -88,5 +108,5 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "touch_real_state: Test darf .datei_hashes.json wirklich schreiben (nur für Handläufe)",
+        "touch_real_state: Test darf .datei_hashes.json und .endungen_cache.json wirklich schreiben (nur für Handläufe)",
     )
