@@ -252,8 +252,10 @@ struct FachHinzufuegenView: View {
                 AnmeldeFormular(quelle: quelle, engine: model.engine, kompakt: true)
             }
 
+            // Der Hinweis mit dem Link „Einstellungen → Anmeldungen“ steht
+            // im Formular selbst – dort, wo er vor den Feldern gelesen wird.
             Text("Pflicht für diese Quelle – ohne Anmeldung lässt sich das Fach "
-                 + "nicht anlegen. Später änderbar unter Einstellungen → Anmeldungen.")
+                 + "nicht anlegen.")
                 .font(.system(size: 10, design: .rounded))
                 .foregroundStyle(D.text2)
         }

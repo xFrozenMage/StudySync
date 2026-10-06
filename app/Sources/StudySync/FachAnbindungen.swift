@@ -1067,8 +1067,10 @@ struct QuelleHinzufuegenSheet: View {
                 AnmeldeFormular(quelle: quelle, engine: model.engine, kompakt: true)
             }
 
+            // Der Hinweis mit dem Link „Einstellungen → Anmeldungen“ steht
+            // im Formular selbst – dort, wo er vor den Feldern gelesen wird.
             Text("Pflicht für diese Quelle – ohne Anmeldung lässt sich die Quelle "
-                 + "nicht anhängen. Später änderbar unter Einstellungen → Anmeldungen.")
+                 + "nicht anhängen.")
                 .font(.system(size: 10, design: .rounded))
                 .foregroundStyle(D.text2)
                 .fixedSize(horizontal: false, vertical: true)

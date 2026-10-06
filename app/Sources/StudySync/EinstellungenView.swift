@@ -446,10 +446,14 @@ struct EinstellungenView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            // Nur der eingerichtete Zustand – der laufende Verbindungstest
+            // steht im Formular, sobald die Zeile aufgeklappt ist.
             Image(systemName: anmelden.hatAnmeldung(quelle)
                   ? "checkmark.circle.fill" : "circle.dashed")
                 .foregroundStyle(anmelden.hatAnmeldung(quelle) ? D.statusGruen : D.text2)
                 .font(.system(size: 12))
+                .accessibilityLabel(anmelden.hatAnmeldung(quelle)
+                    ? "Anmeldung eingerichtet" : "Noch keine Anmeldung eingerichtet")
         }
     }
 
@@ -472,8 +476,23 @@ struct EinstellungenView: View {
     /// Einstellungsfenster kein `AppModel` hat: Der Anmeldezustand hängt am
     /// `AnmeldeSpeicher`, den sich Haupt- und Einstellungsfenster teilen.
     private func anmeldungFelder(_ quelle: QuellenEintrag) -> some View {
-        AnmeldeFormular(quelle: quelle, engine: engine)
-            .onHover { zeigeHilfe(fuer: "Anmeldung: Das Passwort liegt im Apple Schlüsselbund und wird nur beim Sync an das Backend auf diesem Rechner gereicht.", wenn: $0) }
+        VStack(alignment: .leading, spacing: 8) {
+            // Direkt unter der Kopfzeile mit ihrer Beschreibung
+            // („Browser-Anmeldung (Shibboleth / myLogin)“) und damit vor den
+            // Feldern: Wer das Formular öffnet, soll zuerst wissen, dass die
+            // Anmeldung für alle Fächer dieser Quelle gilt.
+            //
+            // Der Satz „Verwalten kannst du jederzeit unter Einstellungen →
+            // Anmeldungen“ fehlt bewusst: Man steht genau dort.
+            if quelle.auth == "browser_login" {
+                Text("Diese Anmeldung gilt für alle Fächer aus \(quelle.label).")
+                    .font(.system(size: 11, design: .rounded))
+                    .foregroundStyle(D.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            AnmeldeFormular(quelle: quelle, engine: engine)
+                .onHover { zeigeHilfe(fuer: "Anmeldung: Das Passwort liegt im Apple Schlüsselbund und wird nur beim Sync an das Backend auf diesem Rechner gereicht.", wenn: $0) }
+        }
     }
 
     // MARK: - Tab 4: Erweitert & Wartung
