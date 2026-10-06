@@ -437,9 +437,7 @@ struct FachDetailView: View {
         return daten.assignments.filter { $0.isOpen && !$0.isAbgegeben }
     }
 
-    private var naechsteAbgabe: IliasAssignmentEntry? {
-        offeneAbgaben.first
-    }
+    
 
     private var zielText: String {
         model.fachOrdner(fuer: fach).path
@@ -927,6 +925,12 @@ struct FachDetailView: View {
 
     private func tabKnopf(_ tab: FachTab) -> some View {
         let aktiv = ausgewaehlterTab == tab
+        // Einmal pro Knopf, nicht zweimal: `offeneAbgaben` liest die
+        // Abgaben-Cache-Datei von der Platte und dekodiert sie vollständig,
+        // und das für jeden Tab bei jedem Rendern der Ansicht. Als `let`
+        // einmal berechnet, kostet es statt vier Datei-Reads pro Render nur
+        // noch zwei.
+        let anzahlOffen = tab == .abgaben ? offeneAbgaben.count : 0
         return Button {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                 ausgewaehlterTab = tab
@@ -939,10 +943,10 @@ struct FachDetailView: View {
                         // Nur die Linie ist blau. Färbt man auch den Text, konkurriert
                         // er mit dem Underline und der aktive Tab wirkt doppelt.
                         .foregroundStyle(aktiv ? D.text : D.text2)
-                    if tab == .abgaben && offeneAbgaben.count > 0 {
+                    if anzahlOffen > 0 {
                         // Als Zahl im Akzent, nicht als Pille – eine Pille wäre
                         // eine zweite Farbfläche im Kopf.
-                        Text("\(offeneAbgaben.count)")
+                        Text("\(anzahlOffen)")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                             .foregroundStyle(D.akzent)
                     }

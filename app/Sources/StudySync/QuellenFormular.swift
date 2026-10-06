@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Bausteine des Quellen-Formulars – benutzt von „Fach hinzufügen“ **und**
 /// von „Quelle hinzufügen“ im Quellen-Fenster.
@@ -9,6 +10,30 @@ import SwiftUI
 /// Dieselbe Quelle sah dadurch an zwei Stellen verschieden aus, und die
 /// Kursauswahl ohne Suchfeld war bei mehreren hundert Kursen unbrauchbar.
 /// Jetzt gibt es eine Implementierung – die des Hinzufügen-Dialogs.
+///
+/// Die Höhen für beide Dialoge liegen hier ebenfalls, weil sie dieselbe Zahl
+/// brauchen. Ein Dialog, der seine Höhe aus dem Bildschirm rechnet, und einer,
+/// der eine feste Vorgabe nimmt, hätten auf einem kleinen Bildschirm zwei
+/// verschiedene Enden: einer schneidet ab, der andere wirkt verloren.
+enum QuellenDialog {
+    /// Wie hoch die Dialoge auf diesem Bildschirm werden dürfen.
+    ///
+    /// Nach oben greift eine Obergrenze: Auf einem sehr großen Bildschirm wäre
+    /// ein Dialog, der die ganze Höhe nutzt, ein Schrank mit einem Feld darin.
+    /// Nach unten ist es der sichtbare Bereich minus etwas Luft, plus eine
+    /// Untergrenze, unter der das Formular unbrauchbar wird.
+    static var hoeheImFenster: CGFloat {
+        let sichtbar = NSScreen.main?.visibleFrame.height ?? 900
+        return min(750, max(470, sichtbar - 140))
+    }
+
+    /// Höhe des Formularteils – die Kursliste oder die Link-Felder.
+    ///
+    /// Fest, weil ILIAS ein Kurs-Dropdown zeigt und die anderen Quellen ein
+    /// Link-Feld: Ohne festen Rahmen wäre der Bereich unterschiedlich hoch und
+    /// der Dialog spränge beim Wechsel der Quellen-Chips.
+    static let formularHoehe: CGFloat = 280
+}
 
 /// Die Quellen als umbrechende Chips. Auswahl über Binding, damit beide
 /// Dialoge dieselbe Auswahl-Logik teilen.
@@ -23,8 +48,17 @@ struct QuellenChipAuswahl: View {
     /// Gesperrt, weil die Quelle schon angehängt ist. Andere Quellen dürfen
     /// mehrfach vorkommen (zwei Webseiten, zwei Repositories) – das ist der
     /// Grund für diese Liste überhaupt.
+    ///
+    /// Steht hier `static`, weil die Aufrufer dieselbe Frage auch ohne Chip
+    /// stellen müssen: „Kann ich diese Quelle hier überhaupt wählen?" Wer die
+    /// Regel im Dialog doppelt aufschreibt, sperrt irgendwann an einer Stelle
+    /// den Chip und lässt an der anderen das Formular stehen.
+    static func gesperrt(_ quelle: String, belegteQuellen: Set<String>) -> Bool {
+        quelle == "ilias" && belegteQuellen.contains("ilias")
+    }
+
     private func gesperrt(_ eintrag: QuellenEintrag) -> Bool {
-        eintrag.quelle == "ilias" && belegteQuellen.contains("ilias")
+        Self.gesperrt(eintrag.quelle, belegteQuellen: belegteQuellen)
     }
 
     var body: some View {

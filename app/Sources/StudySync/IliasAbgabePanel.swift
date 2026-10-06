@@ -10,7 +10,6 @@ struct IliasAbgabePanel: View {
 
     @State private var abgabeDaten: IliasCourseAbgabeResponse?
     @State private var istAmLaden = false
-    @State private var istAmHintergrundLaden = false
     @State private var uploadLaeuft = false
     @State private var ausgewaehlteGruppe: IliasGroupEntry?
     @State private var uploadLogs: [String] = []
@@ -31,8 +30,9 @@ struct IliasAbgabePanel: View {
             }
         }
         .task(id: fach.id) {
+            // Nur den Cache zeigen, nie nachladen – siehe `zeigeCache`.
             guard model.hatAbgabeZiel(fuer: fach) else { return }
-            initialisiereUndPruefeCache()
+            zeigeCache()
         }
         .onReceive(NotificationCenter.default.publisher(for: .abgabenCacheAktualisiert)) { _ in
             if let neu = model.gecachteIliasAbgaben(fuer: fach, gruppeId: ausgewaehlteGruppe?.refId) {
@@ -142,12 +142,6 @@ struct IliasAbgabePanel: View {
                                 .font(.system(size: 10, design: .rounded))
                                 .foregroundStyle(.secondary.opacity(0.8))
                         }
-
-                        if istAmHintergrundLaden {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .help("Prüfe im Hintergrund auf neue Abgaben …")
-                        }
                     }
                 } else {
                     Text("ILIAS-Übungsblätter & Abgabestatus")
@@ -162,12 +156,12 @@ struct IliasAbgabePanel: View {
                 Task { await ladeUebersicht(refresh: true) }
             } label: {
                 HStack(spacing: 5) {
-                    if istAmLaden || istAmHintergrundLaden {
+                    if istAmLaden {
                         ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: "arrow.clockwise")
                     }
-                    Text(istAmLaden ? "Wird geladen …" : (istAmHintergrundLaden ? "Aktualisiere …" : "Neu von ILIAS laden"))
+                    Text(istAmLaden ? "Wird geladen …" : "Neu von ILIAS laden")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                 }
                 .padding(.horizontal, 8)
@@ -175,7 +169,7 @@ struct IliasAbgabePanel: View {
                 .background(D.flaecheListe, in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(istAmLaden || istAmHintergrundLaden || uploadLaeuft)
+            .disabled(istAmLaden || uploadLaeuft)
             .help("Erzwingt einen vollständigen Live-Abgleich mit ILIAS via Browser")
         }
     }
@@ -466,9 +460,12 @@ struct IliasAbgabePanel: View {
     }
 
     private var startPruefungHinweis: some View {
-        Text("Noch keine Abgabetermine geladen. Klicke auf 'Aktualisieren', um ILIAS zu prüfen.")
+        Text("Für dieses Fach sind noch keine Abgabetermine geladen. Der Tab lädt "
+             + "nichts von selbst – ein Sync holt die Daten, oder du drückst "
+             + "oben auf „Neu von ILIAS laden“.")
             .font(.caption)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 4)
     }
 
@@ -511,40 +508,26 @@ struct IliasAbgabePanel: View {
 
     // MARK: - Aktionen
 
-    private func initialisiereUndPruefeCache() {
-        // 1. Sofort synchron aus dem lokalen Disk-Cache anzeigen (< 1 ms, kein Ladebalken)
-        if let gecacht = model.gecachteIliasAbgaben(fuer: fach, gruppeId: ausgewaehlteGruppe?.refId) {
-            self.abgabeDaten = gecacht
-            if ausgewaehlteGruppe == nil {
-                self.ausgewaehlteGruppe = gecacht.selectedGroup
-            }
-        }
-
-        // 2. Prüfen, ob Revalidierung nötig ist
-        if abgabeDaten == nil {
-            // Noch nie abgefragt: initialer Abruf mit Spinner
-            Task { await ladeUebersicht(refresh: false) }
-        } else if model.istIliasAbgabeCacheStale(fuer: fach) {
-            // Cache veraltet: stiller Hintergrund-Refresh ohne UI-Blockade!
-            Task { await ladeUebersichtImHintergrund() }
-        }
-    }
-
-    private func ladeUebersichtImHintergrund() async {
-        guard !istAmHintergrundLaden && !istAmLaden && !uploadLaeuft else { return }
-        istAmHintergrundLaden = true
-        let gid = ausgewaehlteGruppe?.refId
-        let res = await model.ladeIliasAbgaben(fuer: fach, gruppeId: gid, refresh: false)
-        await MainActor.run {
-            if let res {
-                self.abgabeDaten = res
-                if let target = res.groups.first(where: { $0.refId == (gid ?? res.selectedGroup?.refId) }) {
-                    self.ausgewaehlteGruppe = target
-                } else if self.ausgewaehlteGruppe == nil {
-                    self.ausgewaehlteGruppe = res.selectedGroup
-                }
-            }
-            self.istAmHintergrundLaden = false
+    /// Zeigt, was ohne Netzabfrage dasteht – mehr nicht.
+    ///
+    /// Das Aufrufen des Tabs ist eine Absicht, kein Arbeitsauftrag. Wer hier
+    /// nachlädt, startet bei jedem Hinein- und Herauswechseln einen
+    /// Playwright-Scrape von ILIAS: mehrere Sekunden bis Zehntelsekunden, ohne
+    /// dass jemand danach gefragt hat, und beim zweiten Klick ein zweiter
+    /// Browser parallel zum ersten. Der Scan ist teuer, also gehört er an den
+    /// Knopf „Neu von ILIAS laden“ und an den Sync, der ihn ohnehin schon
+    /// mitschreibt.
+    ///
+    /// Der Cache-Read bleibt trotzdem: Er kostet unter einer Millisekunde und
+    /// zeigt, was der letzte Sync gebracht hat – auch ohne Klick. Liegt nichts
+    /// da, sagt `startPruefungHinweis` das dem Nutzer und verweist auf den
+    /// Knopf, statt still zu warten.
+    private func zeigeCache() {
+        guard let gecacht = model.gecachteIliasAbgaben(fuer: fach, gruppeId: ausgewaehlteGruppe?.refId)
+        else { return }
+        self.abgabeDaten = gecacht
+        if ausgewaehlteGruppe == nil {
+            self.ausgewaehlteGruppe = gecacht.selectedGroup
         }
     }
 

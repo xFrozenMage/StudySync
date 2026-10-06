@@ -41,16 +41,9 @@ struct FachHinzufuegenView: View {
 
     private var quellen: [QuellenEintrag] { model.quellen }
 
-/// Wie hoch der Dialog auf diesem Bildschirm werden darf.
-    ///
-    /// Feste 620 pt passen auf einen großen Bildschirm und schneiden auf einem
-    /// kleinen ab; der sichtbare Bereich minus etwas Luft ist in beiden Fällen
-    /// richtig. Der Boden ist die Untergrenze, unter der das Formular selbst
-    /// unbrauchbar wird.
-    private var hoeheImFenster: CGFloat {
-        let sichtbar = NSScreen.main?.visibleFrame.height ?? 900
-        return max(470, sichtbar - 140)
-    }
+/// Wie hoch der Dialog auf diesem Bildschirm werden darf. Steht in
+    /// `QuellenDialog`, weil „Quelle hinzufügen“ dieselbe Rechnung braucht.
+    private var hoeheImFenster: CGFloat { QuellenDialog.hoeheImFenster }
 
     private var quelle: QuellenEintrag? {
         quellen.first { $0.quelle == gewaehlteQuelle } ?? quellen.first
@@ -120,7 +113,7 @@ struct FachHinzufuegenView: View {
         .padding(20)
         // Höhe passt sich dem Inhalt an, aber nur bis zur Bildschirmhöhe –
         // sonst würde der Dialog auf einem kleinen Bildschirm unten abgeschnitten.
-        .frame(width: 540, height: min(750, hoeheImFenster))
+        .frame(width: 540, height: hoeheImFenster)
         .background {
             DVerlauf()
         }
@@ -190,22 +183,12 @@ struct FachHinzufuegenView: View {
         }
     }
 
-    /// Quellen als umbrechende Chips. Passt sich der Zahl der Quellen an –
-    /// vier Quellen ergeben heute fast genau das bisherige Zwei-Zeilen-Layout.
-    /// Fester Höhenrahmen für den Formularteil.
-    ///
-    /// Der Rahmen ist Absicht, nicht Bequemlichkeit: ILIAS zeigt ein
-    /// Kurs-Dropdown, die anderen Quellen ein Link-Feld. Ohne festen Rahmen
-    /// wäre der Bereich unterschiedlich hoch und der ganze Dialog spränge beim
-    /// Wechsel der Quelle-Chips.
-    private static let formularHoehe: CGFloat = 232
-
     @ViewBuilder
     private var formular: some View {
         if let quelle {
             if quelle.hatKursliste {
                 KursAuswahl(kurse: kurse, auswahl: $gewaehlterKurs,
-                           suche: $kursSuche, hoehe: Self.formularHoehe)
+                           suche: $kursSuche, hoehe: QuellenDialog.formularHoehe)
             } else {
                 VStack(alignment: .leading, spacing: 11) {
                     ForEach(quelle.formularFelder) { feld in
@@ -215,10 +198,10 @@ struct FachHinzufuegenView: View {
                     }
                     QuellenHinweis(quelle: quelle)
                 }
-                .frame(height: Self.formularHoehe, alignment: .top)
+                .frame(height: QuellenDialog.formularHoehe, alignment: .top)
             }
         } else {
-            Color.clear.frame(height: Self.formularHoehe)
+            Color.clear.frame(height: QuellenDialog.formularHoehe)
         }
     }
 

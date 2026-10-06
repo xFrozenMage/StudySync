@@ -990,6 +990,35 @@ struct QuelleHinzufuegenSheet: View {
         model.quellen.first { $0.quelle == gewaehlteQuelle }
     }
 
+    /// Die Quellen, die an diesem Fach schon hängen. Für ILIAS sperrt das den
+    /// Chip – siehe `QuellenChipAuswahl.gesperrt`.
+    private var belegteQuellen: Set<String> {
+        Set(fach.bindungen.map(\.quelle))
+    }
+
+    /// Die erste Quelle, die sich hier überhaupt wählen lässt.
+    ///
+    /// Wichtig, weil `quellen.first` hier fast immer ILIAS ist: Dann zeigte das
+    /// Formular die ILIAS-Kursliste, während ihr Chip grau und nicht klickbar
+    /// war – man kam nicht heraus, außer ILIAS doch anzuklicken.
+    private var ersteFreiQuelle: String {
+        let frei = model.quellen.first {
+            !QuellenChipAuswahl.gesperrt($0.quelle, belegteQuellen: belegteQuellen)
+        }
+        return (frei ?? model.quellen.first)?.quelle ?? ""
+    }
+
+    /// Springt auf die erste wählbare Quelle, falls die aktuelle Auswahl nicht
+    /// mehr geht. Läuft beim Erscheinen und beim Nachladen der Quellen, weil
+    /// die Liste aus dem Backend kommt und beim ersten Aufbau noch leer ist.
+    private func waehleErsteFrei() {
+        let bekannt = model.quellen.contains(where: { $0.quelle == gewaehlteQuelle })
+        let gesperrt = QuellenChipAuswahl.gesperrt(gewaehlteQuelle, belegteQuellen: belegteQuellen)
+        if gewaehlteQuelle.isEmpty || !bekannt || gesperrt {
+            gewaehlteQuelle = ersteFreiQuelle
+        }
+    }
+
     /// Nur die Felder, die diese Quelle zum *Adressieren* braucht. Name und
     /// Kursliste sind nicht dabei: der Name steht am Fach, der Kurs wählt
     /// sich über die Trefferliste.
@@ -1069,7 +1098,7 @@ struct QuelleHinzufuegenSheet: View {
             }
 
             QuellenChipAuswahl(quellen: model.quellen, auswahl: $gewaehlteQuelle,
-                               belegteQuellen: Set(fach.bindungen.map(\.quelle)))
+                               belegteQuellen: belegteQuellen)
 
             // Ganz oben, direkt über den Eingabefeldern – dieselbe Stelle wie
             // im Anlegen-Dialog. Die Anmeldung ist die Voraussetzung für alles
@@ -1087,7 +1116,7 @@ struct QuelleHinzufuegenSheet: View {
                     if let quelle {
                         if quelle.hatKursliste {
                             KursAuswahl(kurse: sortedKurse, auswahl: $gewaehlterKurs,
-                                       suche: $kursSuche, hoehe: 210)
+                                       suche: $kursSuche, hoehe: QuellenDialog.formularHoehe)
                         } else if !bindungsFelder.isEmpty {
                             VStack(alignment: .leading, spacing: 11) {
                                 ForEach(bindungsFelder) { feld in
@@ -1097,7 +1126,8 @@ struct QuelleHinzufuegenSheet: View {
                                 }
                                 QuellenHinweis(quelle: quelle)
                             }
-                            .frame(height: 210, alignment: .top)
+                            .frame(height: QuellenDialog.formularHoehe,
+                                   alignment: .top)
                         }
                     }
                 }
@@ -1150,7 +1180,12 @@ struct QuelleHinzufuegenSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 520)
+        // Feste Breite, Höhe aus dem Bildschirm. Ohne die Höhenangabe wuchs
+        // das Sheet nur so weit, wie der Inhalt es gerade brauchte: Das sah
+        // aus, als würde der Formularteil fehlen, und die Knöpfe klebten direkt
+        // unter dem letzten Feld. `hoeheImFenster` ist dieselbe Rechnung wie im
+        // Anlegen-Dialog – siehe `QuellenDialog`.
+        .frame(width: 520, height: QuellenDialog.hoeheImFenster)
         // Dieselben drei Vorgaben wie im Anlegen-Dialog. Ohne sie malt das
         // System seinen hellen Standardhintergrund – das Sheet kam dadurch als
         // graue, fremde Box im dunklen Fenster zu stehen, mit neutralen Knöpfen
@@ -1164,9 +1199,13 @@ struct QuelleHinzufuegenSheet: View {
         // hier im Sheet erscheinen, nicht erst nach dem Schließen.
         .anmeldeDialog()
         .onAppear {
-            if gewaehlteQuelle.isEmpty {
-                gewaehlteQuelle = model.quellen.first?.quelle ?? ""
-            }
+            waehleErsteFrei()
+        }
+        // Die Quellenliste kommt aus dem Backend. Trifft sie nach dem ersten
+        // Aufbau ein, muss die Auswahl nachgezogen werden – sonst bleibt sie
+        // leer und das Formular zeigt gar nichts.
+        .onChange(of: model.quellen) { _, _ in
+            waehleErsteFrei()
         }
         .onChange(of: gewaehlteQuelle) { _, _ in
             // Werte gehören zur Quelle – nicht mitnehmen in die nächste.
