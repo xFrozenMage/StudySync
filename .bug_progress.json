@@ -217,7 +217,7 @@
  },
  "[44]": {
   "title": "Der Auth-Abbruch überspringt Übersichtsordner und Finalevent",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[45]": {

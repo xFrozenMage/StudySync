@@ -1353,6 +1353,19 @@ def download_all_for_course(
                 log("[!] Download erfordert Janus-Login. Bitte Zugangsdaten hinterlegen.")
                 emit("fehler", **basis, text="Anmeldung erforderlich (Janus).")
                 fehler_anzahl += 1
+                # Der Abbruch darf weder den Übersichtsordner noch das
+                # Abschluss-Event überspringen: sonst bliebe die Oberfläche
+                # ohne "fertig" hängen und der Übersichtsordner veraltete
+                # (Bug 44).
+                _rebuild_overview_folder(target_base_dir / MAIN_FOLDER, log)
+                log(f"[+] Fertig! Insgesamt {len(downloaded_files)} Dateien synchronisiert "
+                    f"({neu} neu heruntergeladen, {vorhanden} bereits vorhanden).")
+                emit("fertig",
+                     gesamt=len(downloaded_files),
+                     neu=neu,
+                     vorhanden=vorhanden,
+                     fehler=fehler_anzahl,
+                     ordner=str(letzter_pfad.parent) if letzter_pfad else str(target_base_dir / MAIN_FOLDER))
                 raise
             except Exception as e:
                 log(f"    [!] Fehler beim Download von {f.filename}: {e}")
