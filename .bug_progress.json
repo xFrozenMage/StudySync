@@ -137,7 +137,7 @@
  },
  "[28]": {
   "title": "daphne login endet mit EOFError-Traceback statt mit dem beworbenen Prompt",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[29]": {

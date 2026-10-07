@@ -3201,11 +3201,23 @@ def cmd_daphne(args):
         import getpass
         # Die Quelle ist Daphne – ohne "daphne" würde die Zugangsdatei nach
         # ILIAS-Credentials durchsucht und der Aufruf ins Leere laufen.
-        creds = get_stdin_credentials("daphne")
-        user, passwort = creds
+        # Nur bei Pipe-/Redirect-stdin einen Credential-Block erwarten; im
+        # Terminal läuft get_stdin_credentials sonst in einen EOF-Wartezustand.
+        if not sys.stdin.isatty():
+            creds = get_stdin_credentials("daphne")
+            user, passwort = creds
+        else:
+            user, passwort = "", ""
         if not user or not passwort:
-            user = input("Uni-Account (Benutzername): ").strip()
-            passwort = getpass.getpass("Passwort: ").strip()
+            try:
+                user = input("Uni-Account (Benutzername): ").strip()
+                passwort = getpass.getpass("Passwort: ").strip()
+            except EOFError:
+                # Kein Terminal-Prompt möglich (z. B. leere Pipe): einen
+                # geordneten Fehler statt eines Tracebacks melden.
+                print("[fehler] Keine Zugangsdaten für DaphneTF (weder stdin "
+                      "noch Prompt möglich).", file=sys.stderr)
+                sys.exit(1)
         sess = daphne.DaphneSession()
         ok = sess.login(user, passwort)
         if ok:
