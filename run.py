@@ -533,7 +533,13 @@ def download_course(page, course: dict, cfg: dict):
 
 
 def sanitize(name: str) -> str:
-    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "kurs"
+    # Nur Sonderzeichen ersetzen reicht nicht: Aus ".." würde ein Pfad, der
+    # den Zielordner verlässt (Directory-Traversal). Alles, was nach dem
+    # Filtern nur noch Punkte ist, wird zum neutralen Ordnernamen.
+    s = re.sub(r'[\\/:*?"<>|]', "_", name).strip()
+    if not s or set(s) == {"."}:
+        return "kurs"
+    return s
 
 
 TYPE_RE = re.compile(r"goto\.php/(\w+)/?(\d+)")

@@ -51,7 +51,7 @@
  },
  "[11]": {
   "title": "sanitize lässt . und .. durch den Ordner-Namen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[12]": {
