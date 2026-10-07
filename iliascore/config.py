@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from copy import deepcopy
 from pathlib import Path
 
@@ -78,21 +79,35 @@ def load_config() -> dict:
     verschluckter Lesefehler hätte deshalb eine leere Liste zurück über die
     echte config.json geschrieben – alle Fächer weg, weil einmal parallel
     gelesen wurde. Lieber ein Fehler, der gar nichts anfasst.
+
+    Lesen, Migrieren und – falls nötig – Speichern passieren unter EINER
+    Sperre: Migrations-Writes dürfen nicht aus dem kritischen Bereich
+    herausfallen (Bug 41), sonst schriebe ein zweiter Prozess dazwischen.
+    `config_sperre` ist dafür reentrant (gleicher Thread, tiefer-geschachtelt).
     """
     with config_sperre():
         roh = CONFIG_FILE.read_text() if CONFIG_FILE.exists() else None
-    if roh is None:
-        return migrate({})
-    try:
-        cfg = json.loads(roh)
-    except json.JSONDecodeError as exc:
-        raise ConfigUnlesbarFehler(str(exc)) from exc
-    return migrate(cfg)
+        if roh is None:
+            return migrate({})
+        try:
+            cfg = json.loads(roh)
+        except json.JSONDecodeError as exc:
+            raise ConfigUnlesbarFehler(str(exc)) from exc
+        return migrate(cfg)
+
+
+#: Reentranz-Tiefe je Thread + gehaltener fd: `load_config` ruft `migrate`
+#: auf, das intern `save_config` – also `config_sperre` – nachzieht. Ein
+#: neuer flock auf derselben Lock-Datei würde im selben Prozess blockieren
+#: (flock ist pro open-file-description), deshalb darf die Verschachtelung
+#: im selben Thread nur die Tiefe erhöhen statt neu zu sperren.
+_config_sperren_tiefe = threading.local()
 
 
 @contextlib.contextmanager
 def config_sperre():
-    """Exklusiver Dateisperr auf config.json für Lesen *und* Schreiben.
+    """Exklusiver Dateisperr auf config.json für Lesen *und* Schreiben –
+    reentrant pro Thread.
 
     App, Automatik und Handeingabe im Terminal greifen gleichzeitig zu. Ohne
     Sperre kann zwischen „gelesen" und „gespeichert" ein zweiter Prozess
@@ -101,14 +116,35 @@ def config_sperre():
     weil `os.replace` das Inode tauscht und ein Lock auf der Datei selbst
     dann ins Leere halten würde (siehe `versions._datei_sperre`).
     """
-    lock = CONFIG_FILE.with_name(CONFIG_FILE.name + ".lock")
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    if getattr(_config_sperren_tiefe, "fd", None) is not None:
+        # Derselbe Thread ist bereits in config_sperre (z. B. load_config →
+        # migrate → save_config): nur die Tiefe erhöhen, kein neuer flock.
+        _config_sperren_tiefe.tiefe += 1
         try:
             yield
         finally:
+            _config_sperren_tiefe.tiefe -= 1
+        return
+
+    lock = CONFIG_FILE.with_name(CONFIG_FILE.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock, "a+", encoding="utf-8")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    except Exception:
+        fh.close()
+        raise
+    _config_sperren_tiefe.fd = fh.fileno()
+    _config_sperren_tiefe.tiefe = 1
+    try:
+        yield
+    finally:
+        _config_sperren_tiefe.tiefe -= 1
+        del _config_sperren_tiefe.fd
+        try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
 
 
 def atomic_write_text(path, data: str) -> None:
