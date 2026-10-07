@@ -187,7 +187,7 @@
  },
  "[38]": {
   "title": "Nach Normalisierung leerer Suchbegriff trifft jede Datei",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[39]": {

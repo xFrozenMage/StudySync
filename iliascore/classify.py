@@ -18,7 +18,10 @@ def normalize(text: str) -> str:
 def matches_any(text: str, words: list[str]) -> bool:
     norm = normalize(text)
     for w in words or []:
-        if normalize(w).strip() in norm:
+        suche = normalize(w).strip()
+        # Leere Suche (z. B. "---" normalisiert zu "") darf nicht alles
+        # treffen – "" in norm ist in Python immer True (Bug 38).
+        if suche and suche in norm:
             return True
     return False
 
