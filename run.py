@@ -1207,11 +1207,13 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         # Event endet er spätestens nach dem nächsten Chunk.
         stopp = threading.Event()
 
-        def worker(e=e, name=name, dest=dest, pruefe_version=pruefe_version, stopp=stopp):
-            # e/name/dest/pruefe_version/stopp als Default-Argumente binden: Der
+        def worker(e=e, name=name, dest=dest, pruefe_version=pruefe_version,
+                   stopp=stopp, q=q):
+            # e/name/dest/pruefe_version/stopp/q als Default-Argumente binden: Der
             # Thread läuft nach dem Timeout evtl. im Hintergrund weiter und darf
             # dann nicht die Werte der NÄCHSTEN Schleifeniteration sehen
-            # (Closure-Capture-Race).
+            # (Closure-Capture-Race) – sonst landet sein Ergebnis in der Queue
+            # der nächsten Datei.
             try:
                 file_url = resolve_folder_url(e["href"])
                 r = download_one(opener, file_url, name, dest, pruefe_version, stopp)

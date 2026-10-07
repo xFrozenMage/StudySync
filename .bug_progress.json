@@ -11,7 +11,7 @@
  },
  "[3]": {
   "title": "Timeout-Thread schreibt in die Queue der nächsten Datei (Closure-Race auf q)",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[4]": {
