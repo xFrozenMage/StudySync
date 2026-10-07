@@ -597,8 +597,8 @@ def submit_assignment(
     timestamp_str = time.strftime("%Y%m%d_%H%M%S")
     screenshot_path = receipt_dir / f"quittung_abgabe_{target_ass.week or 'blatt'}_{timestamp_str}.png"
 
-    # Fall 1: Abgabefrist ist abgelaufen oder kein File-Input vorhanden
-    if not file_input or not target_ass.is_open:
+    # Fall 1: Abgabefrist ist abgelaufen
+    if not target_ass.is_open:
         log("[i] Abgabefrist ist abgelaufen oder aktuell geschlossen (Semesterpause).")
         _sichere_quittung(page, screenshot_path, "Status-Screenshot gesichert")
 
@@ -612,7 +612,16 @@ def submit_assignment(
         else:
             raise AbgabeGeschlossenFehler(f"Abgabe für {target_ass.title} nicht möglich: Frist ist abgelaufen.")
 
-    # Fall 2: File-Input vorhanden (aktives Semester)
+    # Fall 2: Kein Datei-Input vorhanden – das ist KEIN „Frist abgelaufen",
+    # sondern eine strukturelle Unstimmigkeit der Seite. Früher wurde beides
+    # in einer Bedingung geprüft und ein fehlendes Upload-Feld fälschlich als
+    # abgelaufene Frist gemeldet (Bug 53).
+    if not file_input:
+        _sichere_quittung(page, screenshot_path, "Status-Screenshot gesichert")
+        raise AbgabeFehler(
+            f"Kein Upload-Feld für '{target_ass.title}' auf der ILIAS-Seite gefunden.")
+
+    # Fall 3: File-Input vorhanden (aktives Semester)
     log(f"[*] Datei bereitstellen: {file_path.name}...")
     file_input.set_input_files(str(file_path))
 

@@ -262,7 +262,7 @@
  },
  "[53]": {
   "title": "Fehlender Datei-Input wird als „Frist abgelaufen\" gemeldet",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[54]": {
