@@ -3159,6 +3159,11 @@ def cmd_sortieren(args):
         if not args.ausfuehren:
             print("  (nur Plan - zum Verschieben: run.py sortieren [--fach NAME] --ausfuehren)")
             continue
+        # Besitzstand-Änderungen sammeln und am Ende in EINEM Schreibvorgang
+        # festhalten: jede Einzel-Operation würde die komplette JSON-Datei
+        # inklusive fsync neu serialisieren (vgl. versions.batch_update).
+        zu_setzen: dict[str, str] = {}
+        zu_loeschen: list[str] = []
         for src, dst in plan:
             status = org.move_file(src, dst)
             if status == "ok":
@@ -3166,7 +3171,9 @@ def cmd_sortieren(args):
                 # jetzt gehört sie zum Sorter-Ordner und wird als StudySync-
                 # Eigentum festgehalten (sonst bliebe sie beim Entfernen des
                 # Faches als vermeintliche Nutzerdatei liegen).
-                versions.registriere_bestand(dst)
+                wert = versions.bestand_hash(dst)
+                if wert is not None:
+                    zu_setzen[versions.hash_schluessel(dst)] = wert
                 print(f"  [ok] {src.name} -> {dst.relative_to(cdir).as_posix()}")
                 moved_total += 1
             elif status == "skip":
@@ -3180,7 +3187,9 @@ def cmd_sortieren(args):
             # gelöscht werden, sonst stünde die noch vorhandene Datei plötz-
             # lich als reine Nutzerdatei da.
             if status in ("ok", "skip"):
-                versions.holen().loesche(versions.hash_schluessel(src))
+                zu_loeschen.append(versions.hash_schluessel(src))
+        if zu_setzen or zu_loeschen:
+            versions.holen().batch_update(zu_setzen, zu_loeschen)
 
     print(f"\nFertig. {moved_total} Datei(en) verschoben.")
 

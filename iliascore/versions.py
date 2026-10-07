@@ -120,6 +120,20 @@ class DateiHashCache:
             self._schreibe()
             return True
 
+    def batch_update(self, zu_setzen: dict[str, str], zu_loeschen: list[str]) -> None:
+        """Viele Einträge in EINEM Schreibvorgang setzen/entfernen.
+
+        sortieren ruft je Datei sonst registriere_bestand (Schreiben) und
+        loesche (Schreiben) auf – jeder Aufruf serialisiert die komplette
+        JSON-Datei inklusive fsync. Gebündelt bleibt es bei einem Vorgang.
+        """
+        with self._lock:
+            for k, v in zu_setzen.items():
+                self._merk(k, v)
+            for k in zu_loeschen:
+                self._merk(k, None)
+            self._schreibe()
+
     def loesche_unter(self, praefix: str) -> int:
         """Entfernt alle Einträge, deren Schlüssel mit `praefix` beginnt.
 
@@ -340,6 +354,20 @@ def _tausche_praefix(ziel: str, alt_varianten: list[str], neu_varianten: list[st
     return ziel
 
 
+def bestand_hash(pfad: Path | str) -> str | None:
+    """Der Besitzstands-Wert einer Datei: Symlink-Marke oder SHA-256.
+
+    Gemeinsamer Kern von `registriere_bestand`: sortieren sammelt die Werte
+    für alle Dateien und schreibt sie in EINEM Vorgang (batch_update), statt
+    je Datei die komplette JSON-Datei neu zu serialisieren.
+    """
+    pfad = Path(pfad)
+    try:
+        return (SYMLINK_MARKE + os.readlink(pfad)) if pfad.is_symlink() else datei_sha256(pfad)
+    except OSError:
+        return None
+
+
 def registriere_bestand(pfad: Path | str, cache=None) -> None:
     """Trägt eine von uns erzeugte Bestandsdatei in den Besitzstand ein.
 
@@ -347,9 +375,8 @@ def registriere_bestand(pfad: Path | str, cache=None) -> None:
     Rück-Import wäre ein Zyklus. Die Logik dahinter ist dieselbe.
     """
     pfad = Path(pfad)
-    try:
-        wert = (SYMLINK_MARKE + os.readlink(pfad)) if pfad.is_symlink() else datei_sha256(pfad)
-    except OSError:
+    wert = bestand_hash(pfad)
+    if wert is None:
         return
     cache = cache if cache is not None else holen()
     schluessel = hash_schluessel(pfad)

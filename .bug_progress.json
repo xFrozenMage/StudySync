@@ -147,7 +147,7 @@
  },
  "[30]": {
   "title": "sortieren schreibt den Hash-Cache zweimal pro Datei komplett neu",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[31]": {
