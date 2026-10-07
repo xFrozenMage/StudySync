@@ -277,7 +277,7 @@
  },
  "[56]": {
   "title": "Zielgruppe wird per Teilstreng gesucht und bei Fehlschlag still auf Kurs-Ebene zurückgefallen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[57]": {

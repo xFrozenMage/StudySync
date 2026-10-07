@@ -448,13 +448,19 @@ def inspect_course_abgaben(page, course_ref_id: int, target_group_id_or_name: in
     selected_group: IliasGroup | None = None
     if target_group_id_or_name and all_groups:
         target_str = str(target_group_id_or_name).strip().lower()
-        for g in all_groups:
-            if target_str.isdigit() and g.ref_id == int(target_str):
-                selected_group = g
-                break
-            if target_str in g.title.lower():
-                selected_group = g
-                break
+        # Erst exakter Treffer (ID oder voller Titel), dann als Ausweichung
+        # die Teilstring-Suche. Ein Teilstreng wie "3" darf nicht eine Gruppe
+        # "Übungsgruppe 13" erwischen, nur weil "3" darin vorkommt (Bug 56).
+        exact = next(
+            (g for g in all_groups
+             if (target_str.isdigit() and g.ref_id == int(target_str))
+             or g.title.lower() == target_str),
+            None)
+        selected_group = exact or next(
+            (g for g in all_groups if target_str in g.title.lower()), None)
+        if not selected_group:
+            raise GruppeNichtGefundenFehler(
+                f"Gruppe '{target_group_id_or_name}' wurde nicht gefunden.")
     elif all_groups:
         selected_group = all_groups[0]
 
