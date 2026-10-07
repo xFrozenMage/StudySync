@@ -172,7 +172,7 @@
  },
  "[35]": {
   "title": "Größen-Regex ohne Wortgrenze zerschneidet Dateinamen und erzeugt Namenskollisionen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[36]": {

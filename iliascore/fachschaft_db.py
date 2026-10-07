@@ -1144,9 +1144,12 @@ def get_submission_detail(submission_id: int, session: FachschaftDBSession | Non
             continue
         seen_ids.add(fid)
 
-        # Dateiname und Größe trennen (z. B. "ExamFall22.pdf 343.5 KB" oder mehrzeilig)
+        # Dateiname und Größe trennen (z. B. "ExamFall22.pdf 343.5 KB" oder mehrzeilig).
+        # Mit Wortbegrenzung vor der Zahl UND Anker am Textende, damit "3B" in
+        # "Tutorium 3B.pdf" nicht als Größe mißdeutet wird (Bug 35) und der
+        # Dateiname nicht vorzeitig abgeschnitten wird.
         size_str = ""
-        size_m = re.search(r"(\d+(?:\.\d+)?\s*(?:Bytes|KB|MB|GB|B))\b", raw_text, re.IGNORECASE)
+        size_m = re.search(r"(?<=\s)(\d+(?:\.\d+)?\s*(?:Bytes|KB|MB|GB|B))\s*$", raw_text, re.IGNORECASE)
         if size_m:
             size_str = size_m.group(1).strip()
             fname_part = raw_text[:size_m.start()].strip()
