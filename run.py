@@ -3951,6 +3951,8 @@ def main():
                        help="Zugangsdaten via stdin für die Endungs-Ermittlung")
     p_fqh.add_argument("--no-browser", action="store_true",
                        help="Bei der Ermittlung kein sichtbares Browserfenster öffnen")
+    p_fqh.add_argument("--abgabe", action="store_true",
+                       help="Diese Quelle als Abgabe-Ort festlegen")
 
     p_fqw = fsub.add_parser("quelle-weg", help="Quelle von einem Fach entfernen")
     p_fqw.add_argument("--id", type=int, help="Fach per ID")
