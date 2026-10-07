@@ -20,13 +20,17 @@ Cache-Datei wird atomar geschrieben (Temp + os.replace).
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
 import shutil
 import threading
 from pathlib import Path
+
+try:  # Windows hat kein fcntl; dort fällt die Dateisperre auf einen No-Op zurück.
+    import fcntl
+except ImportError:  # pragma: no cover - nur auf Plattformen ohne fcntl
+    fcntl = None
 
 _CACHE: "DateiHashCache | None" = None
 _CACHE_LOCK = threading.Lock()
@@ -45,6 +49,9 @@ def _datei_sperre(pfad: Path):
     Lockdatei statt der Cache-Datei selbst: die wird per `os.replace` atomisch
     getauscht und ein Lock auf dem alten Inode würde ins Leere halten.
     """
+    if fcntl is None:
+        yield
+        return
     lock = pfad.with_name(pfad.name + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     with open(lock, "a+", encoding="utf-8") as fh:

@@ -232,7 +232,7 @@
  },
  "[47]": {
   "title": "versions.py importiert fcntl bedingungslos",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[48]": {
