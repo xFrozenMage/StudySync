@@ -496,7 +496,12 @@ def inspect_course_abgaben(page, course_ref_id: int, target_group_id_or_name: in
         exercise_title=exercise_title,
         assignments=assignments,
     )
-    save_cached_abgabe_info(info)
+    # Nur echte Funde kommen in den Cache: Ein fehlgeschlagener Scan (0
+    # Einheiten, weil etwas schiefging) würde sonst via adaptiver TTL bis zu
+    # 7 Tage als „gültig leer" gelesen und der nächste Sync schenkte sich die
+    # Wiederholung (Bug 55).
+    if assignments:
+        save_cached_abgabe_info(info)
     return info
 
 

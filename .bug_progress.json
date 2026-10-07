@@ -272,7 +272,7 @@
  },
  "[55]": {
   "title": "Leerer Scan überschreibt den Cache und sperrt ihn dann 7 Tage",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[56]": {

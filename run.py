@@ -1477,7 +1477,11 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict,
                     course_ref_id=kurs_id,
                     target_group_id_or_name=gruppe,
                 )
-                ilias_abgabe.save_cached_abgabe_info(info)
+                # Nur echte Funde speichern – ein leerer Scan darf den Cache
+                # nicht 7 Tage lang sperren (Bug 55; inspect selbst macht das
+                # schon, dieser zweite Aufruf hier ist bloß Bestandssicherung).
+                if info.assignments:
+                    ilias_abgabe.save_cached_abgabe_info(info)
                 einheiten_txt = f"{len(info.assignments)} Einheit(en)" if info.assignments else "keine Einheiten"
                 print(f"[i] Abgabe-Cache für {course['name']} im Hintergrund aktualisiert ({einheiten_txt}).")
             else:
