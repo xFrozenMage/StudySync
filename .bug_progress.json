@@ -302,7 +302,7 @@
  },
  "[61]": {
   "title": "Wochennummer aus der gesamten Zeilenbereinigung statt aus dem Titel",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[62]": {

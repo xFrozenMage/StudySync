@@ -331,9 +331,6 @@ def parse_exercise_assignments_page(html_or_page) -> list[IliasAssignment]:
         if ass_m:
             ass_id = int(ass_m.group(1))
 
-        # Nach Wochen- / Blattmuster suchen
-        week = extract_week_number(clean_row)
-
         # Titel aus Link oder erstem Tabellenfeld
         title_m = re.search(r'<a[^>]+href=["\']([^"\']*cmdClass=ilExAssignmentGUI[^"\']*|[^"\']*cmd=showOverview[^"\']*|[^"\']*ass_id=\d+[^"\']*)["\'][^>]*>(.*?)</a>', row, re.IGNORECASE | re.DOTALL)
         if title_m:
@@ -347,6 +344,10 @@ def parse_exercise_assignments_page(html_or_page) -> list[IliasAssignment]:
         if not title or title.lower() in ("aktionen", "actions", "status", "titel", "title", "bearbeiten", "auswählen"):
             continue
 
+        # Wochen- / Blattmuster NUR im Titel suchen. Die ganze Zeile enthielt
+        # Datumsangaben wie „Abgabe 15.05.“ – das lieferte fälschlich Woche 15,
+        # weil der Titel nicht von der übrigen Zeile getrennt war (Bug 61).
+        week = extract_week_number(title)
         if week is None:
             w_fallback = re.search(r"\b(\d{1,2})\b", title)
             if w_fallback:
