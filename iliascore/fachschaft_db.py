@@ -32,6 +32,7 @@ from html import unescape
 from pathlib import Path
 from typing import Any, Callable
 
+from . import downloadlimit
 from . import tls
 from . import versions
 from .tls import _wartezeit
@@ -542,6 +543,10 @@ class FachschaftDBSession:
         # Dateiinhalt empfangen und streamen
         total_len = resp.headers.get("Content-Length")
         total_bytes = int(total_len) if total_len and total_len.isdigit() else None
+        # Download-Grenze (Bug 34): schon die angekündigte Größe bricht den
+        # Download ab, statt Minuten an Bytes zu saugen.
+        if downloadlimit.ist_zu_gross(total_bytes):
+            raise downloadlimit.ZuGrossError(total_bytes)
         received = 0
 
         # Sicherheitsprüfung: Wenn der Content-Type text/html ist und die Datei klein ist,
@@ -583,6 +588,10 @@ class FachschaftDBSession:
                         break
                     fh.write(chunk)
                     received += len(chunk)
+                    # Chunked-Transfer ohne Content-Length: auch während des
+                    # Lesens an der Grenze abbrechen (Bug 34).
+                    if downloadlimit.ist_zu_gross(received):
+                        raise downloadlimit.ZuGrossError(received)
                     if progress_cb:
                         progress_cb(received, total_bytes)
             part_path.replace(dest_path)

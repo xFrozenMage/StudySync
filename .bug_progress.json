@@ -167,7 +167,7 @@
  },
  "[34]": {
   "title": "download_file kennt die Download-Grenze nicht",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[35]": {
