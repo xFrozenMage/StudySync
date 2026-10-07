@@ -1855,8 +1855,16 @@ final class AppModel: ObservableObject {
             // Netz-Check: Den teuren Python-Sync nur bei erreichbarem Host starten.
             guard await self.netzErreichbarFuer(kandidat.fach) else {
                 Benachrichtigung.logg("Auto-Sync übersprungen (Host nicht erreichbar): \(kandidat.fach.name)")
+                // Bug 79: selbst bei frühem Abbruch muss der Auto-State aktualisiert
+                // werden (neue Termine können sonst nie wieder angestupst werden).
+                self.leseAutoState()
+                self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date())
+                self.schreibeAutoState()
                 return
             }
+            // Bug 79: Auto-Lock setzen, bevor der teure Netz-/CLI-Teil läuft –
+            // sonst ist autoLaeuft noch false, wenn ein zweiter Timer-Tick
+            // parallel startet und zwei Syncs gleichzeitig ablaufen.
             self.autoLaeuft = true
             self.syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
                 guard let self else { return }
