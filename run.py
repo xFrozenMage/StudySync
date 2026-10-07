@@ -49,6 +49,20 @@ SESSION_FILE = HERE / "session.json"
 CONFIG_FILE = HERE / "config.json"
 
 
+def _schreibe_session(context) -> None:
+    """Session-Cookies speichern – mit 0600-Rechten.
+
+    Playwright legt die Datei mit den umask-Standardrechten (0644) an; die
+    Cookies sind damit für jeden lokalen Benutzer lesbar. Sie sind ein
+    Anmelde-Ersatz und gehören nur dem Nutzer.
+    """
+    context.storage_state(path=str(SESSION_FILE))
+    try:
+        os.chmod(SESSION_FILE, 0o600)
+    except OSError:
+        pass
+
+
 class _AsyncioRuemaus(logging.Filter):
     """Schluckt die Abbruch-Spuren von Playwright.
 
@@ -265,7 +279,7 @@ def try_auto_login(pw):
         except PlaywrightTimeoutError:
             pass
         if is_logged_in(page) and not still_on_login_screen(page):
-            context.storage_state(path=str(SESSION_FILE))
+            _schreibe_session(context)
             print("[ok] Auto-Login erfolgreich, Session gespeichert.")
             return browser, context, page
         print("[i] Auto-Login fehlgeschlagen (falsche Zugangsdaten / 2FA?) – manueller Login nötig.")
@@ -362,7 +376,7 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
             pass
         raise TimeoutError("Login nicht erkannt oder abgebrochen (keine gültige Session).")
     print("[ok] Login erkannt, speichere Session ...")
-    context.storage_state(path=str(SESSION_FILE))
+    _schreibe_session(context)
     print(f"[ok] Session gespeichert: {SESSION_FILE}")
     return browser, context, page
 

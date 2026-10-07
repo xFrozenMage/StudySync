@@ -41,7 +41,7 @@
  },
  "[9]": {
   "title": "session.json liegt gruppen- und weltlesbar auf der Platte",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[10]": {
