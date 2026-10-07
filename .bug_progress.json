@@ -342,7 +342,7 @@
  },
  "[69]": {
   "title": "Login-Seiten-Antworten werden unbegrenzt gelesen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[70]": {
@@ -614,5 +614,12 @@
   "title": "Indizes aus dem Kleinschreiben-String werden auf den Originaltext angewendet",
   "status": "PENDING",
   "modified_tests": []
- }
+ },
+ "modified_tests": [
+  {
+   "bug": "[69]",
+   "datei": "tests/test_daphne.py",
+   "aenderung": "read.return_value -> read.side_effect=[html, b\"\"] in test_login_success/test_login_failure: Mocks emulieren jetzt das Chunked-Reading von downloadlimit.lies_listung (resp.read(n) mit Abbruch bei b\"\"); Assertions unverändert."
+  }
+ ]
 }

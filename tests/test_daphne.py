@@ -73,12 +73,13 @@ def test_login_success(tmp_path):
     # Mock GET /login/?next=/
     mock_get_resp = MagicMock()
     mock_get_resp.__enter__.return_value = mock_get_resp
-    mock_get_resp.read.return_value = b'<html><input type="hidden" name="csrfmiddlewaretoken" value="token123"></html>'
+    # Chunked-Read-Semantik, wie downloadlimit.lies_listung sie nutzt (Bug 69).
+    mock_get_resp.read.side_effect = [b'<html><input type="hidden" name="csrfmiddlewaretoken" value="token123"></html>', b'']
 
     # Mock POST /login/
     mock_post_resp = MagicMock()
     mock_post_resp.__enter__.return_value = mock_post_resp
-    mock_post_resp.read.return_value = b'<html><a href="/logout/">Logout</a></html>'
+    mock_post_resp.read.side_effect = [b'<html><a href="/logout/">Logout</a></html>', b'']
 
     # We also simulate cookiejar getting sessionid on POST
     def mock_open(req, timeout=None):
@@ -108,11 +109,12 @@ def test_login_failure(tmp_path):
 
     mock_get_resp = MagicMock()
     mock_get_resp.__enter__.return_value = mock_get_resp
-    mock_get_resp.read.return_value = b'<html><input type="hidden" name="csrfmiddlewaretoken" value="token123"></html>'
+    # Chunked-Read-Semantik, wie downloadlimit.lies_listung sie nutzt (Bug 69).
+    mock_get_resp.read.side_effect = [b'<html><input type="hidden" name="csrfmiddlewaretoken" value="token123"></html>', b'']
 
     mock_post_resp = MagicMock()
     mock_post_resp.__enter__.return_value = mock_post_resp
-    mock_post_resp.read.return_value = b'<html><div class="notification is-danger">Please enter a correct username and password.</div></html>'
+    mock_post_resp.read.side_effect = [b'<html><div class="notification is-danger">Please enter a correct username and password.</div></html>', b'']
 
     with patch.object(session._opener, "open", side_effect=[mock_get_resp, mock_post_resp]):
         ok = session.login("wronguser", "wrongpassword")

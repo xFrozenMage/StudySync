@@ -217,7 +217,9 @@ class DaphneSession:
             req = urllib.request.Request(LOGIN_URL, method="GET")
             req.add_header("User-Agent", "StudySync/0.1")
             with self._opener.open(req, timeout=15.0) as resp:
-                login_html = resp.read().decode("utf-8", "replace")
+                # Bug 69: begrenzt – eine riesige Login-Seite darf den Speicher
+                # nicht unbegrenzt füllen.
+                login_html = downloadlimit.lies_listung(resp).decode("utf-8", "replace")
         except Exception as e:
             print(f"[!] Daphne-Login: Login-Seite konnte nicht geladen werden ({e}).")
             return False
@@ -243,7 +245,8 @@ class DaphneSession:
 
         try:
             with self._opener.open(req_post, timeout=20.0) as resp:
-                result_html = resp.read().decode("utf-8", "replace")
+                # Ebenfalls begrenzt (Bug 69) – genau wie beim Login-GET.
+                result_html = downloadlimit.lies_listung(resp).decode("utf-8", "replace")
         except Exception as e:
             print(f"[!] Daphne-Login fehlgeschlagen ({e}).")
             return False
