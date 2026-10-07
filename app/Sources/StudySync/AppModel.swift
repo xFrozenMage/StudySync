@@ -642,12 +642,43 @@ final class AppModel: ObservableObject {
     /// werden – im Add-Dialog, im Quellen-Sheet und in den Einstellungen – und
     /// keines davon ist dieses Objekt.
     var quellenOhneAnmeldung: [QuellenEintrag] {
-        let genutzt = Set(faecher.map { $0.quelle ?? "ilias" })
+        // ALLE Bindungen zählen, nicht nur `fach.quelle`: Ein Fach kann mehrere
+        // Quellen haben, und `fach.quelle` ist dann nur der erste Eintrag. Sonst
+        // bliebe z. B. ein ILIAS-Zugang unentdeckt, wenn er als zweite Quelle
+        // gebunden ist.
+        var genutzt = Set<String>()
+        for fach in faecher {
+            for bindung in fach.bindungen {
+                genutzt.insert(bindung.quelle)
+            }
+        }
         return quellen.filter {
             $0.brauchtAnmeldung
                 && $0.fehler == nil
                 && genutzt.contains($0.quelle)
                 && !AnmeldeSpeicher.shared.hatAnmeldung($0.quelle)
+        }
+    }
+
+    /// Der erste fehlende Anmelde-Eintrag, den dieses Fach braucht – oder nil.
+    func fehlendeAnmeldung(fuer fach: Fach) -> QuellenEintrag? {
+        let kennungen = Set(fach.bindungen.map(\.quelle))
+        return quellenOhneAnmeldung.first { kennungen.contains($0.quelle) }
+    }
+
+    /// True, wenn dieses Fach ohne hinterlegte Anmeldung gar nichts laden kann:
+    /// **alle** seine Bindungen brauchen eine Anmeldung, und für keine liegt
+    /// ein Passwort vor. Nur dann lohnt sich der Auto-Sync-Versuch nicht.
+    ///
+    /// Ein Fach, das zusätzlich eine öffentliche Quelle (z. B. Website) bindet,
+    /// bleibt ausdrücklich syncbar – dort kommt ja weiterhin etwas an.
+    private func fachBrauchtFehlendeAnmeldung(_ fach: Fach) -> Bool {
+        let bindungen = fach.bindungen
+        guard !bindungen.isEmpty else { return false }
+        return bindungen.allSatisfy { bindung in
+            guard let q = quelle(fur: bindung.quelle) else { return false }
+            if !q.brauchtAnmeldung { return false }
+            return !AnmeldeSpeicher.shared.hatAnmeldung(q.quelle)
         }
     }
 
@@ -1787,6 +1818,10 @@ final class AppModel: ObservableObject {
         let jetzt = Date()
         struct Kandidat { let fach: Fach; let occ: Date }
         let kandidaten: [Kandidat] = faecher.compactMap { fach in
+            // Ohne Anmeldung kann aus diesem Fach nichts laden – dann auch
+            // keinen (fehlschlagenden) Auto-Sync anstoßen. Der Hinweis auf der
+            // Übersicht weist den Nutzer auf die fehlende Anmeldung hin.
+            if fachBrauchtFehlendeAnmeldung(fach) { return nil }
             for occ in erreichteSlots(fach) {
                 let id = String(fach.id)
                 // Verpasste Termine verfallen nicht: Der Vergleich läuft auf den
