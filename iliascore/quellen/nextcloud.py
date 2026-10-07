@@ -21,7 +21,7 @@ from .. import versions
 from ..filetypes import SUPPORTED_EXTENSIONS
 from ._support import gewaehlte_endungen, melde_uebersprungen, ueberspringgrund
 
-NEXTCLOUD_TOKEN_RE = re.compile(r"/s/([A-Za-z0-9_-]+)")
+NEXTCLOUD_TOKEN_RE = re.compile(r"/(?:index\.php/)?s/([A-Za-z0-9_-]+)")
 
 # Nur diese Endungen werden heruntergeladen (kein Video, Audio, etc.)
 KEEP_EXTENSIONS = set(SUPPORTED_EXTENSIONS)
@@ -43,7 +43,12 @@ QUELLE = {
 
 
 def is_supported(link: str) -> bool:
-    return bool(NEXTCLOUD_TOKEN_RE.search(link or ""))
+    if not link or "://" not in link:
+        return False
+    # Nur im Pfad suchen: „/s/<token>“ ist ein Pfadelement eines Share-Links
+    # und darf nicht irgendwo im Text (z. B. einer Query) auftauchen (Bug 63).
+    parsed = urllib.parse.urlparse(link)
+    return bool(NEXTCLOUD_TOKEN_RE.search(parsed.path))
 
 
 def _host_from(link: str) -> str:

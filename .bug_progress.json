@@ -312,7 +312,7 @@
  },
  "[63]": {
   "title": "is_supported erkennt Nextcloud an /s/<token> irgendwo im Text",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[64]": {
