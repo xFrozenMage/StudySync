@@ -127,7 +127,7 @@
  },
  "[26]": {
   "title": "org.move_file wird ohne Exception-Handling aufgerufen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[27]": {

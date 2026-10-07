@@ -216,11 +216,18 @@ def move_file(src: Path, dst: Path) -> str:
                 dst = cand
                 break
             n += 1
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dst)
-    if dst.exists() and dst.stat().st_size == src.stat().st_size:
-        os.unlink(src)
-        return "ok"
+    # Der Schreibbereich darf nicht mit einem Traceback enden: shutil.copy2
+    # und os.unlink werfen bei (vollen) Platten, Berechtigungen oder
+    # zwischenzeitlich verschwundenen Dateien OSError. Dann bekommt der
+    # Aufrufer einen geordneten "fehler"-Status statt einer Absturzspur.
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        if dst.exists() and dst.stat().st_size == src.stat().st_size:
+            os.unlink(src)
+            return "ok"
+    except OSError as e:
+        return f"fehler: {e}"
     return "fehler"
 
 # --- Zielordner eines Faches verschieben ------------------------------------
