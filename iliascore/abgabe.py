@@ -229,18 +229,6 @@ class AbgabeAdapter:
         return ("", "")
 
 
-def cache_alter_geprueft(age_seconds: float, max_age: float | None) -> bool:
-    """Ob ein Cache-Eintrag noch gilt.
-
-    Ausgelagert, weil die Regel überall dieselbe ist: ein Alter über der
-    Grenze bedeutet "veraltet", ein Alter *darüber* bei unbekannter Grenze
-    bedeutet "keine Prüfung".
-    """
-    if max_age is None or max_age <= 0:
-        return False
-    return float(age_seconds) > float(max_age)
-
-
 def zeit_jetzt() -> float:
     """Jetzt in Sekunden – einheitlich, damit Tests eine Stelle anpatchen können."""
     return time.time()
@@ -250,5 +238,5 @@ __all__ = [
     "AbgabeAdapter", "AbgabeEinheit", "AbgabeErgebnis", "AbgabeFehler",
     "AbgabeGeschlossenFehler", "AbgabeGruppe", "EinheitNichtGefundenFehler",
     "GruppeNichtGefundenFehler", "STATUS_DRY_RUN_BEREIT",
-    "STATUS_DRY_RUN_ZU", "STATUS_OK", "cache_alter_geprueft", "zeit_jetzt",
+    "STATUS_DRY_RUN_ZU", "STATUS_OK", "zeit_jetzt",
 ]

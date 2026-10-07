@@ -337,7 +337,7 @@
  },
  "[68]": {
   "title": "cache_alter_geprueft kehrt die eigene Docstring-Bedeutung um und wird nie aufgerufen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[69]": {
