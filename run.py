@@ -2173,13 +2173,23 @@ def _quelle_und_kurs(cfgmod, cfg, args):
     """
     felder = _felder_aus_args(args)
     quelle = args.quelle
+
+    # --ohne-erkennung: die Link-Erkennung bleibt AUS – das Flag soll die
+    # explizite --quelle erzwingen, nicht die Erkennung erst recht starten
+    # (früher führte `quelle = None` direkt in den Erkennungs-Ast).
     if args.ohne_erkennung:
-        quelle = None
+        if quelle is None or quelle == "auto":
+            # Ohne erkennen und ohne explizite Quelle gilt der Standard.
+            quelle = "ilias"
+        elif not args.link and not args.id and args.kurs is None:
+            print(f"[!] {_quellen_label(quelle)} braucht einen Link (--link) "
+                  "oder eine Kurs-ID (--id/--kurs).")
+            return None
 
     # --link: Quelle aus dem Link ableiten, wenn nicht explizit genannt.
     # Eine explizit genannte Quelle muss den Link aber akzeptieren –
     # sonst speichert man z. B. einen Nextcloud-Link als "Website".
-    if args.link:
+    elif args.link:
         erkannt = quellen.erkenn_quelle(args.link)
         if quelle is None or args.quelle == "auto":
             if erkannt is None:

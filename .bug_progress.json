@@ -92,7 +92,7 @@
  },
  "[19]": {
   "title": "--ohne-erkennung erzwingt die Link-Erkennung, statt sie abzuschalten",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[20]": {
