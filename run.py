@@ -3560,7 +3560,11 @@ def _cmd_abgabe_ueber_plugin(args, mod) -> int:
 
     try:
         if args.abgabe_cmd == "list":
-            max_age = getattr(args, "max_age", None) or 12 * 3600
+            max_age = getattr(args, "max_age", None)
+            if max_age is None:
+                # Nur None meint den Standard – 0 ist ein bewusster Wert
+                # ("immer neu laden") und darf nicht auf 12 h aufgezogen werden.
+                max_age = 12 * 3600
             einheiten = None
             if not getattr(args, "refresh", False):
                 einheiten = _einheiten_aus_cache(mod, kurs_id, args.group, max_age)
