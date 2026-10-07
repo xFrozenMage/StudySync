@@ -2099,20 +2099,28 @@ final class AppModel: ObservableObject {
             // 1. Zuerst nach Dateien suchen, die explizit 'abgabe' im Namen haben
             for f in files where f.pathExtension.lowercased() == "pdf" {
                 let name = f.lastPathComponent.lowercased()
-                if name.contains("abgabe") && (name.contains(wocheFormat) || name.contains(String(woche))) {
+                if trefferWoche(name, schluessel: "abgabe", woche: woche) {
                     return f
                 }
             }
             // 2. Danach nach Lösung/Solution/Bearbeitung suchen
             for f in files where f.pathExtension.lowercased() == "pdf" {
                 let name = f.lastPathComponent.lowercased()
-                if (name.contains("loesung") || name.contains("lösung") || name.contains("solution") || name.contains("bearbeitung"))
-                    && (name.contains(wocheFormat) || name.contains(String(woche))) {
+                if trefferWoche(name, schluessel: "loesung|lösung|solution|bearbeitung", woche: woche) {
                     return f
                 }
             }
         }
         return nil
+    }
+
+    /// Bug 73: Die Woche darf nicht als Teilstring gelten – „abgabe_13.pdf“
+    /// darf für Woche 1 nicht treffen. Wortgrenze + optional führende Nullen:
+    /// `(?i)\babgabe[_\s-]*0*1\b` schlägt nur auf echte „abgabe … N“ an.
+    private func trefferWoche(_ name: String, schluessel: String, woche: Int) -> Bool {
+        let pattern = #"(?i)\b(?:"# + schluessel + #")[_\s-]*0*"# + String(woche) + #"\b"#
+        guard let rx = try? NSRegularExpression(pattern: pattern) else { return false }
+        return rx.firstMatch(in: name, range: NSRange(location: 0, length: name.utf16.count)) != nil
     }
 }
 

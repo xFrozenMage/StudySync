@@ -362,7 +362,7 @@
  },
  "[73]": {
   "title": "lokaleAbgabeDatei gleicht die Wochennummer per Teilstring ab",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[74]": {
