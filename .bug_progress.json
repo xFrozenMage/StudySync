@@ -282,7 +282,7 @@
  },
  "[57]": {
   "title": "Wochenzahl wird zusätzlich als Titel-Teilstring benutzt",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[58]": {

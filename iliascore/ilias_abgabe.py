@@ -602,9 +602,14 @@ def submit_assignment(
         if target_week is not None and a.week == target_week:
             target_ass = a
             break
-        if target_str in a.title.lower():
-            target_ass = a
-            break
+    # Titel-Teilstring erst als Fallback – und nie für reine Nummern: bei
+    # week_or_title = "3" hätte "3" in "Blatt 13" sonst die falsche Einheit
+    # gewinnen lassen (Bug 57).
+    if not target_ass and not target_str.isdigit():
+        for a in info.assignments:
+            if target_str in a.title.lower():
+                target_ass = a
+                break
 
     if not target_ass:
         raise UebungNichtGefundenFehler(f"Keine Übungseinheit für '{week_or_title}' gefunden.")
