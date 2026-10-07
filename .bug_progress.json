@@ -67,7 +67,7 @@
  },
  "[14]": {
   "title": "http_opener() baut pro Ordner Cookie-Jar, Session-Lesung und SSL-Context neu",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[15]": {

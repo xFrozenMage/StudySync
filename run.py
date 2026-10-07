@@ -1218,7 +1218,8 @@ def ermittle_kurs_endungen(page, course_url: str, max_ordner: int = 400) -> set[
 def download_item_recursive(page, url: str, target_dir: Path, visited: set, depth: int,
                             sorter=None, folder_context: str = "",
                             fach_regeln: dict | None = None,
-                            endungen_gesehen: set[str] | None = None):
+                            endungen_gesehen: set[str] | None = None,
+                            opener=None):
     """Lädt einen Ordner und seine Unterordner.
 
     ``endungen_gesehen`` sammelt nebenbei jede Endung, die dieser Lauf im
@@ -1226,6 +1227,10 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
     Der Aufrufer schreibt das in den Endungen-Cache und hat damit die
     Datei-Regeln dieser Bindung ohne einen zweiten Durchlauf durch den Kurs
     aktuell. Kostet nur ein ``set.add`` je Eintrag.
+
+    ``opener`` wird einmal pro Kurs aufgebaut und durch die Rekursion mit-
+    geführt: pro Ordner neu zu bauen hieße, Cookie-Jar, Session-Lesung und
+    SSL-Context für jede Ebene frisch von der Platte zu lesen.
     """
     entries = _sammle_eintraege(page, url, visited, depth)
     if entries is None:
@@ -1240,7 +1245,9 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
 
     # Phase 2: Dateien herunterladen (keine Navigation nötig, Seite bleibt stabil)
     # Pro Datei ein Thread mit hartem Timeout, damit hängende Server-Streams blockieren
-    opener, _ = http_opener()
+    # Einmal pro Kurs – nicht pro Ordner (Cookie-Jar/Session/SSL neu aufbauen).
+    if opener is None:
+        opener, _ = http_opener()
     for e in entries:
         if e["kind"] != "file":
             continue
@@ -1331,7 +1338,8 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         sub_dir.mkdir(parents=True, exist_ok=True)
         sub_url = resolve_folder_url(e["href"])
         download_item_recursive(page, sub_url, sub_dir, visited, depth + 1, sorter,
-                                sub_ctx, fach_regeln, endungen_gesehen)
+                                sub_ctx, fach_regeln, endungen_gesehen,
+                                opener=opener)
 
 
 def cmd_login(pw):
