@@ -352,7 +352,7 @@
  },
  "[71]": {
   "title": "beteiligteQuellen sieht nur die erste Quelle eines Fachs",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[72]": {

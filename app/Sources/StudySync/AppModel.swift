@@ -1590,7 +1590,10 @@ final class AppModel: ObservableObject {
     /// Quellen, die bei diesem Lauf tatsächlich vorkommen.
     private func beteiligteQuellen(fachId: Int?) -> [String] {
         let faecher = fachId.map { id in self.faecher.filter { $0.id == id } } ?? faecher
-        return Set(faecher.map { $0.quelle ?? "ilias" }).sorted()
+        // Bug 71: über die Bindungen gehen, nicht über die einzelne erste
+        // Quelle – ein Fach mit ILIAS + Nextcloud-Bindung braucht für
+        // --auto-login auch beide Quellen im stdin-Block.
+        return Set(faecher.flatMap { $0.bindungen.map(\.quelle) }).sorted()
     }
 
     /// Sync-Aufruf.
