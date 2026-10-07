@@ -107,7 +107,7 @@
  },
  "[22]": {
   "title": "Trockenlauf (--dry-run) ignoriert --ziel",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[23]": {

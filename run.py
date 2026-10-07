@@ -3096,10 +3096,13 @@ def cmd_sortieren(args):
         if fach is None:
             print("[fehler] Fach mit --fach-id {} nicht gefunden.".format(args.fach_id))
             sys.exit(2)
-        if args.dry_run:
-            print(json.dumps(_drop_ziel(fach, cfg, src), ensure_ascii=False))
-            return
         ziel = "folie" if args.ziel == "folien" else args.ziel
+        if args.dry_run:
+            # Der Trockenlauf zeigt exakt dasselbe wie der echte Lauf –
+            # inklusive --ziel. Früher fehlte das Argument hier und die
+            # Vorschau ignorierte die gesetzte Zielkategorie.
+            print(json.dumps(_drop_ziel(fach, cfg, src, ziel=ziel), ensure_ascii=False))
+            return
         vorg = _drop_ziel(fach, cfg, src, ziel=ziel)
         dst = Path(vorg["pfad"])
         if dst.exists():
