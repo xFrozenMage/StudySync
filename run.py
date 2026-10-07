@@ -1573,11 +1573,15 @@ def _abgabe_orte_raeumen(cfgmod, cfg, nach_quelle) -> tuple[bool, list[str]]:
             if vorhanden is None:
                 behalten.append(z)
                 continue
-            if z.get("aktiv") and not vorhanden.get("aktiv"):
+            # Zusammenfalten: Der Duplikat-Eintrag geht in den bereits
+            # behaltenen über – aber die aktiv-Markierung darf dabei nicht
+            # verloren gehen (sonst wäre ein aktiver Abgabe-Ort danach tot).
+            war_aktiv = vorhanden.get("aktiv") or z.get("aktiv")
+            vorhanden.update({k: v for k, v in z.items() if k != "id"})
+            if war_aktiv:
+                vorhanden["aktiv"] = True
+            else:
                 vorhanden.pop("aktiv", None)
-                z.pop("aktiv", None)
-                vorhanden.update({k: v for k, v in z.items() if k != "id"})
-                behalten[behalten.index(vorhanden)] = z
             hinweise.append(f"{f.get('name')}: doppelter Abgabe-Ort "
                             f"{z.get('abgabe')} [{schluessel}] entfernt")
             geaendert = True
