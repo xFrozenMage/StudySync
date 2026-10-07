@@ -4113,8 +4113,9 @@ def main():
         return
 
     if args.cmd == "abgabe":
+        # Rückgabewert durchreichen: sonst erreicht der Exit-Code des
+        # Auftrags den Aufrufer nie (sys.exit(None) wäre immer 0).
         return cmd_abgabe(args)
-        return
 
     if args.cmd == "autosync":
         cmd_autosync(args)
@@ -4148,4 +4149,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

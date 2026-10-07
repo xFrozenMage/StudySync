@@ -102,7 +102,7 @@
  },
  "[21]": {
   "title": "Der Exit-Code von abgabe erreicht den Aufrufer nie",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[22]": {
