@@ -16,6 +16,7 @@ import json
 import os
 import re
 import socket
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -636,9 +637,20 @@ def pruefe_login(creds: tuple[str, str]) -> tuple[bool, str]:
     if not user or not passwort:
         return False, "Kein Benutzername/Passwort angegeben."
     try:
-        sess = DaphneSession()
-        if sess.login(user, passwort):
-            return True, f"Angemeldet als {user}."
-        return False, "DaphneTF lehnt die Zugangsdaten ab."
+        # Bug 67: login() ruft bei Erfolg automatisch self.save() auf. Mit
+        # der echten Session-Datei würde der Test also genau das tun, was die
+        # Docstring-Zusage verbietet – die gespeicherte Session überschreiben.
+        # Eine Wegwerf-Datei im Temp-Verzeichnis fängt das ab.
+        wegwerf = Path(tempfile.gettempdir()) / "temp_daphne_test.json"
+        try:
+            sess = DaphneSession(session_file=wegwerf)
+            if sess.login(user, passwort):
+                return True, f"Angemeldet als {user}."
+            return False, "DaphneTF lehnt die Zugangsdaten ab."
+        finally:
+            try:
+                wegwerf.unlink(missing_ok=True)
+            except OSError:
+                pass
     except Exception as e:  # noqa: BLE001
         return False, f"DaphneTF nicht erreichbar ({e})."

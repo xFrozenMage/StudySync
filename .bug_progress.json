@@ -332,7 +332,7 @@
  },
  "[67]": {
   "title": "pruefe_login überschreibt die gespeicherte Session trotz gegenteiliger Zusage",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[68]": {
