@@ -635,7 +635,12 @@ def head_pdf(opener, href: str) -> tuple[str, int, str]:
             disp = "".join(resp.headers.get_all("Content-Disposition", []) or [])
             lm = resp.headers.get("Last-Modified", "") or ""
             etag = resp.headers.get("ETag", "") or ""
-            return (";".join([ct, cl, disp])
+            # Content-Type kann Parameter mitführen ("text/html; charset=…").
+            # Für die HEAD-Metadaten-String-Form (typ;länge;disposition) zählt
+            # nur der Typ selbst – sonst verrutscht beim Lesen die Spalte und
+            # int() scheitert an " charset=UTF-8".
+            ct_clean = ct.split(";")[0].strip()
+            return (";".join([ct_clean, cl, disp])
                     + _VALID_TRENN + lm + _VALID_TRENN + etag,
                     resp.status, ct.lower())
     except urllib.error.HTTPError as e:
