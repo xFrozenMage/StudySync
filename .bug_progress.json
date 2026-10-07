@@ -182,7 +182,7 @@
  },
  "[37]": {
   "title": "typen_fuer verwirft ausschließlich unbekannte Endungen (Datenverlust) und erzeugt doppelte „sonstiges\"-Gruppen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[38]": {

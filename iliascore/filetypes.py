@@ -204,17 +204,24 @@ def typen_fuer(endungen) -> list[dict]:
     Datenverlust: der Nutzer soll wählen können, was die Quelle hergibt.
     """
     menge = set(normalisiere_endungen(endungen))
+    if not menge:
+        return []
     gruppen: list[dict] = []
     for typ in TYPEN:
         treffer = [e for e in ENDUNGEN_NACH_TYP.get(typ, ()) if e in menge]
         if treffer:
             gruppen.append({"typ": typ, "endungen": treffer})
-    if not gruppen:
-        return []
     bekannt = {e for g in gruppen for e in g["endungen"]}
     unbekannt = sorted(menge - bekannt)
     if unbekannt:
-        gruppen.append({"typ": "sonstiges", "endungen": unbekannt})
+        # Nur-unbekannte Mengen landen hier ohne bekannte Gruppe – vorher
+        # verhinderte `if not gruppen: return []` genau das (Datenverlust:
+        # die Endungen verschwanden still aus der Auswahl).
+        sonstiges_gruppe = next((g for g in gruppen if g["typ"] == "sonstiges"), None)
+        if sonstiges_gruppe:
+            sonstiges_gruppe["endungen"].extend(unbekannt)
+        else:
+            gruppen.append({"typ": "sonstiges", "endungen": unbekannt})
     return gruppen
 
 
