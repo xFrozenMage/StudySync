@@ -1658,7 +1658,7 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
         faecher = cfg.get("fach", [])
         if not faecher:
             print("[!] Keine Fächer konfiguriert (run.py fach add --id ... --name ...).")
-            return
+            return 1
         if fach_id is not None:
             faecher = [f for f in faecher if int(f.get("id", 0)) == int(fach_id)]
             if not faecher:
@@ -1803,6 +1803,9 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
     # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Kurse/Dateien).
     _ = versions.aufraeumen()
     print("\nFertig.")
+    # Exit-Code für den Aufrufer (App/Daemon): None würde sys.exit(None) zu 0
+    # machen und einen fehlgeschlagenen Lauf als Erfolg melden.
+    return 1 if gescheitert else 0
 
 
 def cmd_kurse(pw, auto_login=False, no_browser_fallback=False) -> int:

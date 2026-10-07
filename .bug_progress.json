@@ -21,7 +21,7 @@
  },
  "[5]": {
   "title": "cmd_sync liefert None zurück – Exit-Code 0 trotz Fehler",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[6]": {
