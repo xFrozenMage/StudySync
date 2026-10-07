@@ -357,7 +357,7 @@
  },
  "[72]": {
   "title": "uploadIliasAbgabe sammelt alles ab der ersten {-Zeile – JSON-Antwort wird zerstört",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[73]": {

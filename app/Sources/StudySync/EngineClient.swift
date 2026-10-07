@@ -777,7 +777,10 @@ struct EngineClient {
             }
         }
 
-        if let data = jsonOutput.data(using: .utf8),
+        // Bug 72: nicht alles ab der ersten {-Zeile stapeln und blind dekodieren –
+        // Logzeilen können nach dem JSON noch weitere Klammern enthalten. Erst
+        // den JSON-Ausschnitt extrahieren, dann dekodieren.
+        if let data = jsonAuszug(aus: jsonOutput),
            let res = try? JSONDecoder().decode(IliasUploadResult.self, from: data) {
             return res
         }
