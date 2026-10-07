@@ -140,17 +140,50 @@ class HostLimiter:
 
         gesamt_start = time.monotonic()
         with schloss:                      # 1) Threads dieses Prozesses
-            # Der Zeitpunkt wird HIER genommen, nicht vor dem Warten auf den
-            # Lock: sonst würde die Wartezeit auf den Vorgänger doppelt als
-            # Abstand verbucht und der Abstand systematisch zu klein.
-            jetzt = time.monotonic()
-            verstrichen = jetzt - self._letzte.get(host, 0.0)
-            warte = max(0.0, abstand - verstrichen) + random.uniform(0.0, _JITTER_S)
-            with self._host_datei_sperre(host):   # 2) andere Prozesse
+            with self._host_datei_sperre(host) as sperrdatei:   # 2) Prozesse
+                # Zeitpunkt UND Restzeit werden HIER, innerhalb der
+                # Dateisperre, bestimmt. Früher rechnete jeder Prozess aus
+                # seiner eigenen `_letzte`-Zeit (nur Prozess-Speicher) und
+                # hielt die Sperre erst NACH der Berechnung an – zwei
+                # parallele Prozesse (App + LaunchAgent) überlasteten den
+                # Host also gemeinsam. Der Zeitstempel liegt dafür in der
+                # Sperrdatei und wird beim Durchlauf aktualisiert, damit
+                # der Nachfolger die Wartezeit des Vorgängers sieht.
+                jetzt = time.monotonic()
+                letzte = max(self._letzte.get(host, 0.0),
+                             self._zeitstempel_aus_datei(sperrdatei))
+                verstrichen = jetzt - letzte
+                warte = max(0.0, abstand - verstrichen) + random.uniform(0.0, _JITTER_S)
                 if warte > 0:
                     time.sleep(warte)
                 self._letzte[host] = time.monotonic()
+                self._zeitstempel_schreiben(sperrdatei, self._letzte[host])
         return max(0.0, time.monotonic() - gesamt_start)
+
+    @staticmethod
+    def _zeitstempel_aus_datei(sperrdatei: Path | None) -> float:
+        """Persistierter Zeitstempel des letzten Durchlaufs dieses Hosts.
+
+        None (kein fcntl / kein Schreibrecht) heißt: keine Dateisperre, dann
+        gilt nur die Prozess-Zeit.
+        """
+        if sperrdatei is None:
+            return 0.0
+        try:
+            roh = sperrdatei.read_text(encoding="utf-8").strip()
+            return float(roh) if roh else 0.0
+        except Exception:
+            return 0.0
+
+    @staticmethod
+    def _zeitstempel_schreiben(sperrdatei: Path | None, wert: float) -> None:
+        """Schreibt den Zeitstempel in die Sperrdatei (best effort)."""
+        if sperrdatei is None:
+            return
+        try:
+            sperrdatei.write_text(f"{wert}\n", encoding="utf-8")
+        except Exception:
+            pass
 
     @contextmanager
     def _host_datei_sperre(self, host: str):
@@ -158,12 +191,15 @@ class HostLimiter:
 
         Die Sperre liegt während des Wartens an – erst wenn der Vorgänger
         losgeschickt hat, darf der nächste Prozess seine Restzeit rechnen.
-        Jede Fehlerstelle (kein `fcntl`, kein Schreibrecht, volle Platte)
-        fällt still auf den Prozess-Schutz zurück: langsamer sein ist immer
-        besser als gar nicht laufen.
+
+        Yield: Pfad der Lock-Datei (darin liegt der Zeitstempel des letzten
+        Durchlaufs als Referenz für den Nachfolger) oder None, wenn keine
+        Dateisperre möglich war (kein `fcntl`, kein Schreibrecht, volle
+        Platte) – dann greift nur der Prozess-Schutz: langsamer sein ist
+        immer besser als gar nicht laufen.
         """
         if fcntl is None:
-            yield
+            yield None
             return
         try:
             verzeichnis = self.sperrverzeichnis()
@@ -171,7 +207,7 @@ class HostLimiter:
             pfad = verzeichnis / (host.replace(":", "_").replace("/", "_") + ".lock")
             fd = os.open(pfad, os.O_RDWR | os.O_CREAT, 0o644)
         except Exception:
-            yield
+            yield None
             return
 
         # WICHTIG: darf nur VOR dem yield liegen. Ein except um den yield
@@ -183,7 +219,7 @@ class HostLimiter:
         except Exception:
             pass
         try:
-            yield
+            yield pfad
         finally:
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)

@@ -152,7 +152,7 @@
  },
  "[31]": {
   "title": "Prozessübergreifender Mindestabstand wird nie erzwungen – die flock-Sperre sitzt nach der Zeitberechnung",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[32]": {
