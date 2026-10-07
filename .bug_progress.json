@@ -177,7 +177,7 @@
  },
  "[36]": {
   "title": "Kaputter Cache wirft AttributeError, obwohl er „ein leerer Cache\" sein soll",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[37]": {

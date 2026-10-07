@@ -81,7 +81,10 @@ def cache_laden(pfad: Path | str | None = None) -> dict:
         if not p.exists() or p.stat().st_size > MAX_CACHE_BYTES:
             return {}
         daten = json.loads(p.read_text(encoding="utf-8"))
-        if daten.get("version") != VERSION:
+        # Primitives JSON (null, [], …) ist KEIN Dict: ohne die isinstance-
+        # Prüfung schlüge daten.get(…) mit AttributeError fehl, obwohl eine
+        # kaputte Datei ausdrücklich ein „leerer Cache" sein soll (Bug 36).
+        if not isinstance(daten, dict) or daten.get("version") != VERSION:
             return {}
         eintraege = daten.get("bindungen")
         return eintraege if isinstance(eintraege, dict) else {}
