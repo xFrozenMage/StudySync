@@ -1324,7 +1324,6 @@ def download_all_for_course(
                 downloaded_files.append(target_file)
                 vorhanden += 1
                 emit("vorhanden", **basis, groesse=target_file.stat().st_size)
-                versions.registriere_bestand(target_file)
                 if on_file_done:
                     on_file_done(f.filename, target_file)
                 continue

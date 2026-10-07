@@ -212,7 +212,7 @@
  },
  "[43]": {
   "title": "Vorhandene, nicht von StudySync geschriebene Dateien werden als Sync-Eigentum registriert",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[44]": {
