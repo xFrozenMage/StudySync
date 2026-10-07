@@ -292,7 +292,7 @@
  },
  "[59]": {
   "title": "pruefe_login(creds) prüft übergebene Zugangsdaten nie",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[60]": {

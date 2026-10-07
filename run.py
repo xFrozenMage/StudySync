@@ -223,7 +223,7 @@ def get_stdin_credentials(quelle: str = "ilias") -> tuple[str, str]:
     return support.zugangsdaten(quelle)
 
 
-def try_auto_login(pw):
+def try_auto_login(pw, creds=None):
     """Headless-Login über den Uni-Logindienst (myLogin/Shibboleth).
 
     Fluss: ILIAS-Loginseite → Shibboleth-Submit → myLogin-IdP (2 Felder
@@ -231,9 +231,15 @@ def try_auto_login(pw):
 
     Zugangsdaten kommen über stdin (Zeile 1: Benutzername, Zeile 2: Passwort),
     NICHT über Kommandozeilen-Argumente → nichts in Prozessliste/Shell-History.
+    Ein übergebenes ``creds``-Paar hat Vorrang: die App („Verbindung testen“)
+    hat die Zugangsdaten bereits, und die durften früher ignoriert werden,
+    weil unbedingt stdin abgefragt wurde (Bug 59).
     Gibt (browser, context, page) bei Erfolg zurück, sonst None.
     """
-    user, passwort = get_stdin_credentials("ilias")
+    if creds and creds[0] and creds[1]:
+        user, passwort = creds
+    else:
+        user, passwort = get_stdin_credentials("ilias")
     if not user or not passwort:
         print("[!] Auto-Login: Keine Zugangsdaten für ILIAS über stdin erhalten – manueller Login nötig.")
         return None
@@ -294,8 +300,12 @@ def try_auto_login(pw):
 
 
 def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
-                     no_browser_fallback=False):
-    """Gibt eine (browser, context, page) zurück, die mit einer gültigen Session verbunden ist."""
+                     no_browser_fallback=False, creds=None):
+    """Gibt eine (browser, context, page) zurück, die mit einer gültigen Session verbunden ist.
+
+    ``creds`` sind optionale Zugangsdaten für den Auto-Login und haben Vorrang
+    vor der stdin-Abfrage (Bug 59, „Verbindung testen“).
+    """
     storage_state = None
     if storage_state_path.exists() and _valid_session(storage_state_path):
         storage_state = storage_state_path
@@ -322,7 +332,7 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
     # Auto-Login versuchen (erst abgelaufene Session, dann ohne Session-Datei).
     if auto_login:
         print("[i] Auto-Login wird versucht.")
-        ergebnis = try_auto_login(pw)
+        ergebnis = try_auto_login(pw, creds=creds)
         if ergebnis is not None:
             return ergebnis
         if no_browser_fallback:

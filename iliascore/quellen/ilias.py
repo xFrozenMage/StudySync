@@ -210,7 +210,8 @@ def pruefe_login(creds: tuple[str, str]) -> tuple[bool, str]:
         try:
             try:
                 browser, context, page = r.ensure_logged_in(
-                    pw, auto_login=True, no_browser_fallback=True)
+                    pw, auto_login=True, no_browser_fallback=True,
+                    creds=creds)
             except r.AutoLoginFehler as e:
                 return False, str(e)
             except Exception as e:  # noqa: BLE001
