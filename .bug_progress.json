@@ -162,7 +162,7 @@
  },
  "[33]": {
   "title": "Nach dem Auto-Login wird die Antwort nicht mehr auf eine Login-Seite geprüft",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[34]": {

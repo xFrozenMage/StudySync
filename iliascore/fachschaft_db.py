@@ -550,11 +550,24 @@ class FachschaftDBSession:
         if "text/html" in content_type and (total_bytes is None or total_bytes < 100_000):
             sample = resp.read()
             if b"Janus" in sample or b"Sign In" in sample or b"login" in sample:
-                if auto_login_creds:
-                    self.login(auto_login_creds[0], auto_login_creds[1])
-                    resp = _do_request()
-                else:
+                if not auto_login_creds:
                     raise AuthenticationRequiredError("Janus SSO Login erforderlich (HTML-Login-Antwort erhalten).")
+                self.login(auto_login_creds[0], auto_login_creds[1])
+                resp = _do_request()
+                # Bug 33: Auch die Antwort NACH dem Re-Login muss auf eine
+                # Login-Seite geprüft werden – ein fehlgeschlagener Login
+                # liefert weiterhin die Janus-Seite, die dann fälschlich als
+                # Dateiinhalt gespeichert würde.
+                if "text/html" in resp.headers.get("Content-Type", "").lower():
+                    sample2 = resp.read()
+                    if b"Janus" in sample2 or b"Sign In" in sample2:
+                        raise AuthenticationRequiredError("Janus SSO Login fehlgeschlagen.")
+                    # Kein Login-Marker: reguläre (kleine) HTML-Datei direkt
+                    # ablegen – wie im Nicht-Login-Zweig unten.
+                    with open(part_path, "wb") as fh:
+                        fh.write(sample2)
+                    part_path.replace(dest_path)
+                    return dest_path
             else:
                 # Trotz HTML als Datei schreiben (manche Skripte/Distributionen sind HTML)
                 with open(part_path, "wb") as fh:
