@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .. import downloadlimit, tls
+from .. import downloadlimit, gueltigkeit, hostlimiter, tls
 from .. import filetypes
 from .. import versions
 from ..filetypes import SUPPORTED_EXTENSIONS
@@ -92,6 +92,10 @@ class WebSession:
         }
 
     def _throttle(self, interval: float = 2.5):
+        # Der eigene Abstand gilt prozessintern; der zentrale Limiter bringt
+        # zusätzlich die Sperrung gegen einen zweiten Lauf (App + LaunchAgent),
+        # den dieses Attribut allein nicht sieht.
+        hostlimiter.wartez(self.host)
         dt = time.time() - getattr(self, "_last_request", 0)
         if dt < interval:
             time.sleep(interval - dt)
@@ -123,6 +127,9 @@ class WebSession:
             self.host, self._dav_base() + encoded,
             method="PROPFIND",
             headers={**self._headers(), "Depth": depth},
+            # Liste wie Liste behandeln: der Share-Pfad ist unbegrenzt tief,
+            # die Antwort entsprechend potenziell groß.
+            max_bytes=downloadlimit.LISTUNG_MAX_BYTES,
         )
         if status not in (207, 200):
             raise RuntimeError(f"PROPFIND {path}: HTTP {status}")
@@ -149,7 +156,8 @@ class WebSession:
         return dates, ordner
 
     def walk(self, endungen: set[str] | None = None,
-             beobachte: list | None = None) -> list[str]:
+             beobachte: list | None = None,
+             meta: dict | None = None) -> list[str]:
         """Alle Dateien des Shares (relative Pfade) über einen einzigen
         PROPFIND Depth:infinity auf das Wurzelverzeichnis. Das ist zum einen
         sparsamer, zum anderen stabiler als rekursives Listen einzelner
@@ -164,10 +172,15 @@ class WebSession:
         gesehen hat – auch die, die der Filter gerade verwirft. Das kostet
         nichts: dieselbe Antwort wird ohnehin gelesen, und nur so sieht die
         Oberfläche auch eine Endung, die der Sync gar nicht laden würde.
+
+        ``meta`` füllt ``pfad -> {etag, last_modified, size}``. Der PROPFIND
+        liefert die Validatoren ohnehin mit; über sie lässt sich im Sync
+        entscheiden, ohne *einen* Download-Request zu senden, ob sich eine
+        Datei geändert hat. Auch das kostet nichts Extraes.
         """
         erlaubt = KEEP_EXTENSIONS if endungen is None else endungen
         return _alle_pfade(self, lambda name: filetypes.endung_erlaubt(name, erlaubt),
-                           beobachte=beobachte)
+                           beobachte=beobachte, meta=meta)
 
     def alle_endungen(self) -> set[str]:
         """Welche Endungen in **diesem** Share tatsächlich vorkommen.
@@ -181,6 +194,23 @@ class WebSession:
         """
         return {e for e in (filetypes.endung_aus_name(n) for n in _alle_pfade(self)) if e}
 
+    def _download_pfad(self, rel_path: str) -> str:
+        """Pfad-Teil des Download-Endpunkts (host bleibt dran für `_http`)."""
+        rel_path = rel_path.split("?")[0]
+        folder, _, name = rel_path.rpartition("/")
+        params = urllib.parse.urlencode(
+            {"path": "/" + folder if folder else "", "files": name}
+        )
+        return f"/index.php/s/{self.token}/download?{params}"
+
+    def download_url(self, rel_path: str) -> str:
+        """Der Voll-URL des Download-Endpunkts für einen Share-Pfad.
+
+        Reine String-Rechnung, kein Netz – der Sync braucht die URL, um sie
+        als Bezug in den Validatoren-Cache zu schreiben.
+        """
+        return self.host + self._download_pfad(rel_path)
+
     def download(self, rel_path: str, dest: Path) -> str:
         """Lädt eine Datei herunter und schreibt sie nach dest.
 
@@ -188,20 +218,33 @@ class WebSession:
         "update"/"unveraendert"/"neu"/"parallel", siehe dort. Eine vom Nutzer
         selbst platzierte Datei bleibt unangetastet; der neue Inhalt landet
         dann als „<Name> (N)“ daneben.
+
+        Mit gespeichertem ETag wird ``If-None-Match`` mitgeschickt; ein
+        ``304`` spert die Übertragung des Körpers komplett.
         """
         self._throttle(0.8)
         rel_path = rel_path.split("?")[0]
-        folder, _, name = rel_path.rpartition("/")
-        params = urllib.parse.urlencode(
-            {"path": "/" + folder if folder else "", "files": name}
-        )
+        url = self.download_url(rel_path)
+        schl = versions.hash_schluessel(dest)
+        extra = gueltigkeit.konditions_headers(schl, url) if dest.is_file() else {}
         status, data, headers = _http(
             self.host,
-            f"/index.php/s/{self.token}/download?{params}",
-            headers=self._headers(),
+            self._download_pfad(rel_path),
+            headers={**self._headers(), **extra},
             timeout=300.0,
             max_bytes=downloadlimit.grenze(),
         )
+        if status == 304:
+            if dest.is_file() and versions.ist_sync_eigentum(dest):
+                gueltigkeit.merke(schl, url,
+                                  etag=gueltigkeit.header(headers, "ETag"),
+                                  last_modified=gueltigkeit.header(headers, "Last-Modified"))
+                return "unveraendert", dest
+            # 304 ohne lokale Datei: einmal ohne Bedingung neu laden.
+            status, data, headers = _http(
+                self.host, self._download_pfad(rel_path),
+                headers=self._headers(), timeout=300.0,
+                max_bytes=downloadlimit.grenze())
         if status != 200:
             raise RuntimeError(f"Download {rel_path}: HTTP {status}")
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -214,10 +257,17 @@ class WebSession:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        return versions.ersetze_mit_version(tmp, dest)
+        ergebnis = versions.ersetze_mit_version(tmp, dest)
+        _, ziel = ergebnis
+        gueltigkeit.merke(versions.hash_schluessel(ziel), url,
+                          etag=gueltigkeit.header(headers, "ETag"),
+                          last_modified=gueltigkeit.header(headers, "Last-Modified"),
+                          size=len(data))
+        return ergebnis
 
 
-def _alle_pfade(sess, behalte=None, beobachte: list | None = None) -> list[str]:
+def _alle_pfade(sess, behalte=None, beobachte: list | None = None,
+                meta: dict | None = None) -> list[str]:
     """Alle Dateipfade eines Shares aus EINEM Depth:infinity-PROPFIND.
 
     ``behalte`` ist ein optionaler Filter auf den relativen Pfad. Der PROPFIND
@@ -227,24 +277,102 @@ def _alle_pfade(sess, behalte=None, beobachte: list | None = None) -> list[str]:
     können, ohne den Browser zu starten.
 
     ``beobachte`` bekommt **jeden** Dateinamen dieser Antwort, also auch die,
-    die ``behalte`` verwirft. Die Antwort ist dieselbe; nur die Python-Seite
+    die ``behalte`` verwirft. Die Antwort dieselbe; nur die Python-Seite
     schaut anders hin. Genau das macht die Beobachtung beim Sync gratis – und
     nur so sieht die Oberfläche eine Endung, die der Filter nicht laden würde.
+
+    ``meta`` sammelt pro Pfad die Validatoren der Antwort (``etag``/
+    ``last_modified``/``size``). Der Server liefert sie ohnehin mit – ohne
+    diese Stelle wären sie unausgewertet und jede unveränderte Datei würde
+    beim Sync trotzdem heruntergeladen.
     """
     sess._throttle()
     xml = sess.propfind("/", depth="infinity")
     dates = []
     # SabreDAV/Nextcloud liefert je nach Instanz "<d:href>" oder "<D:href>"
     # – und die href kann relativ ODER eine absolute URI (https://…) sein.
-    for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
-        rel = sess._dav_rel_from_href(href)
-        if rel is None or not rel or href.endswith("/"):
+    for eintrag in _lese_eintraege(xml, sess):
+        rel = eintrag["rel"]
+        if rel is None or not rel or eintrag["ordner"]:
             continue
         if beobachte is not None:
             beobachte.append(rel)
+        if meta is not None:
+            meta[rel] = {"etag": eintrag["etag"],
+                         "last_modified": eintrag["last_modified"],
+                         "size": eintrag["size"]}
         if behalte is None or behalte(rel):
             dates.append(rel)
     return dates
+
+
+def _lese_eintraege(xml: str, sess) -> list[dict]:
+    """Alle ``<d:response>``-Blöcke einer PROPFIND-Antwort auslesen.
+
+    Liefert ``{rel, ordner, etag, last_modified, size}`` je Eintrag. Die
+    Auswertung geht über ElementTree statt über den href-Regex der Vorversion:
+    die Validatoren stehen *im selben* ``<d:response>`` wie der Pfad, und ein
+    Regex über den ganzen Dokumenttext könnte sie keinem Pfad zuordnen.
+
+    Schlägt das Parsen fehl (defektes XML), wird auf die alte href-Liste
+    zurückgefallen – dann eben ohne Validatoren, aber mit denselben Pfaden.
+    """
+    import xml.etree.ElementTree as ET
+
+    def lokal(tag) -> str:
+        return str(tag).rsplit("}", 1)[-1].lower()
+
+    try:
+        wurzel = ET.fromstring(xml)
+    except Exception:
+        wurzel = None
+
+    eintraege: list[dict] = []
+    if wurzel is not None:
+        for resp in wurzel.iter():
+            if lokal(resp.tag) != "response":
+                continue
+            href = etag = last_modified = ""
+            size: int | None = None
+            ist_ordner = False
+            for el in resp.iter():
+                name = lokal(el.tag)
+                text = (el.text or "").strip()
+                if name == "href" and not href:
+                    href = text
+                elif name == "getetag" and not etag:
+                    etag = text
+                elif name == "getlastmodified" and not last_modified:
+                    last_modified = text
+                elif name == "getcontentlength" and size is None and text:
+                    try:
+                        size = int(text)
+                    except ValueError:
+                        size = None
+                elif name == "collection" and (el.text is None):
+                    ist_ordner = True
+            if not href:
+                continue
+            eintraege.append({
+                "rel": sess._dav_rel_from_href(href),
+                "ordner": ist_ordner or href.endswith("/"),
+                "etag": etag,
+                "last_modified": last_modified,
+                "size": size,
+            })
+        if eintraege:
+            return eintraege
+
+    # Fallback: nur die hrefs (alte Regex-Weise), ohne Validatoren.
+    for href in re.findall(r"<[dD]:href>([^<]*)</[dD]:href>", xml):
+        eintraege.append({
+            "rel": sess._dav_rel_from_href(href),
+            "ordner": href.endswith("/"),
+            "etag": "",
+            "last_modified": "",
+            "size": None,
+        })
+    return eintraege
 
 
 def _requesttoken_from_html(html: str) -> str:
@@ -332,7 +460,8 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     sorter = Sorter(fach, target_root)
 
     gesehen: list[str] = []
-    baum = session.walk(gewaehlte_endungen(fach), beobachte=gesehen)
+    metas: dict[str, dict] = {}
+    baum = session.walk(gewaehlte_endungen(fach), beobachte=gesehen, meta=metas)
     # Der PROPFIND eben hat den ganzen Share gesehen – auch das, was die
     # Auswahl des Nutzers ausschließt. Genau das sind die Endungen, die in
     # den Datei-Regeln stehen sollen, sonst könnte er sie nicht einschalten.
@@ -353,6 +482,26 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
             melde_uebersprungen(name, grund)
             continue
         dest = sorter.final_dest(folder, name)
+        # Validatoren aus dem PROPFIND gegen den lokalen Stand: ist die Datei
+        # unverändert, gibt es hier KEINEN Download-Request. Das ist der
+        # eigentliche Zweck des Listings – der Server schickt die ETags
+        # ohnehin mit, wir haben sie nur nie ausgewertet.
+        eintrag = metas.get(rel) or {}
+        schl = versions.hash_schluessel(dest)
+        if gueltigkeit.gleicht(schl, dest,
+                               url=session.download_url(rel),
+                               etag=eintrag.get("etag"),
+                               last_modified=eintrag.get("last_modified"),
+                               size=eintrag.get("size")):
+            skip += 1
+            gueltigkeit.merke(schl, session.download_url(rel),
+                              etag=eintrag.get("etag"),
+                              last_modified=eintrag.get("last_modified"),
+                              size=eintrag.get("size"))
+            if on_file:
+                on_file(name, "skip", dest)
+            print(f"  [überspringen] unverändert: {name}")
+            continue
         try:
             status, ziel = session.download(rel, dest)
         except Exception as e:

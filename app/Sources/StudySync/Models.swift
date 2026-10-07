@@ -358,12 +358,22 @@ struct Fach: Identifiable, Codable, Equatable {
         )]
     }
 
-    /// Selbständige Abgabeorte; alte ILIAS-Fächer bekommen zur Anzeige einen
-    /// vorläufigen Ort, bis das Backend sie beim nächsten Zugriff migriert.
+    /// Selbständige Abgabeorte.
+    ///
+    /// Ein vorhandener Schlüssel gilt, **auch wenn die Liste leer ist**: ein
+    /// frisch angelegtes Fach hat noch keine Abgabe gewählt, und genau das
+    /// soll die Oberfläche in beiden Karten zeigen – Regeln „Kein Abgabe-Ort"
+    /// und Abgaben „kein Abgabe-Ort" sind dieselbe Aussage, kein Widerspruch.
+    /// ILIAS wird hier also nie erfunden, nur für echten Altbestand
+    /// vorläufig angenommen, bis das Backend ihn beim nächsten Zugriff migriert.
     var abgabeBindungen: [AbgabeBindung] {
-        if let abgaben, !abgaben.isEmpty { return abgaben }
+        if let abgaben { return abgaben }
         guard !abgabeAus, (quelle ?? "ilias") == "ilias" else { return [] }
-        return [AbgabeBindung(kennung: "0", abgabe: "ilias", kursId: id, aktiv: true)]
+        // `quelleBindung` gehört hierher: die Zeilen im Picker sind nach
+        // `"<plattform>:<kennung>"` benannt, und ohne die Herkunft hätte der
+        // vorläufige Ort den Schlüssel „ilias" – nichts wäre markiert gewesen.
+        return [AbgabeBindung(kennung: "0", abgabe: "ilias", kursId: id,
+                              aktiv: true, quelleBindung: bindungen.first?.kennung)]
     }
 
     /// Der aktive Abgabeort – oder nil.

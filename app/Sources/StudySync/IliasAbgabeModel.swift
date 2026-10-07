@@ -88,6 +88,24 @@ public struct IliasCourseAbgabeResponse: Codable {
             return "Vor \(d) Tag\(d == 1 ? "" : "en")"
         }
     }
+
+    /// Kopfzeile der letzten Abfrage: absoluter Zeitpunkt + Altersangabe.
+    ///
+    /// Steht bereits im Cache, kostet das keinen Netzaufruf. Genau diese eine
+    /// Zeile beantwortet die Frage, die sonst zu einem Neuladen verleitet:
+    /// „Ist das hier aktuell?"
+    public var letzteAbfrageText: String? {
+        guard let cachedAt, cachedAt > 0 else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        let absolut = formatter.string(from: Date(timeIntervalSince1970: cachedAt))
+        guard let alter = formatierteCacheZeit else {
+            return "Zuletzt abgefragt: \(absolut)"
+        }
+        return "Zuletzt abgefragt: \(absolut) (\(alter.replacingOccurrences(of: "Vor ", with: "vor ")))"
+    }
 }
 
 /// Ergebnis eines Abgabe-Uploads oder Trockenlaufs.

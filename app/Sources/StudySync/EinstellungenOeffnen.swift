@@ -12,11 +12,32 @@ import AppKit
 enum EinstellungenOeffnen {
 
     /// Reiternummer aus `EinstellungenView`.
-    enum Reiter: Int {
+    enum Reiter: Int, CaseIterable {
         case allgemein = 1
-        case benachrichtigungen = 2
-        case anmeldungen = 3
-        case wartung = 4
+        case oberflaeche = 2
+        case abgabe = 3
+        case benachrichtigungen = 4
+        case anmeldungen = 5
+        case wartung = 6
+
+        /// Die Zahl, wie sie die `TabView` in `EinstellungenView` als Tag nutzt.
+        var rohwert: Int { rawValue }
+
+        /// Lesbarer Name für die Suchtreffer-Liste.
+        var titel: String {
+            switch self {
+            case .allgemein: return "Allgemein"
+            case .oberflaeche: return "Oberfläche"
+            case .abgabe: return "Abgabe"
+            case .benachrichtigungen: return "Benachrichtigungen"
+            case .anmeldungen: return "Anmeldungen"
+            case .wartung: return "Wartung"
+            }
+        }
+
+        static func bezeichnung(_ wert: Int) -> String {
+            Reiter(rawValue: wert)?.titel ?? ""
+        }
     }
 
     /// - Parameter reiter: gewünschter Reiter. Wird verbraucht, sobald das Fenster

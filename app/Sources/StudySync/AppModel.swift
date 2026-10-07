@@ -1578,6 +1578,10 @@ final class AppModel: ObservableObject {
             args += ["--auto-login"]
         }
         args += ["--no-browser"]
+        // Abgabe-Scan je Kurs: Sekunden, die der Cache gelten darf – 0 = bei
+        // jedem Sync. Die App entscheidet hier, wie oft der Opportunitäts-Scan
+        // laufen darf; ohne dieses Argument würden CLI-Läufe mit 12 h dabeistehen.
+        args += ["--abgabe-max-age", String(AppEinstellungen.abgabeCacheStunden * 3600)]
         return args
     }
 

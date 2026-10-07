@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import filetypes
-from .. import downloadlimit, tls
+from .. import downloadlimit, gueltigkeit, hostlimiter, tls
 from .. import versions
 from ..filetypes import is_supported_file
 from ._support import melde_uebersprungen, ueberspringgrund
@@ -49,9 +49,13 @@ def is_supported(link: str) -> bool:
 
 
 def _page_html(link: str, timeout: float = 60.0) -> str:
+    # Zentrale Drosselung je Host (auch über Prozesse hinweg) – hier kommen
+    # die Seitenaufrufe der Kursliste und der Unterseiten zusammen.
+    hostlimiter.wartez(link)
     req = urllib.request.Request(link, method="GET")
     req.add_header("User-Agent", "StudySync/0.1")
-    _, data, _ = tls.fetch(req, timeout=timeout)
+    _, data, _ = tls.fetch(req, timeout=timeout,
+                           max_bytes=downloadlimit.LISTUNG_MAX_BYTES)
     return data.decode("utf-8", "replace")
 
 
@@ -110,20 +114,58 @@ collect_files = collect_pdfs
 
 
 def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
-              versuche: int = 3) -> str:
+              versuche: int = 3, _bedingt: bool = True) -> str:
     """Lädt eine Datei und legt sie unter dest ab.
 
     Rückgabe: (Status, geschriebener Pfad) von versions.ersetze_mit_version –
     "update"/"unveraendert"/"neu"/"parallel", siehe dort. Eine vom Nutzer
     selbst platzierte Datei bleibt unangetastet; der neue Inhalt landet dann
     als „<Name> (N)“ daneben.
+
+    Zwei Stufen, bevor Bytes fließen:
+
+    1. :func:`gueltigkeit.schnell_unveraendert` – gar kein Request, wenn die
+       Datei vor Kurzem bereits kontrolliert wurde (Server ohne Validator).
+    2. ``If-None-Match``/``If-Modified-Since`` – der Server antwortet mit
+       ``304`` und schickt nichts; der Körper wird nie übertragen.
     """
+    schl = versions.hash_schluessel(dest)
+    if gueltigkeit.schnell_unveraendert(schl, dest, url):
+        return "unveraendert", dest
+
+    # Erst nach dem lokalen Vorab-Skip drosseln: Wer gar nicht fragt, soll
+    # auch nicht warten. Für alle übrigen gilt derselbe Takt wie überall sonst
+    # – ersetzt die bisher feste `sleep(0.4)` am Ende der Schleife, die auch
+    # dann lief, wenn gar kein Request nötig war.
+    hostlimiter.wartez(url)
+
+    alt = gueltigkeit.holen().hole(schl)
+    konditional = (_bedingt and bool(alt) and dest.is_file()
+                   and versions.ist_sync_eigentum(dest))
+
     req = urllib.request.Request(url, method="GET")
     req.add_header("User-Agent", "StudySync/0.1")
     if referer:
         req.add_header("Referer", referer)
-    _, data, _ = tls.fetch(req, timeout=timeout, versuche=versuche,
-                           max_bytes=downloadlimit.grenze())
+    if konditional:
+        for kopf, wert in gueltigkeit.konditions_headers(schl, url).items():
+            req.add_header(kopf, wert)
+
+    status, data, headers = tls.fetch(req, timeout=timeout, versuche=versuche,
+                                      max_bytes=downloadlimit.grenze())
+    if status == 304:
+        if dest.is_file():
+            # Der Server hat bestätigt: nichts geändert. Nur die Prüfzeit
+            # auffrischen – nichts laden, nichts schreiben.
+            gueltigkeit.merke(schl, url,
+                              etag=gueltigkeit.header(headers, "ETag"),
+                              last_modified=gueltigkeit.header(headers, "Last-Modified"))
+            return "unveraendert", dest
+        # 304 ohne lokale Datei (dazwischen gelöscht): einmal ohne Bedingung
+        # neu anfragen. `_bedingt=False` verhindert die Schleife.
+        return _download(url, referer, dest, timeout=timeout, versuche=versuche,
+                         _bedingt=False)
+
     if not data or len(data) == 0:
         raise ValueError("Datei ist leer")
     if dest.suffix.lower() == ".pdf" and not data.startswith(b"%PDF"):
@@ -134,7 +176,15 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
         fh.write(data)
         fh.flush()
         os.fsync(fh.fileno())
-    return versions.ersetze_mit_version(tmp, dest)
+    ergebnis = versions.ersetze_mit_version(tmp, dest)
+    # Erst nach dem Ersetzen merken: Bei "parallel" liegt die Datei unter
+    # einem anderen Pfad, und der ist es, den der nächste Lauf prüft.
+    _, ziel = ergebnis
+    gueltigkeit.merke(versions.hash_schluessel(ziel), url,
+                      etag=gueltigkeit.header(headers, "ETag"),
+                      last_modified=gueltigkeit.header(headers, "Last-Modified"),
+                      size=len(data))
+    return ergebnis
 
 
 def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
@@ -214,6 +264,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
                 on_file(name, "neu", dest)
             rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
             print(f"  [neu] {name} -> {rel_ziel}")
-        time.sleep(0.4)
+        # Kein `time.sleep(0.4)` mehr: das Warten sitzt jetzt in `_download`
+        # direkt vor dem Request (und deckt damit auch die anderen Quellen ab).
 
     print(f"[i] {neu} neu geladen, {skip} übersprungen.")

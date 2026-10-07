@@ -152,7 +152,21 @@ def test_collect_files_mock(tmp_path):
     mock_redirect_resp = MagicMock()
     mock_redirect_resp.__enter__.return_value = mock_redirect_resp
     mock_redirect_resp.geturl.return_value = "https://ac.informatik.uni-freiburg.de/teaching/ws25_26/algo.php"
-    mock_redirect_resp.read.return_value = website_html.encode("utf-8")
+    # Lesbarer als `read.return_value`: Der Body wird in Chunk-Größe
+    # abgefragt (`read(65536)`), und nach dem letzten Stück kommt ein leeres
+    # Bytes – so endet die Schleife, statt dieselbe Antwort zu wiederholen.
+    _rest = [website_html.encode("utf-8")]
+
+    def _read(n=-1):
+        if not _rest:
+            return b""
+        stueck = _rest.pop(0)
+        if n is None or n < 0 or n >= len(stueck):
+            return stueck
+        _rest.insert(0, stueck[n:])
+        return stueck[:n]
+
+    mock_redirect_resp.read.side_effect = _read
 
     with patch.object(session, "fetch_html", side_effect=mock_fetch), \
          patch.object(session._opener, "open", return_value=mock_redirect_resp):

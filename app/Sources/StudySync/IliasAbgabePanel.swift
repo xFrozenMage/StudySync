@@ -115,6 +115,9 @@ struct IliasAbgabePanel: View {
 
     // MARK: - Header Bereich
 
+    /// Kopfzeile: Kursname links, Knöpfe rechts. Der Name bekommt genau die
+    /// Restbreite und wird darin gekappt – ein langer Kursname darf die
+    /// Knöpfe rechts nie mitziehen.
     private var headerBereich: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
@@ -122,6 +125,7 @@ struct IliasAbgabePanel: View {
                     Text(abgabeDaten?.courseName ?? fach.name)
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .lineLimit(1)
+                        .truncationMode(.tail)
 
                     Text("ilias.uni-freiburg.de")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -129,6 +133,8 @@ struct IliasAbgabePanel: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(D.akzent.opacity(0.12), in: Capsule())
+                        // Host-Pille behält ihre Breite, auch bei langem Namen.
+                        .fixedSize()
                 }
 
                 if let daten = abgabeDaten {
@@ -136,11 +142,15 @@ struct IliasAbgabePanel: View {
                         Text("\(daten.assignments.count) Übungseinheiten erfasst")
                             .font(.system(size: 11, design: .rounded))
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
 
-                        if let zeit = daten.formatierteCacheZeit {
-                            Text("• \(zeit)")
+                        if let stand = daten.letzteAbfrageText {
+                            Text(stand)
                                 .font(.system(size: 10, design: .rounded))
                                 .foregroundStyle(.secondary.opacity(0.8))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .help("Der Sync schreibt die Liste hierhin; auf Knopfdruck kann jederzeit frisch geholt werden.")
                         }
                     }
                 } else {
@@ -149,8 +159,12 @@ struct IliasAbgabePanel: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            // Die Restbreite liegt hier: Name, Zähler und Abfragezeit kappen
+            // darin, statt den Kopf auseinanderzuziehen und die Knöpfe
+            // rechts mitzuschieben.
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Button {
                 Task { await ladeUebersicht(refresh: true) }
@@ -169,6 +183,7 @@ struct IliasAbgabePanel: View {
                 .background(D.flaecheListe, in: Capsule())
             }
             .buttonStyle(.plain)
+            .fixedSize()
             .disabled(istAmLaden || uploadLaeuft)
             .help("Erzwingt einen vollständigen Live-Abgleich mit ILIAS via Browser")
         }

@@ -162,3 +162,50 @@ def test_cache_save_and_load(tmp_path, monkeypatch):
     assert len(loaded.assignments) == 1
     assert loaded.assignments[0].week == 1
 
+
+
+# --- Gültigkeit der Abgabe-Liste je Sync (TTL-Gate) -----------------------
+#
+# Die Einstellung „Abgabe-Cache automatisch erneuern" entscheidet darüber, ob
+# der Opportunitäts-Scan beim Sync überhaupt anläuft. 0 = bei jedem Sync,
+# None = nie ablaufen lassen (Oberfläche liest nur), >0 = klassische TTL.
+
+def _lege_cache(monkeypatch, tmp_path, kurs_id=4165011, leer=False, alter_s=0.0):
+    import time
+    monkeypatch.setattr(ilias_abgabe, "ABGABE_CACHE_FILE", tmp_path / "cache.json")
+    info = ilias_abgabe.IliasCourseAbgabeInfo(
+        course_id=kurs_id,
+        course_name="Mathematik II",
+        assignments=[] if leer else [ilias_abgabe.IliasAssignment(
+            ass_id=1, title="Blatt 1", week=1)],
+    )
+    info.cached_at = time.time() - alter_s
+    ilias_abgabe.save_cached_abgabe_info(info)
+    return info
+
+
+def test_ohne_max_age_veraelt_der_cache_nie(tmp_path, monkeypatch):
+    _lege_cache(monkeypatch, tmp_path, alter_s=30 * 86400)
+    assert ilias_abgabe.load_cached_abgabe_info(4165011, max_age_seconds=None) is not None
+
+
+def test_klassische_ttl_faengt_ab(tmp_path, monkeypatch):
+    _lege_cache(monkeypatch, tmp_path, alter_s=13 * 3600)
+    assert ilias_abgabe.load_cached_abgabe_info(4165011, max_age_seconds=12 * 3600) is None
+
+
+def test_bei_jedem_sync_verwirft_auch_einen_frischen_cache(tmp_path, monkeypatch):
+    """0 = der Scan läuft bei jedem Sync – der Cache darf nichts blockieren."""
+    _lege_cache(monkeypatch, tmp_path, alter_s=1)
+    assert ilias_abgabe.load_cached_abgabe_info(4165011, max_age_seconds=0) is None
+
+
+def test_bei_jedem_sync_schont_den_leeren_kurs(tmp_path, monkeypatch):
+    """Semesterpause: ein Kurs ohne Übungseinheiten wird weiter auf 7 Tage gestreckt."""
+    _lege_cache(monkeypatch, tmp_path, leer=True, alter_s=3 * 86400)
+    assert ilias_abgabe.load_cached_abgabe_info(4165011, max_age_seconds=0) is not None
+
+
+def test_leerer_kurs_nach_sieben_tagen_wird_doch_gescannt(tmp_path, monkeypatch):
+    _lege_cache(monkeypatch, tmp_path, leer=True, alter_s=8 * 86400)
+    assert ilias_abgabe.load_cached_abgabe_info(4165011, max_age_seconds=0) is None

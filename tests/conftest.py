@@ -18,6 +18,8 @@ import pytest
 
 from iliascore import config as cfgmod
 from iliascore import ermittlung
+from iliascore import gueltigkeit
+from iliascore import hostlimiter
 from iliascore import versions
 
 
@@ -80,6 +82,48 @@ def echter_hash_cache_nicht_verschmutzen(monkeypatch, tmp_path, request):
     monkeypatch.setattr(versions, "_CACHE", None)
     monkeypatch.setattr(versions, "_CACHE_LOCK", threading.Lock())
     yield
+
+
+@pytest.fixture(autouse=True)
+def echter_http_meta_cache_nicht_beschmutzen(monkeypatch, tmp_path, request):
+    """Gleiche Wache für `.http_meta.json` (ETag/Last-Modified-Cache).
+
+    Reiner Cache statt Besitzstand – aber dieselbe Gefahr wie die anderen
+    Zustandsdateien: ein Test, der die Validatoren echter URLs hineinschreibt,
+    hinterlässt Einträge, die im nächsten Lauf echte Anfragen verhindern
+    würden („kürzlich geprüft, unverändert"). Jeder Test bekommt deshalb
+    eine eigene Datei, und der Singleton wird neu gebaut.
+    """
+    if "touch_real_state" in request.keywords:
+        yield
+        return
+
+    monkeypatch.setattr(gueltigkeit, "standard_pfad", lambda: tmp_path / "http_meta.json")
+    monkeypatch.setattr(gueltigkeit, "_CACHE", None)
+    monkeypatch.setattr(gueltigkeit, "_CACHE_LOCK", threading.Lock())
+    yield
+
+
+@pytest.fixture(autouse=True)
+def drosselung_aus(monkeypatch, tmp_path, request):
+    """Schaltet die Host-Drosselung ab und legt die Sperrdateien ins tmp.
+
+    Der Mindestabstand ist bewusst prozess-global (App und LaunchAgent sollen
+    sich spüren), das würde jeden Test um 0,5–0,7 s je Host und Navigation
+    verteuern und zusätzlich durch den Zufalls-Jitter Zeitmessungen
+    unvorhersehbar machen. Getestet wird die Drosselung selbst mit
+    expliziten Werten in `tests/test_hostlimiter.py`.
+    """
+    if "touch_real_state" in request.keywords:
+        yield
+        return
+
+    vorher = hostlimiter.LIMITER.min_abstand
+    hostlimiter.LIMITER.setze_min_abstand(0.0)
+    hostlimiter.LIMITER._sperrverz = tmp_path / "limiter"
+    yield
+    hostlimiter.LIMITER.setze_min_abstand(vorher)
+    hostlimiter.LIMITER._sperrverz = None
 
 
 @pytest.fixture(autouse=True)

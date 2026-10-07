@@ -795,13 +795,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// Erzwingt die Seitenleisten-Breite der Variante D (232). SwiftUI legt
-    /// `ideal` nur beim Erstaufbau an – nach einer manuell gezogenen Trennlinie
-    /// bzw. Fenster-Wiederherstellung merkt es sich den alten Wert. Deshalb die
-    /// Breite hier direkt setzen.
+    /// Erzwingt die in den Einstellungen gewählte Seitenleisten-Breite (Standard
+    /// 232). SwiftUI legt `ideal` nur beim Erstaufbau an – nach einer manuell
+    /// gezogenen Trennlinie bzw. Fenster-Wiederherstellung merkt es sich den
+    /// alten Wert. Deshalb die Breite hier direkt setzen.
     private func wendeSeitenleistenBreiteAn() {
         guard let fenster = hauptFenster, let content = fenster.contentView else { return }
-        let ziel = D.sidebarBreite
+        let ziel = AppEinstellungen.seitenleistenBreite
         var stapel = [content]
         while let view = stapel.popLast() {
             if let teiler = view as? NSSplitView, teiler.subviews.count >= 2 {

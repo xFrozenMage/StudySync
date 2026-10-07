@@ -12,6 +12,7 @@ struct FachListeView: View {
     @State private var vorlageFeedback: String?
     @State private var entfernenFehler: String?
     @State private var fachManifest: AppModel.FachManifest?
+    @State private var sidebarBreite = AppEinstellungen.seitenleistenBreite
     @StateObject private var faecherStore = KartenFaecherStore()
     private static let dashboardID = "__dashboard__"
 
@@ -32,9 +33,9 @@ struct FachListeView: View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(
-                    min: D.sidebarBreite,
-                    ideal: D.sidebarBreite,
-                    max: D.sidebarBreite
+                    min: sidebarBreite,
+                    ideal: sidebarBreite,
+                    max: sidebarBreite
                 )
         } detail: {
             if let fach = ausgewaehlt {
@@ -45,6 +46,9 @@ struct FachListeView: View {
             }
         }
         .navigationTitle("StudySync")
+        .onReceive(NotificationCenter.default.publisher(for: .seitenleistenBreiteGeaendert)) { _ in
+            sidebarBreite = AppEinstellungen.seitenleistenBreite
+        }
         .toolbarBackground(.hidden, for: .windowToolbar)
         // Variante D ist ein Dunkel-Design mit festen Werten. Ohne diese
         // Vorgabe würden die halbtransparenten Weiß-Flächen je nach

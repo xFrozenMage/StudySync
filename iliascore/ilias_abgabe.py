@@ -84,6 +84,14 @@ HERE = Path(__file__).resolve().parent.parent
 ABGABE_CACHE_FILE = HERE / "ilias_abgaben_cache.json"
 
 
+#: Wie lange eine Abgabe-Liste als aktuell gilt, bevor sie neu vom Server
+#: geholt wird. Gilt sowohl für den Opportunitäts-Scan beim Sync (läuft nur,
+#: wenn der Cache abgelaufen ist) als auch für die Oberfläche, die ohnehin
+#: nur noch liest. Ein Kurs ohne Übungseinheiten streckt die Laufzeit über
+#: die adaptive TTL in :func:`load_cached_abgabe_info` auf bis zu 7 Tage.
+ABGABE_SCAN_TTL_S: float = 12 * 3600.0
+
+
 def load_cached_abgabe_info(course_id: int, group_id: int | str | None = None, max_age_seconds: float | None = None) -> IliasCourseAbgabeInfo | None:
     """Lädt zwischengespeicherte Abgabe-Informationen (Gruppen & Einheiten) aus ilias_abgaben_cache.json."""
     if not ABGABE_CACHE_FILE.exists():
@@ -100,12 +108,17 @@ def load_cached_abgabe_info(course_id: int, group_id: int | str | None = None, m
         # Adaptive TTL: Hat der Kurs aktuell 0 Übungseinheiten (z. B. Semesterpause oder
         # reine Vorlesung ohne Übungsblatt-Upload), wird der Server nicht alle 12h
         # unnötig belastet, sondern die Gültigkeit auf bis zu 7 Tage gestreckt.
+        # Das gilt auch dann, wenn ausdrücklich "bei jedem Sync" gewünscht ist
+        # (max_age_seconds == 0) – ein leerer Kurs bleibt ein leerer Kurs.
         effective_max_age = max_age_seconds
-        if not assignments_raw and max_age_seconds is not None and max_age_seconds > 0:
+        if not assignments_raw and max_age_seconds is not None:
             effective_max_age = max(max_age_seconds, 7 * 86400.0)
 
-        if effective_max_age is not None and effective_max_age > 0:
-            if time.time() - cached_at > effective_max_age:
+        # 0 heißt "sofort veraltet" und wird hier bewusst NICHT als "nie
+        # veraltet" gelesen (das ist None); nur so kann der Sync-Scan eine
+        # bewusst gewählte Erneuerung je Lauf durchsetzen.
+        if effective_max_age is not None:
+            if effective_max_age <= 0 or time.time() - cached_at > effective_max_age:
                 return None
         groups = [IliasGroup(**g) for g in cdata.get("groups", [])]
         sel_g = IliasGroup(**cdata["selected_group"]) if cdata.get("selected_group") else None

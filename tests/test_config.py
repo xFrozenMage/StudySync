@@ -34,6 +34,16 @@ class ConfigTest(unittest.TestCase):
         fach2, created2 = config.add_fach(cfg, 1, "Mathe", quelle="ilias")
         self.assertFalse(created2)
 
+    def test_add_fach_hat_keine_abgabe(self):
+        # Beim Anlegen wird keine Abgabe gewählt. Der leere Schlüssel ist
+        # Absicht: er trennt „frisch angelegt" vom Altbestand, den die
+        # Vervollständigung mit ILIAS füllt, und er lässt beide Karten
+        # (Regeln & Abgaben) dieselbe Antwort zeigen.
+        cfg = {"fach": []}
+        fach, _ = config.add_fach(cfg, 1, "Mathe", quelle="ilias")
+        self.assertEqual(fach.get("abgaben"), [])
+        self.assertNotIn("abgabe_aus", fach)
+
     def test_add_fach_web_regeln(self):
         cfg = {"fach": []}
         fach, _ = config.add_fach(cfg, 42, "Web Test", quelle="html", link="http://x.de/kurs")

@@ -702,16 +702,26 @@ struct FachDetailView: View {
 
     /// Kopf in einer Zeile: Titel und Seite links, Suchfeld, Menü und Sync
     /// rechts – auf Höhe der Überschrift, nicht in einer eigenen Leiste darüber.
-    /// Der Titel behält den Rest der Breite und kappt erst zuletzt, damit die
-    /// Aktionen nie springen.
+    /// Der Titel bekommt genau die Restbreite und kappt darin; die rechten
+    /// Aktionen haben feste Größen und bleiben deshalb immer an derselben
+    /// Stelle, egal wie lang der Fachname ist.
     private var kopfZeile: some View {
         HStack(alignment: .center, spacing: 10) {
             titelBlock
-                .layoutPriority(1)
+                // Ohne diesen Rahmen meldet der Text seine volle Breite als
+                // Idealbreite an und schiebt das Suchfeld und den Sync-Button
+                // aus der Leiste.
+                .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 24)
+            // Das Suchfeld darf schrumpfen (200 → 140), aber erst nach dem
+            // Titel: mit eigenem Vorrang behält es seine Breite, solange
+            // Platz für den Titel übrig bleibt.
             suchFeld
+                .layoutPriority(1)
             aktionsMenue
             syncButton
+                // Nie zusammendrücken lassen: Der Button sitzt immer rechts.
+                .fixedSize()
         }
         .padding(.top, D.kopfAbstandOben)
         .frame(minHeight: D.kopfHoehe, alignment: .top)
@@ -1556,7 +1566,7 @@ struct FachDetailView: View {
         let ordner = model.fachOrdner(fuer: fach)
         Task {
             let ergebnisse = await Task.detached(priority: .userInitiated) {
-                SuchService().begriffeSuche(in: ordner, begriff: begriff)
+                SuchService.geteilt.begriffeSuche(in: ordner, begriff: begriff)
             }.value
             suchTreffer = ergebnisse
             suchtLaeuft = false

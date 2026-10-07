@@ -11,12 +11,22 @@ struct SuchTreffer: Identifiable {
 
 /// Durchsucht den Download-Ordner eines Faches nach Begriffen – im Dateinamen
 /// und im PDF-Volltext (PDFKit, komplett offline).
+///
+/// Bewusst eine einzige Instanz mit einem Cache über alle Suchen hinweg
+/// (`geteilt`). Als `struct` mit Instanz-Cache wäre jeder Aufruf
+/// `SuchService().begriffeSuche(...)` eine frische, leere Zwischenablage –
+/// bei jedem Tastendruck würde derselbe PDF-Volltext noch einmal aus der
+/// Datei extrahiert, obwohl er vor einer Sekunde schon da war.
 struct SuchService {
-    private let cache = NSCache<NSString, NSString>()
+    /// Ein Cache für alle Suchen; `NSCache` ist thread-safest.
+    private static let cache: NSCache<NSString, NSString> = {
+        let c = NSCache<NSString, NSString>()
+        c.countLimit = 200
+        return c
+    }()
 
-    init() {
-        cache.countLimit = 200
-    }
+    /// Die eine Instanz, die alle Aufrufe benutzen.
+    static let geteilt = SuchService()
 
     func begriffeSuche(in ordner: URL, begriff: String) -> [SuchTreffer] {
         let woerter: [String] = begriff
@@ -63,13 +73,30 @@ struct SuchService {
     }
 
     private func pdfText(_ url: URL) -> String? {
-        guard let doc = PDFDocument(url: url), let text = doc.string, !text.isEmpty else { return nil }
-        let key = NSString(string: url.path)
-        if let kandidat = cache.object(forKey: key) {
+        // ZUERST nachschlagen, DANACH parsen. Umgekehrt – wie bisher – kostet
+        // jeder Tastendruck die Extraktion des kompletten PDF-Textes, und der
+        // Cache greift erst, wenn die Arbeit längst erledigt ist.
+        let schlüssel = cacheSchluessel(url)
+        if let kandidat = Self.cache.object(forKey: schlüssel) {
             return kandidat as String
         }
-        cache.setObject(NSString(string: text), forKey: key)
+        guard let doc = PDFDocument(url: url), let text = doc.string, !text.isEmpty else { return nil }
+        Self.cache.setObject(NSString(string: text), forKey: schlüssel)
         return text
+    }
+
+    /// Cache-Schlüssel aus Pfad UND Änderungszeit.
+    ///
+    /// Nur der Pfad hieße: Wird ein Blatt vom Dozenten ersetzt, zeigt die
+    /// Suche weiter den alten Volltext an, bis die App neu startet. Die
+    /// Änderungszeit gehört deshalb mit in den Schlüssel – dann fällt der
+    /// Eintrag genau dann aus, wenn die Datei wirklich anders geworden ist.
+    private func cacheSchluessel(_ url: URL) -> NSString {
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate]
+        if let datum = mtime as? Date {
+            return NSString(string: "\(url.path)#\(datum.timeIntervalSince1970)")
+        }
+        return NSString(string: url.path)
     }
 
     private func trefferKontext(woerter: [String], in text: String) -> String? {

@@ -82,7 +82,11 @@ def _wartezeit(basis: float, versuch: int, e: Exception | None = None) -> float:
                     return max(0.0, min((datum - jetzt).total_seconds(), _MAX_RETRY_AFTER_S))
                 except Exception:
                     pass
-    return basis ** (versuch - 1)
+    # Kap auch für den eigenen Backoff: `basis ** (versuch - 1)` wächst bei
+    # höheren `versuche`-Werten ins Absurde (2.0 ** 9 = 512s). Begrenzt wie
+    # Retry-After, damit ein künftiger Aufrufer mit mehr Versuchen den Sync
+    # nicht stundenlang anhält.
+    return min(basis ** (versuch - 1), _MAX_RETRY_AFTER_S)
 
 
 def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0,
@@ -100,6 +104,12 @@ def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0,
     angefangen, sonst beim Lesen abgebrochen. Eine zu große Datei ist kein
     Netzwerkfehler, sondern ein `ZuGrossError` aus :mod:`iliascore.downloadlimit`
     – ohne Wiederholung, denn ein zweiter Versuch würde nur wieder abbruch.
+
+    ``304 Not Modified`` ist kein Fehler: urllib.wirft für jede Statuscode
+    außer 2xx/3xx einen ``HTTPError``, für 304 also auch. Ohne diese Stelle
+    würde eine konditionale Anfrage (``If-None-Match``) als Ausnahme
+    durchgereicht und der Aufrufer müsste sie wie einen Fehler behandeln.
+    Hier ist 304 ein erfolgreicher "nichts geändert"-Befund mit leerem Body.
     """
     for versuch in range(1, versuche + 1):
         try:
@@ -110,6 +120,8 @@ def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0,
                         downloadlimit.lies_mit_grenze(resp, max_bytes),
                         dict(resp.headers))
         except urllib.error.HTTPError as e:
+            if e.code == 304:
+                return 304, b"", dict(e.headers or {})
             if e.code in _WARTBARE_HTTP_STATUS and versuch < versuche:
                 time.sleep(_wartezeit(backoff_sekunden, versuch, e))
                 continue

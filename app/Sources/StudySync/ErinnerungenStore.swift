@@ -69,11 +69,19 @@ final class ErinnerungenStore {
                 er.notes = "Abgabe-Quelle: \(termin.quelle)"
                 if let d = termin.datum {
                     let cal = Calendar.autoupdatingCurrent
-                    let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: d)
+                    // Vorwarnzeit aus den Einstellungen: Die Erinnerung wird um
+                    // diese Tage VOR die eigentliche Abgabefrist gelegt, damit
+                    // genug Puffer bleibt. 0 = exakt zur Frist.
+                    let vorlauf = max(0, AppEinstellungen.abgabeVorwarnzeitTage)
+                    let faellig = cal.date(byAdding: .day, value: -vorlauf, to: d) ?? d
+                    let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: faellig)
                     er.dueDateComponents = comps
                     er.startDateComponents = comps
-                    // Fälligkeits-Alarm, damit macOS zur Abgabezeit einen Systemalarm auslöst.
-                    er.addAlarm(EKAlarm(absoluteDate: d))
+                    // Fälligkeits-Alarm, damit macOS zur Vorwarnzeit einen Systemalarm auslöst.
+                    er.addAlarm(EKAlarm(absoluteDate: faellig))
+                    if vorlauf > 0 {
+                        er.notes = "Abgabe-Quelle: \(termin.quelle)\nFrist: \(hinweisDatum) – Erinnerung \(vorlauf) Tag(e) vorher."
+                    }
                 }
                 if let kalender = self.zielKalender() {
                     er.calendar = kalender

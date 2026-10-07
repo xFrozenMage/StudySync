@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .. import downloadlimit, filetypes, tls, versions
+from .. import downloadlimit, filetypes, hostlimiter, tls, versions
 from . import website as htmlpage
 from ._support import melde_uebersprungen, ueberspringgrund
 from ..filetypes import is_supported_file
@@ -36,6 +36,11 @@ PERIODS_URL = f"{DAPHNE_BASE}/periods/"
 
 HERE = Path(__file__).resolve().parent.parent.parent
 DEFAULT_SESSION_FILE = HERE / "session_daphne.json"
+
+#: Obergrenze für direkt verlinkte Lehrstuhl-Seiten je Kurs. Ein Kurs, der
+#: hundert externe Verweise enthält, soll nicht hundert fremde Server in
+#: schneller Folge anfahren – die Folien stehen ohnehin auf den ersten.
+MAX_EXT_SEITEN = 20
 
 _HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _CSRF_INPUT_RE = re.compile(r'name=["\']csrfmiddlewaretoken["\']\s+value=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -175,12 +180,17 @@ class DaphneSession:
 
     def fetch_html(self, url: str, referer: str | None = None, timeout: float = 30.0) -> str:
         """Führt einen GET-Request aus und liefert den decodierten HTML-String."""
+        # Zentrale Drosselung je Host: Der Kurs-Aufruf, die Übungsblatt-
+        # Detailseiten und die Lehrstuhl-Seiten laufen hier alle über denselben
+        # Punkt. Vorher kam die Pause nur dort vor, wo zufällig ein sleep
+        # stand – in den Schleifen selbst gar keine.
+        hostlimiter.wartez(url)
         req = urllib.request.Request(url, method="GET")
         req.add_header("User-Agent", "StudySync/0.1")
         if referer:
             req.add_header("Referer", referer)
         with self._opener.open(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", "replace")
+            return downloadlimit.lies_listung(resp).decode("utf-8", "replace")
 
     def is_authenticated(self) -> bool:
         """Prüft, ob die gespeicherte Session aktuell gültig eingeloggt ist."""
@@ -393,6 +403,7 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
     interne_subpages: list[str] = []
 
     # 1. Links auf der Kursseite analysieren
+    externe_ziele_direkt = 0
     for m in _HREF_RE.finditer(html):
         href = m.group(1).strip()
         link_text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
@@ -408,8 +419,21 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
                 gefundene_dateien.setdefault(target, (folder, name, target))
             continue
 
-        # Interne Daphne-Links prüfen
-        if t.hostname == DAPHNE_HOST:
+        # Ein Host-Name endet nie mit einem Slash. Die alte Bedingung
+        # `not t.hostname.endswith("uni-freiburg.de/")` war deshalb immer wahr –
+        # nicht "tot", sondern permanent durchlässig, und bei `hostname is None`
+        # (z. B. `https:///pfad`) ohnehin ein AttributeError.
+        #
+        # Neu: erst benennen, was gemeint ist, dann zuordnen. Lehrstuhl- und
+        # Institutssiten liegen auf *.uni-freiburg.de (cca.informatik,
+        # ad-wiki, tf) – sie bekommen eine eigene Klasse mit Obergrenze, damit
+        # ein Kurs mit hundert externen Verweisen nicht hundert fremde Server
+        # anfährt. Alles andere wird bewusst ignoriert.
+        host = (t.hostname or "").lower()
+        if not host:
+            continue
+        if host == DAPHNE_HOST:
+            # Interne Daphne-Links
             if t.path.startswith(course_path):
                 subpath = t.path[len(course_path):].strip("/")
                 if subpath.startswith("links/"):
@@ -417,10 +441,12 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
                     externe_links.append(target)
                 elif any(sub in subpath.lower() for sub in ("sheet", "exercise", "assignment", "material", "uebung")):
                     interne_subpages.append(target)
-        elif t.scheme in ("http", "https") and not t.hostname.endswith("uni-freiburg.de/"):
-            # Direkte externe Links auf Lehrstuhlseiten (z. B. cca.informatik, ad-wiki, ac.informatik)
-            if any(term in (t.hostname or "") for term in ("informatik", "tf.uni-freiburg")):
+        elif t.scheme in ("http", "https") and (
+                host.endswith(".uni-freiburg.de") or host == "uni-freiburg.de"):
+            if externe_ziele_direkt < MAX_EXT_SEITEN:
+                externe_ziele_direkt += 1
                 externe_links.append(target)
+        # Alles andere (private Seiten, Suchmaschinen, mailto:) bleibt draußen.
 
     # 2. Daphne-interne Subpages (z. B. Übungsblatt-Detailseiten) untersuchen
     for subpage in set(interne_subpages):
@@ -443,12 +469,16 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
     # 3. Externe verlinkte Lehrstuhlseiten verfolgen (für Vorlesungsfolien)
     for ext_link in set(externe_links):
         try:
+            # Drosselung auch hier: die Lehrstuhl-Seiten liegen auf anderen
+            # Hosts als Daphne, bekommen also ihren eigenen Takt – aber immer
+            # noch einen. Vorher wurde die Menge in schneller Folge abgearbeitet.
+            hostlimiter.wartez(ext_link)
             # Weiterleitungsziel ermitteln (z.B. /links/webseite/ -> https://cca.informatik.../cpp/ss25/)
             req = urllib.request.Request(ext_link, method="GET")
             req.add_header("User-Agent", "StudySync/0.1")
             with sess._opener.open(req, timeout=15.0) as resp:
                 final_url = resp.geturl()
-                ext_html = resp.read().decode("utf-8", "replace")
+                ext_html = downloadlimit.lies_listung(resp).decode("utf-8", "replace")
 
             # Nur externe Webseiten durchsuchen, nicht zurück zu Daphne
             if urllib.parse.urlparse(final_url).hostname != DAPHNE_HOST:

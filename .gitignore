@@ -27,6 +27,12 @@ logs/
 # Ermittelte Dateiendungen je Quellen-Bindung
 .endungen_cache.json
 
+# HTTP-Validatoren (ETag/Last-Modified) je Ziel-Datei
+.http_meta.json
+
+# Sperrdateien der pro Host-Drosselung
+.limiter/
+
 # Abgabetermin-Bestätigungen / Vorschläge
 .abgaben_bestaetigt.json
 AppIcon.icns

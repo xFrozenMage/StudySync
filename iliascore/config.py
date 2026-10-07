@@ -777,6 +777,12 @@ def add_fach(cfg: dict, fach_id, name: str, quelle: str = "ilias",
         "regeln": deepcopy(DEFAULT_REGELN),
         "ziel": deepcopy(DEFAULT_ZIEL),
         "extraktion": deepcopy(DEFAULT_EXTRAKTION),
+        # Beim Anlegen wird keine Abgabe gewählt: die Liste ist leer, aber
+        # da. Der Schlüssel unterscheidet damit auch Altbestand (ohne Schlüssel,
+        # wird migriert) von „frisch angelegt, noch nichts gewählt" – sonst
+        # füllt die Vervollständigung beim nächsten Fach-Befehl ILIAS nach,
+        # obwohl niemand es gewählt hat.
+        "abgaben": [],
     }
     bindung = {"quelle": str(quelle), "id": "0"}
     if link:

@@ -551,3 +551,133 @@ def test_ilias_sync_beobachtet_die_endungen():
     quelle = inspect.getsource(run.download_course_sorted)
     assert "ermittlung.beobachte(fach, gesehen)" in quelle
     assert "endungen_gesehen=gesehen" in quelle
+
+
+# --- Nextcloud: Validatoren aus dem PROPFIND auswerten --------------------
+#
+# Der PROPFIND liefert ETag und Last-Modified ohnehin mit; vorher standen sie
+# ungenutzt im XML. Jetzt entscheiden sie, ob überhaupt geladen wird.
+
+from iliascore import gueltigkeit, versions  # noqa: E402
+from iliascore.quellen import nextcloud  # noqa: E402
+
+_DAV_META = """<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/index.php/s/tok/Blatt03.pdf</d:href>
+    <d:propstat><d:prop>
+      <d:getetag>"eins"</d:getetag>
+      <d:getlastmodified>Mon, 01 Jan 2026 00:00:00 GMT</d:getlastmodified>
+      <d:getcontentlength>18</d:getcontentlength>
+    </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>"""
+
+
+class _FakeShare:
+    """Share ohne Netz: Listing fest, Download zählt die Anrufe."""
+
+    host = "https://nc.example.org"
+    token = "tok"
+
+    def __init__(self, xml: str):
+        self.xml = xml
+        self.downloads: list[str] = []
+
+    def _throttle(self, *a, **k):
+        pass
+
+    def propfind(self, path, depth=None):
+        return self.xml
+
+    def _dav_rel_from_href(self, href):
+        pfx = "/index.php/s/tok/"
+        return href.split(pfx, 1)[-1]
+
+    def walk(self, endungen=None, beobachte=None, meta=None):
+        behalte = (None if endungen is None
+                   else lambda rel: rel.lower().endswith(tuple(endungen)))
+        return nextcloud._alle_pfade(self, behalte=behalte,
+                                     beobachte=beobachte, meta=meta)
+
+    def download_url(self, rel):
+        return f"{self.host}/index.php/s/tok/download?path=&files={rel}"
+
+    def download(self, rel, dest):
+        self.downloads.append(rel)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"%PDF-1.4 frisch")
+        versions.registriere_bestand(dest)
+        return "neu", dest
+
+
+def _web_fach():
+    return {"quelle": "web", "link": "https://nc.example.org/index.php/s/tok/"}
+
+
+def _leg_lokal_an(fach, target_root, etag, inhalt=b"%PDF-1.4 vorhanden"):
+    """Datei wie nach einem früheren Sync anlegen – plus gespeicherte Validatoren."""
+    from iliascore.organize import Sorter
+    dest = Sorter(fach, target_root).final_dest("", "Blatt03.pdf")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(inhalt)
+    versions.registriere_bestand(dest)
+    gueltigkeit.merke(versions.hash_schluessel(dest),
+                      _FakeShare("").download_url("Blatt03.pdf"),
+                      etag=etag, last_modified="Mon, 01 Jan 2026 00:00:00 GMT",
+                      size=len(inhalt))
+    return dest
+
+
+def test_nextcloud_propfind_verhindert_den_download(monkeypatch, tmp_path, capsys):
+    from iliascore.quellen import nextcloud
+    fach = _web_fach()
+    _leg_lokal_an(fach, tmp_path, etag='"eins"')
+    sess = _FakeShare(_DAV_META)
+    monkeypatch.setattr(nextcloud, "open_session", lambda link, pw=None: sess)
+
+    nextcloud.sync_fach(fach, tmp_path)
+
+    assert sess.downloads == [], "gleicher ETag darf keinen Download auslösen"
+    assert "unverändert: Blatt03.pdf" in capsys.readouterr().out
+
+
+def test_nextcloud_propfind_loest_download_aus(monkeypatch, tmp_path, capsys):
+    from iliascore.quellen import nextcloud
+    fach = _web_fach()
+    _leg_lokal_an(fach, tmp_path, etag='"ander"')
+    sess = _FakeShare(_DAV_META)
+    monkeypatch.setattr(nextcloud, "open_session", lambda link, pw=None: sess)
+
+    nextcloud.sync_fach(fach, tmp_path)
+
+    assert sess.downloads == ["Blatt03.pdf"], "geänderter ETag muss laden"
+    assert "[neu] Blatt03.pdf" in capsys.readouterr().out
+
+
+def test_nextcloud_ohne_gespeichertem_validator_wird_geladen(monkeypatch, tmp_path,
+                                                             capsys):
+    """Server ohne ETag (nur size): Bytezahl allein beweist nichts."""
+    from iliascore.quellen import nextcloud
+    fach = _web_fach()
+    _leg_lokal_an(fach, tmp_path, etag="")
+    sess = _FakeShare(_DAV_META)
+    monkeypatch.setattr(nextcloud, "open_session", lambda link, pw=None: sess)
+
+    nextcloud.sync_fach(fach, tmp_path)
+
+    assert sess.downloads == ["Blatt03.pdf"]
+
+
+def test_nextcloud_gleicher_etag_und_gleiche_groesse_faellt_aus(monkeypatch, tmp_path):
+    """Gleiche Länge, anderer Inhalt: der ETag muss entscheiden, nicht die size."""
+    from iliascore.quellen import nextcloud
+    fach = _web_fach()
+    # Dieselbe Bytezahl wie im Listing (18), anderer ETag.
+    _leg_lokal_an(fach, tmp_path, etag='"ander"')
+    sess = _FakeShare(_DAV_META)
+    monkeypatch.setattr(nextcloud, "open_session", lambda link, pw=None: sess)
+
+    nextcloud.sync_fach(fach, tmp_path)
+
+    assert sess.downloads == ["Blatt03.pdf"]

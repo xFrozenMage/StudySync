@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from iliascore import downloadlimit, filetypes, manifest, versions
+from iliascore import downloadlimit, filetypes, gueltigkeit, hostlimiter, manifest, versions
 from iliascore.config import atomic_write_text, ConfigUnlesbarFehler
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -594,26 +594,87 @@ def http_opener():
     return opener, cj
 
 
-def head_pdf(opener, href: str) -> tuple[tuple[str, str], int, str]:
-    """HEAD-Request: liefert (content-type, content-length) und Status."""
+# Trenner für die Validatoren im gepackten HEAD-String. Bewusst kein
+# Semikolon: in einem Content-Disposition-Filename stehen selbst welche, und
+# alle bisherigen Leser trennen an ";" und nehmen die ersten drei Teile.
+_VALID_TRENN = "\x1f"
+
+
+def head_pdf(opener, href: str) -> tuple[str, int, str]:
+    """HEAD-Request: liefert (gepacktes meta, Status, content-type).
+
+    ``meta`` ist weiterhin ``content-type;content-length;content-disposition``
+    – und dahinter, abgetrennt durch ``\x1f``, die Validatoren ``Last-Modified``
+    und ``ETag`` der Antwort. Die beiden Header waren bisher in der Antwort
+    enthalten, aber nirgends abgelegt; deshalb musste jede unveränderte Datei
+    beim nächsten Sync komplett per GET übertragen werden, obwohl der Server
+    die Entscheidung auf einen zusätzlichen Header bereits hätte treffen
+    können. Genau das ändert dieser kleine Anhängsel-Teil.
+
+    Auf einen Fehler (403, 404, Timeout) folgt wie bisher ein leerer String;
+    dort gibt es nichts, das sich lohnte zu speichern.
+    """
     req = urllib.request.Request(href, method="HEAD")
     try:
         with opener.open(req, timeout=20) as resp:
             ct = resp.headers.get("Content-Type", "")
             cl = resp.headers.get("Content-Length", "")
             disp = "".join(resp.headers.get_all("Content-Disposition", []) or [])
-            return (";".join([ct, cl, disp])), resp.status, ct.lower()
+            lm = resp.headers.get("Last-Modified", "") or ""
+            etag = resp.headers.get("ETag", "") or ""
+            return (";".join([ct, cl, disp])
+                    + _VALID_TRENN + lm + _VALID_TRENN + etag,
+                    resp.status, ct.lower())
     except urllib.error.HTTPError as e:
         return "", e.code, (e.headers.get("Content-Type") or "").lower()
     except Exception:
         return "", -1, ""
 
 
+def _validatoren(meta: str) -> tuple[str, str]:
+    """(Last-Modified, ETag) aus dem gepackten HEAD-String.
+
+    Wer die Validatoren nicht mitliefern kann (Mock, alte Zeile), bekommt zwei
+    leere Strings zurück; dann wird wie bisher über die Größe und am Ende über
+    den Inhaltshash entschieden. Es ändert sich also nichts an altem Verhalten,
+    außer dass die beiden Header, die ohnehin schon da waren, endlich
+    ausgewertet werden.
+    """
+    teile = (meta or "").split(_VALID_TRENN)
+    if len(teile) < 3:
+        return "", ""
+    return teile[1].strip(), teile[2].strip()
+
+
+class _StoppKontext(threading.local):
+    """Der Abbruch-Event des laufenden Downloads, pro Thread getrennt.
+
+    Bewusst kein dritter Parameter von `get_pdf`: Der Aufruf steht in einem
+    Worker-Thread, dessen Signatur an zwei Stellen von Tests nachgebaut wird –
+    und ein Abbruchsignal gehört ohnehin in den laufenden Vorgang, nicht in
+    die Liste der Operanden.
+    """
+
+    stopp: "threading.Event | None" = None
+
+
+_STOOP = _StoppKontext()
+
+
 def get_pdf(opener, href: str) -> bytes | None:
     """GET-Request: liefert den Dateiinhalt (nur bei 200/206).
 
     Der Timeout gilt pro Socket-Operation; das globale Default-Timeout wird
-    bewusst nicht angefasst (Thread-Sicherheit).
+    bewusst nicht angefasst (Thread-Sicherheit). Er liegt absichtlich HÖHER
+    als die Wartezeit des Aufrufers: eine große Datei über langsamer Leitung
+    darf länger als eine Minute brauchen, sonst würde der Sync jetzt Dateien
+    abbrechen, die vorher noch angekommen sind.
+
+    Ein gesetzter Abbruch-Event (:class:`_StoppKontext`, von `download_one`
+    eingetragen) kürzt das trotzdem ab: Der Aufrufer verwirft nach Ablauf der
+    Wartefrist den Thread und setzt das Event – der Thread verlässt die
+    Leseschleife spätestens nach dem nächsten Chunk und hinterlässt höchstens
+    eine .part-Datei, die ohnehin nie fertig wird.
 
     Über :data:`~iliascore.downloadlimit.MAX_DOWNLOAD_BYTES` große Dateien
     werden abgebrochen: Ist die Größe aus dem `Content-Length` bekannt, wird
@@ -624,9 +685,13 @@ def get_pdf(opener, href: str) -> bytes | None:
     req = urllib.request.Request(href)
     try:
         with opener.open(req, timeout=120) as resp:
-            return downloadlimit.lies_mit_grenze(resp)
+            return downloadlimit.lies_mit_grenze(resp, stopp=_STOOP.stopp)
     except downloadlimit.ZuGrossError:
         raise
+    except downloadlimit.AbgebrochenError:
+        # Kein Fehler: der Aufrufer hat selbst abgebrochen und liest das
+        # Ergebnis ohnehin nicht mehr.
+        return None
     except Exception:
         return None
 
@@ -685,8 +750,12 @@ def _ist_uebungs_ziel(folder_context: str, dest: Path) -> bool:
     return "uebung" in text or "übung" in text
 
 
-def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) -> None:
+def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) -> Path:
     """Legt die heruntergeladene Datei atomar unter dest (oder daneben) ab.
+
+    Rückgabe ist der tatsächlich beschriebene Pfad (bei „parallel“ also der
+    Platzhalter-Name), damit der Aufrufer die Validatoren genau dort
+    hinterlegen kann.
 
     Jede vom Sync geschriebene Datei wird als Sync-Eigentum registriert
     (Hash-Cache). Bei gleichem Namen + anderem Inhalt einer bereits vom Sync
@@ -709,9 +778,28 @@ def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) 
         print(f"  [überspringen] unverändert: {dest.name}", flush=True)
     else:
         print(message, flush=True)
+    return ziel
 
 
-def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool = False):
+def _zuletzt_geprueft(dest: Path, href: str, pruefe_version: bool) -> bool:
+    """True, wenn für diese Datei innerhalb des Prüfabstands alles passte.
+
+    Netzwerk-freier Ausweg ganz am Anfang: Wurde die Datei vor Kurzem
+    kontrolliert und ist sie lokal noch dieselbe, wird weder HEAD noch GET
+    gesendet. Ohne diese Stelle kostet jeder Sync pro Datei mindestens einen
+    HEAD – bei 400 Dateien also 400 Anfragen, nur um dieselbe Antwort wie vor
+    drei Stunden zu bekommen.
+    """
+    if pruefe_version:
+        return False
+    if not gueltigkeit.schnell_unveraendert(versions.hash_schluessel(dest), dest, href):
+        return False
+    print(f"  [überspringen] kürzlich geprüft: {dest.name}", flush=True)
+    return True
+
+
+def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool = False,
+                 stopp: threading.Event | None = None):
     """Lädt genau eine Datei herunter (in eigenem Thread ausführbar).
 
     dest ist der Zielpfad INKLUSIVE Dateiname (ggf. mit Unterordner-Pfad).
@@ -724,6 +812,10 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
     ein Blatt mit gleichem Namen ersetzt, wird die alte Version als .v<N>-Backup
     gesichert und eine "[version]"-Zeile für die App ausgegeben.
     """
+    if stopp is not None:
+        # Jeder Worker-Thread bedient genau eine Datei; der Context lebt also
+        # so lange wie der Vorgang, für den er gesetzt wird.
+        _STOOP.stopp = stopp
     try:
         cname = sanitize(name)
         sfx = filetypes.get_supported_extension(cname)
@@ -731,6 +823,8 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             dest = dest.with_name(cname)
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
                 print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
+                return True
+            if _zuletzt_geprueft(dest, href, pruefe_version):
                 return True
 
         meta, status, ctype = head_pdf(opener, href)
@@ -756,6 +850,28 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             dest = dest.with_name(cname)
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
                 print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
+                return True
+            if _zuletzt_geprueft(dest, href, pruefe_version):
+                return True
+
+        # Der HEAD war ohnehin nötig (Erkennung von Name/Typ/Größe) – und er
+        # hat uns die Validatoren mitgebracht. Stimmen sie mit dem lokal
+        # gespeicherten Stand überein, ist die Datei unverändert: dann fällt
+        # das GET komplett aus, also die eigentliche Übertragung. Vor dieser
+        # Stelle wurde der Körper der Datei bei jedem Sync neu geladen und
+        # erst danach per SHA-256 als identisch erkannt.
+        lm, etag = _validatoren(meta)
+        # Ausdrücklich AUCH bei `pruefe_version`: Genau dort wurde vorher jede
+        # Übungsblatt-Ausgabe komplett heruntergeladen, nur um sie per SHA-256
+        # als unverändert zu erkennen. Die Validatoren sagen dasselbe ohne den
+        # Körper – und wenn der Server keine mitliefert, bleibt es bei der alten
+        # Hash-Prüfung.
+        if sfx and status == 200:
+            schl = versions.hash_schluessel(dest)
+            if gueltigkeit.gleicht(schl, dest, url=href, etag=etag, last_modified=lm):
+                gueltigkeit.merke(schl, href, etag=etag, last_modified=lm,
+                                  size=_content_length(meta))
+                print(f"  [überspringen] unverändert (HEAD): {dest.name}", flush=True)
                 return True
 
         # Frühausstieg für Medien: Ohne das wird das komplette Video erst
@@ -821,7 +937,11 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             fh.write(body)
             fh.flush()
             os.fsync(fh.fileno())
-        _finish_download(tmp, dest, f"  [ok] {dest.name}", pruefe_version)
+        ziel = _finish_download(tmp, dest, f"  [ok] {dest.name}", pruefe_version)
+        # Die Validatoren des HEAD gehören zu genau diesem Inhalt; zusammen
+        # mit dem Prüfzeitpunkt ist der nächste Lauf damit ohne Netz möglich.
+        gueltigkeit.merke(versions.hash_schluessel(ziel), href,
+                          etag=etag, last_modified=lm, size=len(body))
     except SessionAbgelaufenFehler:
         raise
     except Exception as ex:
@@ -862,6 +982,14 @@ def _sammle_eintraege(page, url: str, visited: set, depth: int = 0) -> list[dict
     visited.add(url)
     if depth > 20:
         return None
+    # Zentrale Drosselung vor JEDEM Seitenaufruf. Beide Schleifen, die den
+    # Kursbaum ablaufen (`ermittle_kurs_endungen` und die Rekursion von
+    # `download_item_recursive`), laufen über diesen einen Punkt – dort war
+    # bis hierher gar keine Pause, also bis zu 400 Aufrufe im gleichmäßigen
+    # Takt. Eine Stelle statt zwei Schleifen-Verzögerungen ist auch deshalb
+    # richtig, weil Daphne, Nextcloud und die Website-Quelle denselben
+    # Aufrufer haben.
+    hostlimiter.wartez(url)
     if not goto_with_retry(page, url):
         print(f"  [fehler] Seite nicht ladbar: {url}")
         return None
@@ -1072,14 +1200,21 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
             dest = target_dir / name
         pruefe_version = _ist_uebungs_ziel(folder_context, dest)
         q = queue.Queue()
-        def worker(e=e, name=name, dest=dest, pruefe_version=pruefe_version):
-            # e/name/dest/pruefe_version als Default-Argumente binden: Der Thread
-            # läuft nach dem Timeout evtl. im Hintergrund weiter und darf dann
-            # nicht die Werte der NÄCHSTEN Schleifeniteration sehen (Closure-
-            # Capture-Race).
+        # Ein Event je Datei: Wird der Thread nach Ablauf der Wartefrist
+        # verworfen, sagt niemand mehr Bescheid – ohne dieses Signal läuft er
+        # bis zum letzten Byte weiter (bis zu 120 s Socket-Timeout) und
+        # beschäftigt sich mit etwas, dessen Ergebnis niemand liest. Mit dem
+        # Event endet er spätestens nach dem nächsten Chunk.
+        stopp = threading.Event()
+
+        def worker(e=e, name=name, dest=dest, pruefe_version=pruefe_version, stopp=stopp):
+            # e/name/dest/pruefe_version/stopp als Default-Argumente binden: Der
+            # Thread läuft nach dem Timeout evtl. im Hintergrund weiter und darf
+            # dann nicht die Werte der NÄCHSTEN Schleifeniteration sehen
+            # (Closure-Capture-Race).
             try:
                 file_url = resolve_folder_url(e["href"])
-                r = download_one(opener, file_url, name, dest, pruefe_version)
+                r = download_one(opener, file_url, name, dest, pruefe_version, stopp)
                 q.put(("ok", r))
             except SessionAbgelaufenFehler as ex:
                 # Session weg => sofort den ganzen Sync abbrechen (kein Weiter-
@@ -1096,12 +1231,23 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         except queue.Empty:
             status = "timeout"
             print(f"  [überspringen] Download '{name}' dauerte zu lange (Timeout)", flush=True)
-            # Kurz auf den Rest warten; falls der Thread danach weiterläuft,
-            # kann er nur noch eine .part-Datei hinterlassen (niemals eine fertige).
+            # Abbruch signalisieren und kurz warten, bis der Thread reagiert
+            # hat; er hinterlässt dann höchstens eine .part-Datei (nie eine
+            # fertige) und ist mit der nächsten Datei nicht mehr beschäftigt.
+            stopp.set()
             t.join(timeout=10)
+            # Was zwischen Timeout und Abbruch noch angekommen ist, wird hier
+            # ein letztes Mal gelesen. Sonst ginge genau das Signal verloren,
+            # auf das der Sync wartet: eine abgelaufene Session, die als
+            # ("abort", SessionAbgelaufenFehler) in der Queue steht und ohne
+            # diese Abfrage stillschweigend überschielt würde.
+            try:
+                nachtrag, wert = q.get_nowait()
+                status = nachtrag
+            except queue.Empty:
+                status = "timeout"
         if status == "abort":
             raise wert
-        time.sleep(0.2)
 
     # Phase 3: Ordner rekursiv
     for e in entries:
@@ -1184,7 +1330,20 @@ def cmd_select(pw):
     browser.close()
 
 
-def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
+def _abgabe_scan_ttl(abgabe_max_age: float | None) -> float:
+    """Gültigkeit der Abgabe-Liste für einen Sync: 12 h, wenn nichts gesetzt.
+
+    ``0`` bedeutet „bei jedem Sync neu scannen" und ist ein bewusster Wert –
+    deshalb wird er hier NICHT auf 12 h aufgezogen.
+    """
+    from iliascore import ilias_abgabe
+    if abgabe_max_age is None:
+        return ilias_abgabe.ABGABE_SCAN_TTL_S
+    return max(0.0, float(abgabe_max_age))
+
+
+def download_course_sorted(page, course: dict, fach: dict, cfg: dict,
+                           abgabe_max_age: float | None = None):
     """Lädt einen Kurs direkt sortiert (sorter-Modus) herunter."""
     import iliascore.organize as org
     from iliascore import ermittlung
@@ -1217,14 +1376,28 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict):
     try:
         from iliascore import ilias_abgabe
         if "ilias" in str(course.get("url", "")).lower():
-            info = ilias_abgabe.inspect_course_abgaben(
-                page,
-                course_ref_id=int(fach["id"]),
-                target_group_id_or_name=fach.get("gruppe_id") or fach.get("tutorat"),
-            )
-            ilias_abgabe.save_cached_abgabe_info(info)
-            einheiten_txt = f"{len(info.assignments)} Einheit(en)" if info.assignments else "keine Einheiten"
-            print(f"[i] Abgabe-Cache für {course['name']} im Hintergrund aktualisiert ({einheiten_txt}).")
+            kurs_id = int(fach["id"])
+            gruppe = fach.get("gruppe_id") or fach.get("tutorat")
+            # Frischer Cache? Dann wird gar nicht erst gescannt.
+            # Der Scan selbst öffnet das Abgabe-Panel, wartet auf Netzwerk und
+            # DOM – zwei Requests plus Rendern, die bei jedem Sync pro Kurs
+            # sonst oben drauf kämen, obwohl sich seit dem letzten Lauf nichts
+            # getan hat. Die adaptive TTL (7 Tage bei leeren Kursen) greift
+            # hier automatisch mit.
+            frisch = ilias_abgabe.load_cached_abgabe_info(
+                kurs_id, group_id=gruppe,
+                max_age_seconds=_abgabe_scan_ttl(abgabe_max_age))
+            if frisch is None:
+                info = ilias_abgabe.inspect_course_abgaben(
+                    page,
+                    course_ref_id=kurs_id,
+                    target_group_id_or_name=gruppe,
+                )
+                ilias_abgabe.save_cached_abgabe_info(info)
+                einheiten_txt = f"{len(info.assignments)} Einheit(en)" if info.assignments else "keine Einheiten"
+                print(f"[i] Abgabe-Cache für {course['name']} im Hintergrund aktualisiert ({einheiten_txt}).")
+            else:
+                print(f"[i] Abgabe-Cache für {course['name']} noch aktuell – Scan übersprungen.")
     except Exception as e:
         # Ein Abgabe-Scan-Fehler darf den regulären Datei-Download niemals beeinträchtigen
         pass
@@ -1413,10 +1586,11 @@ def _abgabe_orte_vervollstaendigen(cfgmod, cfg) -> bool:
     zwar noch den Abgabe-Reiter, aber keinen Ort zum Hochladen: der Upload
     scheitert erst, wenn der Nutztzt ihn wirklich braucht.
 
-    Nur wenn **keine** Bindung markiert ist – eine bewusst auf „kein Abgabe-Ort"
-    gestellte Auswahl bleibt bewusst. Genau das ist der Fall, in dem der
-    Nutzer die Markierung selbst entfernt hat; sie zu überschreiben hieße, die
-    Entscheidung rückgängig zu machen.
+    Migriert wird nur, was den Schlüssel noch gar nicht hat (Altbestand vor
+    der Umstellung). Ein leerer `abgaben`-Schlüssel heißt „frisch angelegt,
+    noch nichts gewählt" und bleibt leer – der Nutzer stellt den Abgabe-Ort
+    selbst ein. Dasselbe gilt für eine bewusst auf „kein Abgabe-Ort" gestellte
+    Auswahl: sie zu überschreiben hieße, die Entscheidung rückgängig zu machen.
     """
     try:
         from iliascore import abgaben
@@ -1434,7 +1608,10 @@ def _abgabe_orte_vervollstaendigen(cfgmod, cfg) -> bool:
         if cfgmod.abgabe_aus(f):
             # Ausdrückliche Entscheidung – die bleibt.
             continue
-        if cfgmod.fach_abgaben(f):
+        if f.get("abgaben") is not None:
+            # Der Schlüssel ist da (auch leer): gewählt oder „noch nicht",
+            # aber nicht Altbestand. Hier nachzuschieben würde jedem frisch
+            # angelegten Fach ILIAS als Abgabe unterjubeln.
             continue
         for q in cfgmod.fach_quellen(f):
             plattform = nach_quelle.get(q.get("quelle"))
@@ -1465,7 +1642,10 @@ def _host_erreichbar(host: str, port: int = 443, timeout: float = 5.0) -> bool:
 
 
 def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None,
-             auto_login: bool = False, no_browser_fallback: bool = False) -> int:
+             auto_login: bool = False, no_browser_fallback: bool = False,
+             abgabe_max_age: float | None = None) -> int:
+    """`abgabe_max_age` steuert den Opportunitäts-Scan der Abgabe-Liste je Kurs:
+    Sekunden bis zum Neuladen, **0 = bei jedem Sync**, None = 12 h (Standard)."""
     cfg = load_config()
     gescheitert = False
 
@@ -1535,6 +1715,10 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                 # beim Entfernen des Faches liegen.
                 "on_file": lambda name, status, pfad: versions.registriere_bestand(Path(pfad)),
                 "no_browser": no_browser_fallback,
+                # Wie oft der Abgabe-Scan je Kurs laufen darf (Sekunden, 0 =
+                # immer). Die App spielt hier ihre Einstellung ein; ohne
+                # Argument gilt der alte 12-h-Wert.
+                "abgabe_max_age": _abgabe_scan_ttl(abgabe_max_age),
             }
             if not quellen.sync_quelle(quelle_faecher, cfg, opts):
                 gescheitert = True
@@ -1563,7 +1747,8 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
     # öffne eine eigene Playwright-Instanz, falls nicht übergeben.
     if pw is None:
         with sync_playwright() as pw_inner:
-            return cmd_sync(pw_inner, all_courses, faechtner, fach_id, auto_login, no_browser_fallback)
+            return cmd_sync(pw_inner, all_courses, faechtner, fach_id, auto_login,
+                           no_browser_fallback, abgabe_max_age=abgabe_max_age)
 
     if all_courses:
         cfg["selected_courses"] = []
@@ -3463,6 +3648,9 @@ def main():
                          help="Bei abgelaufener Session automatisch einloggen (Zugangsdaten über stdin: Benutzer\\nPasswort)")
     sp_sync.add_argument("--no-browser", action="store_true",
                          help="Bei fehlgeschlagenem Auto-Login KEIN sichtbares Browserfenster öffnen (für Daemon/Hintergrund)")
+    sp_sync.add_argument("--abgabe-max-age", type=float, default=None, metavar="SEK",
+                         help="Wie oft die Abgabe-Liste je Kurs neu gescannt wird "
+                              "(Sekunden; 0 = bei jedem Sync; Standard: 12 h = 43200)")
 
     sp_daphne = sub.add_parser("daphne", help="DaphneTF (Technische Fakultät) Kurse und Login")
     dsub = sp_daphne.add_subparsers(dest="daphne_cmd", required=True)
@@ -3807,7 +3995,8 @@ def main():
         # Browser wird nur gestartet, wenn tatsächlich ILIAS-/Kurs-Sync nötig ist.
         # Exit-Code ≠ 0 bei fehlerhaftem Lauf (Session-Ablauf o. ä.), damit
         # Daemon/autosync den Sync NICHT als erledigt markieren.
-        sys.exit(cmd_sync(None, args.all, args.faechtner, args.fach_id, args.auto_login, args.no_browser))
+        sys.exit(cmd_sync(None, args.all, args.faechtner, args.fach_id, args.auto_login,
+                         args.no_browser, abgabe_max_age=args.abgabe_max_age))
         return
 
     with sync_playwright() as pw:

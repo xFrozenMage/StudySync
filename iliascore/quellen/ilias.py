@@ -58,17 +58,37 @@ def list_eintraege(creds: tuple[str, str] | None = None) -> list[dict]:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
+        browser = context = None
         try:
-            browser, context, page = r.ensure_logged_in(
-                pw, auto_login=auto_login, no_browser_fallback=True)
-        except r.AutoLoginFehler as e:
-            print(f"[fehler] {e}")
-            return _offline_kurse()
-        try:
+            try:
+                browser, context, page = r.ensure_logged_in(
+                    pw, auto_login=auto_login, no_browser_fallback=True)
+            except r.AutoLoginFehler as e:
+                print(f"[fehler] {e}")
+                return _offline_kurse()
             return r.get_courses(page)
         finally:
-            context.close()
-            browser.close()
+            _schliesse(browser, context)
+
+
+def _schliesse(browser, context) -> None:
+    """Browser und Kontext schließen, egal was vorher passiert ist.
+
+    Vorher hing das Schließen in einem `finally` NACH dem Anmelden: warf
+    `ensure_logged_in` eine andere Ausnahme als `AutoLoginFehler`, blieben
+    beide offen. Playwright räumt beim Verlassen von `sync_playwright()` zwar
+    selbst auf – aber dann erst beim Ende des gesamten Blocks, also genau dann,
+    wenn der nächste Schritt schon wartet. Fehler beim Schließen kosten nie
+    den eigentlichen Vorgang: sie werden geschluckt, weil ohnehin alles
+    zugemacht wird.
+    """
+    for obj in (context, browser):
+        if obj is None:
+            continue
+        try:
+            obj.close()
+        except Exception:  # noqa: BLE001 - Aufräumen darf nicht fehlschlagen
+            pass
 
 
 def _offline_kurse() -> list[dict]:
@@ -102,12 +122,13 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
+        browser = context = None
         try:
-            browser, context, page = r.ensure_logged_in(
-                pw, auto_login=auto_login, no_browser_fallback=True)
-        except r.AutoLoginFehler as e:
-            raise ValueError(str(e)) from e
-        try:
+            try:
+                browser, context, page = r.ensure_logged_in(
+                    pw, auto_login=auto_login, no_browser_fallback=True)
+            except r.AutoLoginFehler as e:
+                raise ValueError(str(e)) from e
             url = None
             for k in r.get_courses(page):
                 if int(k.get("id", -1)) == int(kurs_id):
@@ -119,8 +140,7 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
                     "die Endungen konnten nicht ermittelt werden.")
             return sorted(r.ermittle_kurs_endungen(page, url))
         finally:
-            context.close()
-            browser.close()
+            _schliesse(browser, context)
 
 
 def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
@@ -133,6 +153,9 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
     """
     r = _run()
     creds = (opts or {}).get("creds") or ("", "")
+    # Abgabe-Scan-TTL aus der Einstellung der App (Sekunden, 0 = bei jedem
+    # Sync); None = 12 h, wie früher hart verdrahtet.
+    abgabe_max_age = (opts or {}).get("abgabe_max_age")
     no_browser = bool((opts or {}).get("no_browser"))
     auto_login = bool(creds[0] and creds[1])
 
@@ -140,16 +163,17 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
 
     gescheitert = False
     with sync_playwright() as pw:
+        browser = context = None
         try:
-            browser, context, page = r.ensure_logged_in(
-                pw, auto_login=auto_login, no_browser_fallback=no_browser)
-        except r.AutoLoginFehler as e:
-            # Nur ILIAS ist betroffen – Link-Fächer brauchen keinen Login und
-            # laufen weiter. Trotzdem als Fehler werten (returncode != 0), damit
-            # die App es anzeigt und der Auto-Sync den Slot offen lässt.
-            print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
-            return False
-        try:
+            try:
+                browser, context, page = r.ensure_logged_in(
+                    pw, auto_login=auto_login, no_browser_fallback=no_browser)
+            except r.AutoLoginFehler as e:
+                # Nur ILIAS ist betroffen – Link-Fächer brauchen keinen Login und
+                # laufen weiter. Trotzdem als Fehler werten (returncode != 0), damit
+                # die App es anzeigt und der Auto-Sync den Slot offen lässt.
+                print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
+                return False
             by_id = {c["id"]: c for c in r.get_courses(page)}
             for fach in faecher:
                 kurs = by_id.get(int(fach["id"]))
@@ -159,7 +183,8 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
                     gescheitert = True
                     continue
                 try:
-                    r.download_course_sorted(page, kurs, fach, cfg)
+                    r.download_course_sorted(page, kurs, fach, cfg,
+                                             abgabe_max_age=abgabe_max_age)
                 except r.SessionAbgelaufenFehler as e:
                     # Alle restlichen Fächer nutzen dieselbe Session – also
                     # abbrechen statt stillschweigend "unverändert" zu melden.
@@ -169,8 +194,7 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
                     print(f"[fehler] Fach {kurs.get('name')}: {e}")
                     gescheitert = True
         finally:
-            context.close()
-            browser.close()
+            _schliesse(browser, context)
     return not gescheitert
 
 
@@ -182,18 +206,19 @@ def pruefe_login(creds: tuple[str, str]) -> tuple[bool, str]:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
+        browser = context = None
         try:
-            browser, context, page = r.ensure_logged_in(
-                pw, auto_login=True, no_browser_fallback=True)
-        except r.AutoLoginFehler as e:
-            return False, str(e)
-        except Exception as e:  # noqa: BLE001
-            return False, f"ILIAS nicht erreichbar ({e})."
-        try:
-            kurse = r.get_courses(page)
-        except Exception as e:  # noqa: BLE001
-            return False, f"Login erkannt, Kursliste nicht lesbar ({e})."
+            try:
+                browser, context, page = r.ensure_logged_in(
+                    pw, auto_login=True, no_browser_fallback=True)
+            except r.AutoLoginFehler as e:
+                return False, str(e)
+            except Exception as e:  # noqa: BLE001
+                return False, f"ILIAS nicht erreichbar ({e})."
+            try:
+                kurse = r.get_courses(page)
+            except Exception as e:  # noqa: BLE001
+                return False, f"Login erkannt, Kursliste nicht lesbar ({e})."
         finally:
-            context.close()
-            browser.close()
+            _schliesse(browser, context)
     return True, f"Angemeldet als {user}, {len(kurse)} Kurse gefunden."

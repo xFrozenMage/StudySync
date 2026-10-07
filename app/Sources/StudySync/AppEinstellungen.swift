@@ -38,10 +38,38 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "benachrichtigeBlattAktualisiert") }
     }
 
-    /// Automatischer Sync richtet sich direkt nach den Zeitplänen der einzelnen Fächer.
+    /// Automatischer Sync richtet sich direkt nach den Zeitplänen der einzelnen
+    /// Fächer. Der Hauptschalter hier schaltet die Hintergrund-Automatik global
+    /// ab, ohne die Zeitpläne der Fächer zu verlieren.
     static var autoSyncAktiv: Bool {
-        get { true }
-        set { }
+        get { defaults.object(forKey: "autoSyncAktiv") == nil ? true : defaults.bool(forKey: "autoSyncAktiv") }
+        set { defaults.set(newValue, forKey: "autoSyncAktiv") }
+    }
+
+    /// Server-Schonung: vergrößert den Mindestabstand zwischen zwei Anfragen an
+    /// denselben Uni-Server. Standard: an (1,5 s statt 0,5 s).
+    static var serverSchonung: Bool {
+        get { defaults.object(forKey: "serverSchonung") == nil ? true : defaults.bool(forKey: "serverSchonung") }
+        set { defaults.set(newValue, forKey: "serverSchonung") }
+    }
+
+    /// Mindestabstand in Sekunden, der dem Backend als Env-Variable mitgegeben wird.
+    static var serverAbstandSekunden: Double { serverSchonung ? 1.5 : 0.5 }
+
+    /// Früheste Neubewertung eines Faches in Stunden (Prüf-Intervall).
+    static var pruefIntervallStunden: Int {
+        get { defaults.object(forKey: "pruefIntervallStunden") == nil ? 3 : defaults.integer(forKey: "pruefIntervallStunden") }
+        set { defaults.set(newValue, forKey: "pruefIntervallStunden") }
+    }
+
+    /// Umgebungsvariablen, mit denen die Engine-Regler an `run.py` übergeben
+    /// werden. Der Wert gilt für alle Subprozesse (auch die darin gestarteten
+    /// Playwright-Läufe), weil sie die Umgebung erben.
+    static var engineReglerUmgebung: [String: String] {
+        [
+            "STUDYSYNC_LIMITER_ABSTAND_S": String(serverAbstandSekunden),
+            "STUDYSYNC_PRUEFABSTAND_S": String(pruefIntervallStunden * 3600),
+        ]
     }
 
     /// „Drop & Ask“: Dateien aufs Menüleisten-Icon ziehen, um sie einem Fach
@@ -148,11 +176,7 @@ enum AppEinstellungen {
         Schluesselbund.hatPasswort(fuer: quelle, benutzer: quellenBenutzer(quelle))
     }
 
-    /// Quellen, für die Zugangsdaten hinterlegt sind (für den Login-Block).
-    static func quellenMitPasswort(in quellen: [QuellenEintrag]) -> [String] {
-        quellen.filter { $0.brauchtAnmeldung && hatQuellenPasswort($0.quelle) }
-            .map(\.quelle)
-    }
+    
 
     /// Reiter, den das Einstellungsfenster beim nächsten Öffnen zeigen soll.
     ///
@@ -185,9 +209,14 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "abgabeSicherheitsabfrage") }
     }
 
-    /// Gültigkeitsdauer des Abgabe-Caches in Stunden (0 = immer frisch abgleichen).
+    /// Gültigkeitsdauer des Abgabe-Caches in Stunden.
+    ///
+    /// 0 = „bei jedem Sync erneuern" (Standard): Der Scan läuft genau dann,
+    /// wenn ohnehin ein Sync ansteht – keine Einzelabfragen beim Öffnen der
+    /// Oberfläche, damit die Serverlast planbar und praktisch null bleibt.
+    /// 12/24 = der Cache darf bis zu so viele Stunden alt sein.
     static var abgabeCacheStunden: Int {
-        get { defaults.object(forKey: "abgabeCacheStunden") == nil ? 12 : defaults.integer(forKey: "abgabeCacheStunden") }
+        get { defaults.object(forKey: "abgabeCacheStunden") == nil ? 0 : defaults.integer(forKey: "abgabeCacheStunden") }
         set { defaults.set(newValue, forKey: "abgabeCacheStunden") }
     }
 
@@ -205,13 +234,13 @@ enum AppEinstellungen {
         }
     }
 
-    /// Breite der Fächer-Seitenleiste (Standard: 184 pt). Ist die Breite,
+    /// Breite der Fächer-Seitenleiste (Standard: 232 pt). Ist die Breite,
     /// mit der die Seitenleiste beim Start des Hauptfensters aufgeht;
     /// manuelles Ziehen während der Sitzung bleibt davon unberührt.
     static var seitenleistenBreite: CGFloat {
         get {
             let raw = defaults.double(forKey: "seitenleistenBreite")
-            let wert = raw == 0 ? 184 : raw
+            let wert = raw == 0 ? 232 : raw
             return CGFloat(min(max(wert, 160), 400))
         }
         set { defaults.set(Double(newValue), forKey: "seitenleistenBreite") }
@@ -221,20 +250,6 @@ enum AppEinstellungen {
     /// dann lohnt sich der Auto-Login-Aufwand im Sync.
     static func autoLoginVerfuegbar(quellen: [QuellenEintrag] = Quellen.offline) -> Bool {
         quellen.contains { $0.brauchtAnmeldung && hatQuellenPasswort($0.quelle) }
-    }
-
-    /// Erklärtext zum aktuellen Login-Item-Status.
-    static var loginItemHinweis: String {
-        switch SMAppService.mainApp.status {
-        case .enabled:
-            return "Aktiv – die App startet automatisch mit macOS und läuft im Hintergrund."
-        case .requiresApproval:
-            return "Erlaubnis nötig: Systemeinstellungen → Allgemein → Anmeldeobjekte → StudySync aktivieren."
-        case .notFound:
-            return "Die App muss in /Applications installiert sein (./build_app.sh), damit der automatische Start geht."
-        default:
-            return "Nicht aktiv – die App startet nur manuell."
-        }
     }
 
     /// Stellt sicher, dass die App auf jedem Rechner nach der Installation

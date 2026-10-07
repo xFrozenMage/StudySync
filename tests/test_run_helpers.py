@@ -991,6 +991,35 @@ def test_fach_add_mit_pfad_trägt_direkt_ein(tmp_path):
     assert not (tmp_path / "Studium").exists()
 
 
+def test_fach_add_behaelt_die_leere_abgabe(tmp_path):
+    """Ein neues Fach hat keine Abgabe – und behält das auch.
+
+    Die Vervollständigung für Altbestand darf hier nicht nachhelfen: sie sollt
+    nur Fächer füllen, deren `abgaben`-Schlüssel vor der Umstellung noch
+    fehlte. Sonst stünde unmittelbar nach dem Anlegen ILIAS als Abgabe-Ort
+    da, ohne dass jemand es gewählt hätte – und die Regeln-Karte zeigte
+    „kein Abgabe-Ort", während der Abgabe-Reiter ILIAS zeigte.
+    """
+    cfg = {"download_dir": str(tmp_path / "downloads"), "fach": []}
+    orig = cfgmod.load_config
+    cfgmod.load_config = lambda: cfg
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            run.cmd_fach(argparse.Namespace(
+                fach_cmd="add", quelle="ilias", ohne_erkennung=False,
+                id=None, kurs="4711", name="Mathe II", link=None,
+                feld=[], pfad=None, keine_endungen=True))
+    finally:
+        cfgmod.load_config = orig
+
+    fach = cfg["fach"][0]
+    assert fach["abgaben"] == []
+
+    # Der Lauf, den jeder Fach-Befehl am Anfang auslöst, bleibt ohne Änderung.
+    assert run._abgabe_orte_vervollstaendigen(cfgmod, cfg) is False
+    assert fach["abgaben"] == []
+
+
 class QuellenBindungenTest(unittest.TestCase):
     """Die Kommandos, mit denen die Oberfläche Quellen und Abgabe-Ort pflegt."""
 
@@ -1017,6 +1046,11 @@ class QuellenBindungenTest(unittest.TestCase):
     def _fach(self, *quellen):
         """Legt das Fach an und hängt jede gewünschte Bindung daran."""
         fach, _ = cfgmod.add_fach(self.cfg, 4711, "Mathe", quelle=quellen[0]["quelle"])
+        # Altbestand spielen: so sah ein Fach vor den Abgabe-Möglichkeiten aus.
+        # `add_fach` schreibt heute einen leeren `abgaben`-Schlüssel (frisch
+        # angelegt = noch keine Abgabe gewählt) – und genau der Schlüssel
+        # hält die Vervollständigung an, weil sie nur Altbestand migriert.
+        fach.pop("abgaben", None)
         for i, q in enumerate(quellen):
             daten = {k: v for k, v in q.items() if k != "quelle"}
             # Die erste Bindung legt add_fach an – sie wird nur ergänzt.
@@ -1622,3 +1656,195 @@ class AsyncioRueckschwaermTest(unittest.TestCase):
         # Meldungen entstehen in fremdem Code, nicht über run.py.
         filter_typen = [type(f) for f in logging.getLogger("asyncio").filters]
         self.assertIn(run._AsyncioRuemaus, filter_typen)
+
+
+class BedingterGetTest(unittest.TestCase):
+    """H7: Der HEAD war schon immer da – ausgewertet wurde er nicht.
+
+    Vorher trug `head_pdf` nur content-type/length/disposition ab; die
+    Validatoren der Antwort landeten im Müll. Deshalb wurde bei jedem Sync
+    jeder Körper noch einmal übertragen und erst danach per SHA-256 als
+    identisch erkannt. Jetzt: HEAD-Antwort gegen den gespeicherten Stand –
+    bei Übereinstimmung gibt es gar keinen GET.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ziel_dir = Path(self.tmp.name) / "downloads"
+        self.heads = 0
+        self.gets = 0
+        self.etag = '"v1"'
+        self.last_modified = "Mon, 01 Jan 2026 00:00:00 GMT"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _opener(self):
+        selbst = self
+
+        class Resp:
+            status = 200
+
+            def __init__(self, koerper):
+                self._koerper = koerper
+                self._gelesen = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                # Einmal alles, dann leer – so endet die Chunkschleife.
+                if self._gelesen:
+                    return b""
+                self._gelesen = True
+                return self._koerper
+
+            @property
+            def headers(self):
+                m = Message()
+                m["Content-Type"] = "application/pdf"
+                m["Content-Length"] = str(len(self._koerper))
+                m["Content-Disposition"] = 'attachment; filename="Blatt03.pdf"'
+                m["Last-Modified"] = selbst.last_modified
+                m["ETag"] = selbst.etag
+                return m
+
+        class Opener:
+            def open(inner, req, timeout=None):
+                if getattr(req, "method", None) == "HEAD":
+                    selbst.heads += 1
+                    return Resp(b"")
+                selbst.gets += 1
+                return Resp(b"%PDF-1.4 test")
+
+        return Opener()
+
+    def _lauf(self, name="Blatt03.pdf", pruefe_version=False):
+        ziel = self.ziel_dir / name
+        puffer = io.StringIO()
+        with contextlib.redirect_stdout(puffer):
+            run.download_one(self._opener(), "https://ilias.example.org/f", name, ziel,
+                             pruefe_version)
+        return puffer.getvalue(), ziel
+
+    def test_erster_lauf_laedt_komplett(self):
+        ausgabe, ziel = self._lauf()
+        self.assertEqual((self.heads, self.gets), (1, 1))
+        self.assertTrue(ziel.is_file())
+        self.assertIn("[ok]", ausgabe)
+
+    def test_vorhandene_datei_zahlt_keinen_request(self):
+        """Der Normfall: vorhanden + eigene Datei -> weder HEAD noch GET."""
+        self._lauf()
+        ausgabe, _ = self._lauf()
+        self.assertEqual((self.heads, self.gets), (1, 1))
+        self.assertIn("vorhanden", ausgabe)
+
+    def test_identischer_etag_verhindert_den_get(self):
+        """Der stille Fall: Übungsblatt wird geprüft, aber nicht übertragen."""
+        from iliascore import gueltigkeit
+
+        self._lauf(pruefe_version=True)
+        # Ohne diesen Griff würde der lokale Vorab-Skip greifen und der HEAD
+        # gar nicht laufen – getestet werden soll ja der Kopf-Schritt.
+        with mock.patch.object(gueltigkeit, "MIN_PRUEFABSTAND_S", 0.0):
+            ausgabe, _ = self._lauf(pruefe_version=True)
+        self.assertEqual(self.heads, 2, "zweiter Lauf braucht den HEAD")
+        self.assertEqual(self.gets, 1, "der GET muss entfallen")
+        self.assertIn("unverändert (HEAD)", ausgabe)
+
+    def test_geaenderter_etag_loest_neuen_get_aus(self):
+        from iliascore import gueltigkeit
+
+        self._lauf(pruefe_version=True)
+        self.etag = '"v2"'
+        with mock.patch.object(gueltigkeit, "MIN_PRUEFABSTAND_S", 0.0):
+            ausgabe, _ = self._lauf(pruefe_version=True)
+        self.assertEqual(self.gets, 2, "geänderter Inhalt muss neu geladen werden")
+        self.assertNotIn("unverändert (HEAD)", ausgabe)
+
+    def test_ohne_validatoren_bleibt_es_beim_hash(self):
+        """Server ohne ETag/Last-Modified: altes Verhalten, kein Rückschritt."""
+        self.last_modified = ""
+        self.etag = ""
+        self._lauf(pruefe_version=True)
+        ausgabe, _ = self._lauf(pruefe_version=True)
+        self.assertEqual(self.gets, 2, "ohne Validator wird weiter übertragen")
+        self.assertNotIn("unverändert (HEAD)", ausgabe)
+
+    def test_vorab_skip_ohne_jeden_request(self):
+        """Server ohne Validator: nach kurzer Prüfung gar kein Netz mehr.
+
+        Der Skip sitzt hinter dem „vorhanden“-Check, deshalb wird er hier
+        direkt angesprochen: er ist der Netzwerk-freie Ausweg, wenn die Datei
+        zwar da ist, aber der Spezialfall `pruefe_version` zutrifft.
+        """
+        ziel = self.ziel_dir / "Blatt03.pdf"
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_bytes(b"%PDF-1.4 vorhanden")
+        from iliascore import versions
+        versions.registriere_bestand(ziel)
+        from iliascore import gueltigkeit
+        gueltigkeit.merke(versions.hash_schluessel(ziel), "https://ilias.example.org/f")
+
+        puffer = io.StringIO()
+        with contextlib.redirect_stdout(puffer):
+            ab = run._zuletzt_geprueft(ziel, "https://ilias.example.org/f", False)
+        self.assertTrue(ab, "kürzlich geprüfte Datei muss offline übersprungen werden")
+        self.assertIn("kürzlich geprüft", puffer.getvalue())
+        self.assertEqual((self.heads, self.gets), (0, 0))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(
+                run._zuletzt_geprueft(ziel, "https://ilias.example.org/f", True),
+                "bei pruefe_version wird weiter geprüft")
+
+    def test_head_meta_traegt_die_validatoren(self):
+        meta, status, ctype = run.head_pdf(self._opener(), "https://x/f")
+        self.assertEqual(status, 200)
+        self.assertEqual(run._validatoren(meta), ("Mon, 01 Jan 2026 00:00:00 GMT", '"v1"'))
+        # Die alten Leser hängen an den Semikolons und dürfen nicht verrutschen.
+        self.assertEqual(run._content_length(meta), 0)
+
+    def test_validatoren_fehlen_vollstaendig(self):
+        self.assertEqual(run._validatoren(""), ("", ""))
+        self.assertEqual(run._validatoren("application/pdf;1234;x"), ("", ""))
+
+
+class AbgabeScanTtlTest(unittest.TestCase):
+    """Die Einstellung „Abgabe-Cache automatisch erneuern" bis in den Sync."""
+
+    def test_ohne_wert_gelten_zwoelf_stunden(self):
+        self.assertEqual(run._abgabe_scan_ttl(None), 12 * 3600)
+
+    def test_null_bleibt_null_und_wird_nicht_aufgezogen(self):
+        self.assertEqual(run._abgabe_scan_ttl(0), 0.0)
+
+    def test_klassische_ttls_werden_uebernommen(self):
+        self.assertEqual(run._abgabe_scan_ttl(3600), 3600.0)
+        self.assertEqual(run._abgabe_scan_ttl(24 * 3600), 24 * 3600)
+
+    def test_negativer_wert_wird_auf_null_gesetzt(self):
+        self.assertEqual(run._abgabe_scan_ttl(-5), 0.0)
+
+    def test_kurs_scan_liest_den_gleichen_wert(self):
+        quelle = inspect.getsource(run.download_course_sorted)
+        self.assertIn("max_age_seconds=_abgabe_scan_ttl(abgabe_max_age)", quelle)
+
+    def test_sync_steckt_den_wert_in_die_optionen(self):
+        quelle = inspect.getsource(run.cmd_sync)
+        self.assertIn('"abgabe_max_age": _abgabe_scan_ttl(abgabe_max_age)', quelle)
+        self.assertIn("abgabe_max_age=abgabe_max_age", quelle)
+
+    def test_sync_kommando_hat_den_schalter(self):
+        quelle = inspect.getsource(run.main)
+        self.assertIn('"--abgabe-max-age"', quelle)
+
+    def test_ilias_plugin_gibt_den_wert_durch(self):
+        from iliascore.quellen import ilias as ilias_quelle
+        quelle = inspect.getsource(ilias_quelle.sync_alle)
+        self.assertIn("abgabe_max_age=abgabe_max_age", quelle)
+        self.assertIn('get("abgabe_max_age")', quelle)

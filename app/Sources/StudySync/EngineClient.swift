@@ -73,6 +73,13 @@ struct EngineClient {
         proc.executableURL = python
         proc.arguments = [runPy.path] + arguments
         proc.currentDirectoryURL = projectDir
+        // Engine-Regler aus den Einstellungen als Umgebungsvariablen übergeben.
+        // run.py reicht die Umgebung an seine Kindprozesse (Chromium) weiter.
+        var umgebung = ProcessInfo.processInfo.environment
+        for (schluessel, wert) in AppEinstellungen.engineReglerUmgebung {
+            umgebung[schluessel] = wert
+        }
+        proc.environment = umgebung
 
         let outPipe = Pipe()
         proc.standardOutput = outPipe
@@ -221,8 +228,28 @@ struct EngineClient {
         return true
     }
 
+    /// Gecachter Konfigurationsstand, gültig solange Pfad, Größe und
+    /// Änderungszeit der Datei unverändert sind.
+    ///
+    /// `loadConfig` hängt in berechneten Eigenschaften (`downloadDir`,
+    /// `fachOrdner`, …) und wird pro Aufruf neu ausgewertet – also bei jedem
+    /// Rendern. Ohne diesen Eintrag kostet jede Anzeige einen Datei-Read, ein
+    /// JSON-Decode und im Fehlerfall zwei `Thread.sleep` auf dem Haupt-Thread.
+    /// Der Abgleich dagegen ist ein einzelner `stat`.
+    private static var configCache: (pfad: String, mtime: Date?, groesse: Int, wert: Konfig)?
+    private static let configCacheLock = NSLock()
+
+    /// Leert den Cache – nach jedem Schreiben, damit keine Zeitgranularität
+    /// einen frisch gespeicherten Stand noch als aktuell durchgehen lässt.
+    static func leereConfigCache() {
+        configCacheLock.lock()
+        configCache = nil
+        configCacheLock.unlock()
+    }
+
     func loadConfig() throws -> Konfig {
         guard FileManager.default.fileExists(atPath: configUrl.path) else {
+            EngineClient.leereConfigCache()
             return Konfig(
                 selected_courses: nil,
                 download_dir: projectDir.appendingPathComponent("downloads").path,
@@ -230,6 +257,18 @@ struct EngineClient {
                 kurse: []
             )
         }
+        let attribute = try? FileManager.default.attributesOfItem(atPath: configUrl.path)
+        let mtime = attribute?[.modificationDate] as? Date
+        let groesse = (attribute?[.size] as? NSNumber)?.intValue ?? -1
+
+        EngineClient.configCacheLock.lock()
+        let zwischengespeichert = EngineClient.configCache
+        EngineClient.configCacheLock.unlock()
+        if let alt = zwischengespeichert,
+           alt.pfad == configUrl.path, alt.mtime == mtime, alt.groesse == groesse {
+            return alt.wert
+        }
+
         // Mehrfach lesen, nicht einmal urteilen. Python schreibt die Datei
         // atomar, aber zwischen dem Feststellen der Dateigröße und dem Lesen
         // kann ein `os.replace` dazwischenkommen – dann passt die
@@ -245,7 +284,11 @@ struct EngineClient {
             }
             do {
                 let data = try Data(contentsOf: configUrl)
-                return try JSONDecoder().decode(Konfig.self, from: data)
+                let wert = try JSONDecoder().decode(Konfig.self, from: data)
+                EngineClient.configCacheLock.lock()
+                EngineClient.configCache = (configUrl.path, mtime, groesse, wert)
+                EngineClient.configCacheLock.unlock()
+                return wert
             } catch {
                 letzterFehler = error
             }
@@ -606,11 +649,34 @@ struct EngineClient {
 
     /// Liest die Abgabe-Informationen direkt synchron aus ilias_abgaben_cache.json (< 1 ms).
     /// Keinerlei Prozess-Start, keine Verzögerung beim Öffnen des Fachs!
+    /// Zuletzt gelesener Abgabe-Cache, gültig solange sich die Datei nicht
+    /// ändert. Die Datei wird beim Öffnen eines Fachs mehrfach abgefragt –
+    /// jedes Mal ein Read plus Decode umsonst.
+    private static var abgabenCache: (pfad: String, mtime: Date?, alle: [String: IliasCourseAbgabeResponse])?
+    private static let abgabenCacheLock = NSLock()
+
     func gecachteIliasAbgabenDirekt(kursId: Int, gruppeId: Int? = nil) -> IliasCourseAbgabeResponse? {
         let abgabenFile = projectDir.appendingPathComponent("ilias_abgaben_cache.json")
-        guard let data = try? Data(contentsOf: abgabenFile),
-              let alle = try? JSONDecoder().decode([String: IliasCourseAbgabeResponse].self, from: data),
-              var kursInfo = alle[String(kursId)] else {
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: abgabenFile.path))?[.modificationDate] as? Date
+
+        EngineClient.abgabenCacheLock.lock()
+        let zwischengespeichert = EngineClient.abgabenCache
+        EngineClient.abgabenCacheLock.unlock()
+
+        var alle: [String: IliasCourseAbgabeResponse]
+        if let alt = zwischengespeichert, alt.pfad == abgabenFile.path, alt.mtime == mtime {
+            alle = alt.alle
+        } else {
+            guard let data = try? Data(contentsOf: abgabenFile),
+                  let gelesen = try? JSONDecoder().decode([String: IliasCourseAbgabeResponse].self, from: data) else {
+                return nil
+            }
+            alle = gelesen
+            EngineClient.abgabenCacheLock.lock()
+            EngineClient.abgabenCache = (abgabenFile.path, mtime, alle)
+            EngineClient.abgabenCacheLock.unlock()
+        }
+        guard var kursInfo = alle[String(kursId)] else {
             return nil
         }
         // Falls eine bestimmte Gruppe gewählt werden soll
@@ -652,11 +718,16 @@ struct EngineClient {
         if let gruppeId {
             args += ["--group", String(gruppeId)]
         }
-        if refresh || AppEinstellungen.abgabeCacheStunden == 0 {
+        if refresh {
             args += ["--refresh"]
         } else if AppEinstellungen.abgabeCacheStunden > 0 {
             args += ["--max-age", String(AppEinstellungen.abgabeCacheStunden * 3600)]
         }
+        // abgabeCacheStunden == 0 („bei jedem Sync") heißt hier: gar kein
+        // --max-age. Die Oberfläche liest dann nur, was der Sync geschrieben
+        // hat, und löst nie selbst einen Browser-Scan aus – genau die eine
+        // Abfrage je Sync, die diese Einstellung anstrebt. Ohne Cache übernimmt
+        // die CLI ohnehin den Live-Pfad.
         if stdinText != nil {
             args += ["--auto-login"]
         }
@@ -732,6 +803,7 @@ struct EngineClient {
         obj["download_dir"] = url.path
         let neu = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
         try neu.write(to: configUrl, options: .atomic)
+        EngineClient.leereConfigCache()
     }
 
     func testeLogin(benutzer: String, passwort: String) async throws -> (erfolg: Bool, nachricht: String) {

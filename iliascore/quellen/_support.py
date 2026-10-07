@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .. import tls
+from .. import downloadlimit, tls
 
 # Gecachte Zugangsdaten: {quelle: (benutzer, passwort)}.
 _CREDENTIALS: dict[str, tuple[str, str]] | None = None
@@ -174,7 +174,9 @@ class EinfacheSitzung:
         if referer:
             req.add_header("Referer", referer)
         with self._opener.open(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", "replace")
+            # Nicht read() ohne Maß: eine Seitenantwort ist eine Liste wie jede
+            # andere und bekommt dieselbe Obergrenze.
+            return downloadlimit.lies_listung(resp).decode("utf-8", "replace")
 
     def hole(self, url_or_pfad: str, referer: str | None = None, timeout: float = 30.0) -> str:
         return self._request(self._voll(url_or_pfad), "GET", None, referer, timeout)
