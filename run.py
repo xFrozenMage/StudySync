@@ -1608,10 +1608,13 @@ def _abgabe_orte_raeumen(cfgmod, cfg, nach_quelle) -> tuple[bool, list[str]]:
                 quelle_b = quellen[0]
                 z["quelle_bindung"] = cfgmod.quelle_bindung_id(f, quelle_b)
                 if z.get("kurs_id") != quelle_b.get("kurs_id"):
+                    # Erst die alte ID merken, dann überschreiben – sonst
+                    # nennt der Hinweis die neue statt der alten Kurs-ID.
+                    alte_id = z.get("kurs_id")
                     z["kurs_id"] = quelle_b.get("kurs_id")
                     hinweise.append(
                         f"{f.get('name')}: Abgabe-Ort zeigte auf Kurs "
-                        f"{z.get('kurs_id')} – jetzt auf den ILIAS-Kurs der "
+                        f"{alte_id} – jetzt auf den ILIAS-Kurs der "
                         f"Material-Quelle")
                 geaendert = True
 
