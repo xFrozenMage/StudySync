@@ -267,7 +267,7 @@
  },
  "[54]": {
   "title": "Abgabe-Cache wird nur nach Kurs-ID indiziert, nicht nach Gruppe",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[55]": {

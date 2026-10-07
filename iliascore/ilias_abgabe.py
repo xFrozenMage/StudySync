@@ -98,10 +98,18 @@ def load_cached_abgabe_info(course_id: int, group_id: int | str | None = None, m
         return None
     try:
         data = json.loads(ABGABE_CACHE_FILE.read_text(encoding="utf-8"))
-        course_key = str(course_id)
-        if course_key not in data:
+        basis_key = str(course_id)
+        # Bei Gruppenangabe zuerst den gruppen-spezifischen Eintrag lesen
+        # (Bug 54), sonst den Kurs-Eintrag des letzten Scans (auch für
+        # Altbestände aus der Zeit, bevor die Gruppen im Schlüssel standen).
+        schluessel = basis_key
+        if group_id:
+            gruppen_key = f"{basis_key}_{str(group_id).strip().lower()}"
+            if gruppen_key in data:
+                schluessel = gruppen_key
+        if schluessel not in data:
             return None
-        cdata = data[course_key]
+        cdata = data[schluessel]
         cached_at = float(cdata.get("cached_at", 0.0))
         assignments_raw = cdata.get("assignments", [])
 
@@ -153,7 +161,15 @@ def save_cached_abgabe_info(info: IliasCourseAbgabeInfo) -> None:
                 all_data = json.loads(ABGABE_CACHE_FILE.read_text(encoding="utf-8"))
             except Exception:
                 all_data = {}
-        all_data[str(info.course_id)] = info.to_dict()
+        # Bug 54: Der Scan der Gruppe B überschrieb früher den Eintrag der
+        # Gruppe A, weil der Cache nur nach Kurs-ID indiziert war. Der Schlüssel
+        # besteht deshalb aus Kurs- UND Gruppen-ID. Zusätzlich bleibt der
+        # Kurs-Schlüssel (Stand des letzten Scans) erhalten, damit Aufrufe
+        # ohne Gruppenangabe weiterhin einen Treffer bekommen.
+        kurs_schluessel = str(info.course_id)
+        gruppen_ref = info.selected_group.ref_id if info.selected_group else 0
+        all_data[kurs_schluessel] = info.to_dict()
+        all_data[f"{kurs_schluessel}_{gruppen_ref}"] = info.to_dict()
         atomic_write_text(ABGABE_CACHE_FILE, json.dumps(all_data, indent=2, ensure_ascii=False))
     except Exception:
         pass
