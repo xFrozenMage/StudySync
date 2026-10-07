@@ -3173,13 +3173,14 @@ def cmd_sortieren(args):
                 print(f"  [überspringen] bereits vorhanden: {dst.name}")
             else:
                 print(f"  [fehler] {src.name}")
-            # `move_file` hat die Quelle in jedem dieser Fälle weggeräumt
-            # (verschoben oder als Duplikat gelöscht). Ohne das bliebe ihr
-            # Eintrag als Waise stehen und der Cache wüchse über die Jahre:
-            # `aufraeumen` räumt ihn zwar beim nächsten Sync ab, aber bis
-            # dahin behauptet der Besitzstand, StudySync hätte dort etwas
-            # geschrieben, was es nicht (mehr) gibt.
-            versions.holen().loesche(versions.hash_schluessel(src))
+            # `move_file` hat die Quelle in "ok"/"skip" weggeräumt (verschoben
+            # oder als Duplikat gelöscht). Ohne das bliebe ihr Eintrag als
+            # Waise stehen und der Cache wüchse über die Jahre. Bei "fehler"
+            # existiert die Quelle aber noch – dort darf der Besitzstand NICHT
+            # gelöscht werden, sonst stünde die noch vorhandene Datei plötz-
+            # lich als reine Nutzerdatei da.
+            if status in ("ok", "skip"):
+                versions.holen().loesche(versions.hash_schluessel(src))
 
     print(f"\nFertig. {moved_total} Datei(en) verschoben.")
 
