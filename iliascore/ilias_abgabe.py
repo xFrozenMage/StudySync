@@ -7,6 +7,7 @@ sowie den 1-Klick-Upload mit Quittungs-Screenshot und Trockenlauf (Dry-Run).
 from __future__ import annotations
 
 import json
+import html.parser
 import os
 import re
 import time
@@ -299,6 +300,59 @@ def find_exercises_in_page(page) -> list[dict[str, Any]]:
     return exercises
 
 
+class _TabellenzeilenParser(html.parser.HTMLParser):
+    """Sammelt die Tabellenzeilen, ohne innere Tabellen abzuschneiden.
+
+    Die Regex-Lösung endete am ersten schließenden ``</tr>`` – steckte in
+    einer Zelle selbst eine Tabelle (ILIAS verschachtelt z. B. Action-Buttons),
+    wurde die äußere Zeile mitten im HTML abgeschnitten und der Rest
+    (Status, Aktionen) ging verloren (Bug 62). Ein echter HTML-Parser sieht
+    die Verschachtelung dagegen korrekt: Zeilen liefern den Inhalt zwischen
+    dem äußeren ``<tr>``/``</tr>`` – genau wie früher die Regex-Gruppe.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.zeilen: list[str] = []
+        self._aktiv = False   # gerade innerhalb einer äußeren Zeile
+        self._tiefe = 0       # verschachtelte <tr> innerhalb der äußeren Zeile
+        self._teile: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        attrs_s = "".join(f' {k}="{v}"' for k, v in attrs)
+        if t == "tr":
+            if not self._aktiv:
+                self._aktiv = True
+                self._tiefe = 0
+                self._teile = []
+                return  # das äußere <tr> selbst kommt nicht in die Zeile
+            self._tiefe += 1
+        if self._aktiv:
+            self._teile.append(f"<{t}{attrs_s}>")
+
+    def handle_startendtag(self, tag, attrs):
+        if self._aktiv:
+            attrs_s = "".join(f' {k}="{v}"' for k, v in attrs)
+            self._teile.append(f"<{tag.lower()}{attrs_s}/>")
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t == "tr" and self._aktiv and self._tiefe == 0:
+            # äußeres </tr> – Zeile abschließen (ohne den Wrapper)
+            self.zeilen.append("".join(self._teile))
+            self._aktiv = False
+            return
+        if self._aktiv:
+            if t == "tr":
+                self._tiefe -= 1
+            self._teile.append(f"</{t}>")
+
+    def handle_data(self, data):
+        if self._aktiv:
+            self._teile.append(data)
+
+
 def parse_exercise_assignments_page(html_or_page) -> list[IliasAssignment]:
     """Parst die Einheiten-Tabelle eines ILIAS-Übungsobjekts (ilObjExerciseGUI).
 
@@ -310,10 +364,12 @@ def parse_exercise_assignments_page(html_or_page) -> list[IliasAssignment]:
     is_page = hasattr(html_or_page, "content")
     html = html_or_page.content() if is_page else str(html_or_page)
 
-    # Zeilen der Übungstabelle parsen (Standard ILIAS Table-Rows)
-    # Übliche Tabellenzeilen: <tr ...> mit Aufgabentitel, Frist, Status, Aktionen
-    row_pattern = re.compile(r"<tr[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
-    rows = row_pattern.findall(html)
+    # Zeilen der Übungstabelle parsen (Standard ILIAS Table-Rows).
+    # Kein Regex über das ganze HTML: bei verschachtelten Tabellen würde der
+    # erste schließende </tr> die Zeile abschneiden (Bug 62).
+    parser = _TabellenzeilenParser()
+    parser.feed(html)
+    rows = parser.zeilen
 
     for row in rows:
         # Header überspringen

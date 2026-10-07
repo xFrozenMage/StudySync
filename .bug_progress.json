@@ -307,7 +307,7 @@
  },
  "[62]": {
   "title": "Tabellenzeilen per Regex über das ganze HTML gepaart",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[63]": {
