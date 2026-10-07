@@ -56,7 +56,7 @@
  },
  "[12]": {
   "title": "Worker-Fehler (\"err\", …) werden nie ausgewertet",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[13]": {

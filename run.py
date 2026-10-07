@@ -1303,6 +1303,11 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
                 status = "timeout"
         if status == "abort":
             raise wert
+        elif status == "err":
+            # Ein Worker-Fehler darf nicht stillschweigend wie ein Timeout
+            # behandelt werden – sonst sieht der Nutzer nur „übersprungen"
+            # und nie, warum.
+            print(f"  [fehler] {name}: {wert}", flush=True)
 
     # Phase 3: Ordner rekursiv
     for e in entries:
