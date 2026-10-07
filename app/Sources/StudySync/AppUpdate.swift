@@ -61,13 +61,19 @@ final class AppUpdate {
     /// und dem Nutzer als Benachrichtigung zeigt.
     func ladeHerunterUndStarteNeu() {
         let repo = Selbst.projektOrdner()
-        let escRepo = repo.replacingOccurrences(of: "\"", with: "\\\"")
-        let statusPfad = UpdateStatus.pfad.path.replacingOccurrences(of: "\"", with: "\\\"")
-        let shutdownPfad = ShutdownMarke.pfad.path.replacingOccurrences(of: "\"", with: "\\\"")
+        let statusPfad = UpdateStatus.pfad.path
+        let shutdownPfad = ShutdownMarke.pfad.path
+        // Bug 78: Die Pfade dürfen NICHT in den Bash-String interpoliert
+        // werden – ein Pfad mit `$` oder Backticks wäre Command Injection
+        // gewesen (das Escapen gegen " hilft dagegen nicht). Sie laufen als
+        // Umgebungsvariablen über Process.environment, das Skript referenziert
+        // sie nur noch als "$REPO"/"$STATUS"/"$SHUTDOWN".
+        var umgebung = ProcessInfo.processInfo.environment
+        umgebung["REPO"] = repo
+        umgebung["STATUS"] = statusPfad
+        umgebung["SHUTDOWN"] = shutdownPfad
         let script = """
-        REPO="\(escRepo)"
-        STATUS="\(statusPfad)"
-        SHUTDOWN="\(shutdownPfad)"
+        # REPO/STATUS/SHUTDOWN kommen aus der Umgebung (Bug 78).
         LOG="/tmp/studysync-update.log"
         {
           mkdir -p "$(dirname "$STATUS")"
@@ -139,6 +145,7 @@ final class AppUpdate {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
         p.arguments = ["-lc", script]
+        p.environment = umgebung
         do {
             try p.run()
             // bewusst NICHT warten – pkill beendet diesen Prozess gerade selbst.
