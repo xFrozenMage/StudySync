@@ -367,7 +367,7 @@
  },
  "[74]": {
   "title": "runAsync liefert alle Zeilen erst nach Prozessende",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[75]": {

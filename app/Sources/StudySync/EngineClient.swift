@@ -32,12 +32,20 @@ struct EngineClient {
     /// meldete einen Aufrufsfehler, den es nicht gab.
     func runAsync(_ arguments: [String], stdinText: String? = nil,
                   onLine: @escaping (String) -> Void) async throws {
-        let ausgabe = try await runAsyncSammleAusgabe(arguments, stdinText: stdinText)
-        // onLine berührt UI-State => immer auf dem Main-Thread ankommen lassen.
-        await MainActor.run {
-            for zeile in ausgabe.split(separator: "\n", omittingEmptySubsequences: false)
-            where !zeile.isEmpty {
-                onLine(String(zeile))
+        // Bug 74: Früher wurde erst die komplette Ausgabe abgewartet und dann
+        // alles auf einmal weitergegeben. `run` liefert die Zeilen aber ohnehin
+        // schon während der Prozess läuft (readabilityHandler) – also direkt
+        // durchreichen, damit Fortschrittsmeldungen lebendig wirken.
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global().async {
+                do {
+                    _ = try run(arguments, stdinText: stdinText) { line in
+                        Task { @MainActor in onLine(line) }
+                    }
+                    cont.resume()
+                } catch {
+                    cont.resume(throwing: error)
+                }
             }
         }
     }
