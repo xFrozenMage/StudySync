@@ -335,7 +335,9 @@ struct EngineClient {
         try await runAsync(args) { zeile in
             gesamt += zeile + "\n"
         }
-        guard let data = gesamt.data(using: .utf8) else { return [] }
+        // Bug 75: nicht den Rohausgabestring dekodieren (Logzeilen davor/dahinter
+        // würden das JSON zerstören), sondern erst den JSON-Ausschnitt extrahieren.
+        guard let data = jsonAuszug(aus: gesamt) else { return [] }
         let result = try JSONDecoder().decode(KlaDaBaSucheAntwort.self, from: data)
         return result.courses
     }
