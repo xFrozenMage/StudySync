@@ -377,7 +377,7 @@
  },
  "[76]": {
   "title": "dateiNameSafe kennt „.\" und „..\" nicht",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[77]": {

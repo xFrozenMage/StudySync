@@ -434,7 +434,13 @@ func dateiNameSafe(_ name: String) -> String {
         s = s.replacingOccurrences(of: String(ch), with: "_")
     }
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    return t.isEmpty ? "kurs" : t
+    // Bug 76: „.“ und „..“ sind kein leerer Pfadbestandteil, sondern ein
+    // Verzeichnis-Verweis – als Fachordner wäre das ein Ausbruch aus dem
+    // Zielordner. Alle-Punkte-Namen laufen deshalb ebenfalls auf „kurs“.
+    if t.isEmpty || t.allSatisfy({ $0 == "." }) {
+        return "kurs"
+    }
+    return t
 }
 
 extension Fach {
