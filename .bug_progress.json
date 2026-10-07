@@ -397,7 +397,7 @@
  },
  "[80]": {
   "title": "holeIliasAbgaben: naive {…}-Extraktion über gemischtem stdout/stderr",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[81]": {

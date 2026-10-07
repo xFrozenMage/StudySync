@@ -745,11 +745,16 @@ struct EngineClient {
         try await runAsync(args, stdinText: stdinText) { zeile in
             gesamt += zeile + "\n"
         }
-        guard let start = gesamt.firstIndex(of: "{"),
-              let end = gesamt.lastIndex(of: "}") else { return nil }
-        let jsonStr = String(gesamt[start...end])
-        guard let data = jsonStr.data(using: .utf8) else { return nil }
-        return try JSONDecoder().decode(IliasCourseAbgabeResponse.self, from: data)
+        // Bug 80: stdout/stderr mischen sich, Logzeilen enthalten „{" oder „}"
+        // und „}”-Extraktion greift daneben. Nimm stattdessen einen korrekten
+        // JSON-Ausschnitt (wie uploadIliasAbgabe schon macht).
+        for ausschnitt in Self.jsonAusschnitte(gesamt) {
+            if let data = ausschnitt.data(using: .utf8),
+               let resp = try? JSONDecoder().decode(IliasCourseAbgabeResponse.self, from: data) {
+                return resp
+            }
+        }
+        return nil
     }
 
     func uploadIliasAbgabe(
