@@ -26,7 +26,7 @@
  },
  "[6]": {
   "title": "Zweiter Konfigurations-Schreiber: kein Lock, kein Backup, STUDYSYNC_CONFIG ignoriert",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[7]": {

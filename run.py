@@ -104,7 +104,17 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    atomic_write_text(CONFIG_FILE, json.dumps(cfg, indent=2, ensure_ascii=False))
+    """Eine Quelle fürs Schreiben der Konfiguration.
+
+    Früher stand hier ein eigener Schreiber direkt auf ``HERE/config.json``:
+    ohne Dateisperre, ohne ``.json.bak``-Sicherung und ohne
+    ``STUDYSYNC_CONFIG`` zu beachten – zwei Schreiber für dieselbe Datei sind
+    zwei Wahrheiten. Jetzt gilt dasselbe wie beim Lesen: `iliascore.config`,
+    inklusive Sperre, Backup und atomarem Schreiben.
+    """
+    from iliascore.config import save_config as _save
+
+    _save(cfg)
 
 
 def get_browser_context(pw, storage_state=None, headless=False):
