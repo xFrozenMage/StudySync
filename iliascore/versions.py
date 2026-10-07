@@ -472,11 +472,19 @@ def ersetze_mit_version(tmp: Path, dest: Path) -> tuple[str, Path]:
 def _ersetze_sync_eigentum(tmp: Path, dest: Path) -> str:
     """Ersetzt eine vom Sync verwaltete Datei (Update-Erkennung)."""
     neuer_hash = datei_sha256(tmp)
-    geaendert = registriere_aktualisierung(holen(), hash_schluessel(dest), neuer_hash)
     vorher = dest.is_file()
+    alter_hash = holen().hole(hash_schluessel(dest))
+    geaendert = alter_hash is not None and alter_hash != neuer_hash
+
     if geaendert and vorher:
         sichere_vorgaenger(dest)
+
+    # Registrieren erst NACH dem Ersetzen: Schlägt os.replace fehl, wäre der
+    # Hash sonst schon aktualisiert und die Datei würde beim nächsten Lauf
+    # fälschlich als unverändert übersprungen (Bug 32).
     os.replace(tmp, dest)
+    registriere_aktualisierung(holen(), hash_schluessel(dest), neuer_hash)
+
     if geaendert:
         return "update"
     return "unveraendert" if vorher else "neu"

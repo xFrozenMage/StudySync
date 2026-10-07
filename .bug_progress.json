@@ -157,7 +157,7 @@
  },
  "[32]": {
   "title": "Der neue Hash wird in den Besitzstand geschrieben, bevor die Datei ersetzt wurde",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[33]": {
