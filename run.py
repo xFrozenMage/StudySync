@@ -2283,7 +2283,7 @@ def cmd_fach(args):
             for bericht in _ermittle_bindungen(
                     [fach], nur_fehlende=False,
                     auto_login=bool(getattr(args, "auto_login", False)),
-                    no_browser=not bool(getattr(args, "no_browser", False))):
+                    no_browser=bool(getattr(args, "no_browser", False))):
                 _melde_ermittlung(bericht)
 
     elif args.fach_cmd == "quellen":
@@ -2374,7 +2374,7 @@ def cmd_fach(args):
             for bericht in _ermittle_bindungen(
                     [f], nur_fehlende=False,
                     auto_login=bool(getattr(args, "auto_login", False)),
-                    no_browser=not bool(getattr(args, "no_browser", False))):
+                    no_browser=bool(getattr(args, "no_browser", False))):
                 _melde_ermittlung(bericht)
 
     elif args.fach_cmd == "quelle-weg":

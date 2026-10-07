@@ -87,7 +87,7 @@
  },
  "[18]": {
   "title": "--no-browser wirkt umgekehrt: das Flag öffnet genau das Fenster, das es verbietet",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[19]": {
