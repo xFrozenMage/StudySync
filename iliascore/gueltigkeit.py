@@ -214,7 +214,11 @@ def konditions_headers(schluessel: str, url: str) -> dict:
     unverändert halten.
     """
     eintrag = holen().hole(schluessel)
-    if not eintrag or (url and eintrag.get("url") and eintrag["url"] != url):
+    if not eintrag:
+        return {}
+    # Fehlt im Eintrag die URL, obwohl der Aufrufer eine verlangt, passen die
+    # Validatoren nicht sicher zu dieser Ressource – leer lassen (Bug 50).
+    if url and eintrag.get("url") != url:
         return {}
     etag = (eintrag.get("etag") or "").strip()
     if etag:
@@ -244,7 +248,7 @@ def schnell_unveraendert(schluessel: str, ziel: Path, url: str | None = None) ->
     eintrag = holen().hole(schluessel)
     if not eintrag:
         return False
-    if url and eintrag.get("url") and eintrag["url"] != url:
+    if url and eintrag.get("url") != url:
         return False
     try:
         pruefzeit = float(eintrag.get("geprueft") or 0.0)
@@ -275,7 +279,7 @@ def gleicht(schluessel: str, ziel: Path, *, url: str | None = None,
     eintrag = holen().hole(schluessel)
     if not eintrag:
         return False
-    if url and eintrag.get("url") and eintrag["url"] != url:
+    if url and eintrag.get("url") != url:
         return False
 
     frisch_etag = (etag or "").strip()

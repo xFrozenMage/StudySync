@@ -247,7 +247,7 @@
  },
  "[50]": {
   "title": "URL-Schutz greift nur, wenn beide Seiten eine URL haben",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[51]": {
