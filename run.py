@@ -3503,12 +3503,18 @@ def _abgabe_plugin(kennung: str | None):
 
 
 def _browser_seite(args):
-    """Kontext/Seite mit Anmeldung – yield-taugend, schließt beides sauber."""
-    pw = sync_playwright()
-    browser, context, page = ensure_logged_in(
-        pw, auto_login=args.auto_login,
-        no_browser_fallback=getattr(args, "no_browser", False),
-    )
+    """Kontext/Seite mit Anmeldung – startet Playwright ordnungsgemäß."""
+    # sync_playwright() liefert einen Context-Manager; ohne .start() hat das
+    # Objekt kein .chromium-Attribut und ensure_logged_in scheitert garantiert.
+    pw = sync_playwright().start()
+    try:
+        browser, context, page = ensure_logged_in(
+            pw, auto_login=args.auto_login,
+            no_browser_fallback=getattr(args, "no_browser", False),
+        )
+    except Exception:
+        pw.stop()
+        raise
     return pw, browser, context, page
 
 
@@ -3547,6 +3553,8 @@ def _cmd_abgabe_ueber_plugin(args, mod) -> int:
                 finally:
                     context.close()
                     browser.close()
+                    if pw is not None:
+                        pw.stop()
             daten = [e.to_dict() for e in (einheiten or [])]
             if args.json:
                 print(json.dumps(daten, ensure_ascii=False, indent=2))
@@ -3578,6 +3586,8 @@ def _cmd_abgabe_ueber_plugin(args, mod) -> int:
         finally:
             context.close()
             browser.close()
+            if pw is not None:
+                pw.stop()
         if args.json:
             print(json.dumps(ergebnis.to_dict(), ensure_ascii=False, indent=2))
             return 0
