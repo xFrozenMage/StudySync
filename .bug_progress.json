@@ -327,7 +327,7 @@
  },
  "[66]": {
   "title": "metadaten()[\"fehler\"] kann nie gesetzt sein",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[67]": {

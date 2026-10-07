@@ -184,15 +184,25 @@ def plugin(quelle: str) -> ModuleType:
 
 def metadaten() -> list[dict]:
     """Die Registry als JSON-serialisierbare Liste, sortiert für die App."""
-    out = []
-    for q, mod in plugins().items():
-        eintrag = dict(mod.QUELLE, fehler=_FEHLER.get(q))
-        # Was die App über die Discovery wissen muss – als zwei boolesche
-        # Flags statt als Zahlen. Die Endungen selbst stehen hier *nicht*:
-        # sie hängen an der Bindung, nicht an der Quelle.
+    _lade_alle()
+    out = [dict(mod.QUELLE, fehler=None) for mod in plugins().values()]
+    for eintrag, mod in zip(out, plugins().values()):
+        # Was die App über die Discovery wissen muss (Knopf „Neu ermitteln“) –
+        # als boolesches Flag statt als Zahl. Die Endungen selbst stehen hier
+        # *nicht*: sie hängen an der Bindung, nicht an der Quelle.
         eintrag["endungen_ermitteln"] = callable(
             getattr(mod, "ermittle_endungen", None))
-        out.append(eintrag)
+    # Auch kaputte Plugins sichtbar machen: sie stehen nur in _FEHLER, nicht
+    # in plugins() – ohne diese Zeilen könnte metadaten()["fehler"] nie von
+    # einem echten Wert gefüllt werden (Bug 66).
+    for name, f_msg in _FEHLER.items():
+        out.append({
+            "quelle": name,
+            "label": name,
+            "fehler": f_msg,
+            "faehigkeiten": [],
+            "endungen_ermitteln": False,
+        })
     return out
 
 
