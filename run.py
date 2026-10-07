@@ -3270,7 +3270,11 @@ def cmd_altklausuren(args):
         lecturer_name = ""
         if args.prof:
             lecturers = fachschaft_db.get_lecturers()
-            prof_arg = str(args.prof).strip()
+            # --prof ist action="append": args.prof ist eine LISTE. str([...])
+            # erzeugt "['Müller']" – weder .isdigit() noch match_lecturer
+            # finden darin etwas, und der Dozenten-Filter fiel still aus.
+            raw_prof = args.prof[0] if isinstance(args.prof, list) else args.prof
+            prof_arg = str(raw_prof).strip()
             if prof_arg.isdigit():
                 lecturer_id = int(prof_arg)
                 found_l = next((l for l in lecturers if l["id"] == lecturer_id), None)
@@ -3280,6 +3284,9 @@ def cmd_altklausuren(args):
                 if match_l:
                     lecturer_id = match_l["id"]
                     lecturer_name = match_l["name"]
+                else:
+                    print(f"[!] Kein Dozent für '{prof_arg}' gefunden.", file=sys.stderr)
+                    sys.exit(1)
 
         # Eine gemeinsame Sitzung für Katalog und Detailseiten: die
         # Geschwindigkeitsbegrenzung des Servers sitzt darin, und die Cookies
