@@ -35,13 +35,28 @@ def default_ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+#: Der einmal erzeugte Standard-Kontext. Zertifikatsdateien werden sonst pro
+#: Anfrage neu von der Festplatte geparst (Bug 48) – gerade die aus certifi
+#: sind das mehrfache Lesen nicht wert, und ein SSL-Kontext ist immutable,
+#: nachdem er gebaut wurde, also sicher teilbar zwischen Threads.
+_DEFAULT_SSL_CTX: ssl.SSLContext | None = None
+
+
+def get_shared_ssl_context() -> ssl.SSLContext:
+    """Der geteilte Standard-Kontext – beim ersten Aufruf einmalig erzeugt."""
+    global _DEFAULT_SSL_CTX
+    if _DEFAULT_SSL_CTX is None:
+        _DEFAULT_SSL_CTX = default_ssl_context()
+    return _DEFAULT_SSL_CTX
+
+
 def urlopen(req, timeout: float):
-    """urllib.request.urlopen mit robustem SSL-Kontext (nur für HTTPS nötig)."""
+    """urllib.request.urlopen mit robustem, gecachtem SSL-Kontext (nur für HTTPS nötig)."""
     import urllib.request
 
     url = req.full_url if hasattr(req, "full_url") else req
     if url.startswith("https://"):
-        return urllib.request.urlopen(req, timeout=timeout, context=default_ssl_context())
+        return urllib.request.urlopen(req, timeout=timeout, context=get_shared_ssl_context())
     return urllib.request.urlopen(req, timeout=timeout)
 
 

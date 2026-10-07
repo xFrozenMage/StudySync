@@ -237,7 +237,7 @@
  },
  "[48]": {
   "title": "tls.urlopen erzeugt pro Anfrage einen neuen SSLContext",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[49]": {
