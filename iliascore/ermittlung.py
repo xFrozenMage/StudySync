@@ -118,11 +118,23 @@ def _sicht_von(fach: dict, bindung: dict) -> dict:
     Plugin-Weg, bekäme dieselbe Bindung zwei Schlüssel – der Sync schriebe in
     eine Leere und die App zeigte dauerhaft „nicht ermittelt".
     """
-    if isinstance(fach.get("quellen"), list) and fach.get("quellen"):
-        from .config import fuer_quelle
+    # Immer über fuer_quelle, auch ohne fach["quellen"]: fehlt der Schlüssel,
+    # vergibt quelle_bindung_id die Bindungs-Kennung "0" – genauso, wie die
+    # Plugin-Sicht es tut. Vorher fiel _sicht_von auf das unveränderte Fach
+    # zurück (ohne "bindung"), und ein Altbestand-Fach bekam einen anderen
+    # Cache-Schlüssel als der Live-Sync desselben Faches (Bug 49).
+    #
+    # Ausnahme: Ist `fach` bereits die Plugin-Sicht (hat also schon eine
+    # Bindungs-Kennung), liefern wir sie unverändert zurück. Ein zweiter Gang
+    # durch fuer_quelle würde die Kennung neu aus dem "quellen"-Feld ableiten
+    # – das Sichten hat aber kein solches Feld, und alle Kurs-IDs liefen auf
+    # der Kennung "0" zusammen.
+    if fach.get("bindung") is not None:
+        return fach
+    from .config import fuer_quelle
 
-        return fuer_quelle(fach, bindung) or fach
-    return fach
+    sicht = fuer_quelle(fach, bindung)
+    return sicht if sicht is not None else fach
 
 
 def schluessel(fach: dict, bindung: dict) -> str:
