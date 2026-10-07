@@ -32,7 +32,10 @@ def detect_week(text: str, custom_keywords: list[str] | None = None) -> int | No
         m = pat.search(text or "")
         if m:
             week = int(m.group(1))
-            return week if week > 0 else None
+            # "0" ist kein Wochensignal – nur weiter zum nächsten Muster
+            # statt die ganze Suche abzubrechen (Bug 45).
+            if week > 0:
+                return week
 
     # Dynamische Stichworte aus den Fachregeln (in der App konfigurierbar)
     if custom_keywords:
@@ -44,6 +47,7 @@ def detect_week(text: str, custom_keywords: list[str] | None = None) -> int | No
             m = pat.search(text or "")
             if m:
                 week = int(m.group(1))
-                return week if week > 0 else None
+                if week > 0:
+                    return week
 
     return None

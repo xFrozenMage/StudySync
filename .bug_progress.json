@@ -222,7 +222,7 @@
  },
  "[45]": {
   "title": "detect_week bricht bei Treffer mit Nummer 0 die gesamte Suche ab",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[46]": {
