@@ -1879,8 +1879,11 @@ def cmd_endungen(args) -> int:
 
     opts = {
         # Zugangsdaten je Quelle – ILIAS-Daten dürfen nicht bei Nextcloud
-        # landen. `ermittlung` löst sie pro Bindung auf.
-        "creds": {q: get_stdin_credentials(q) for q in sorted(quellen.plugins())},
+        # landen. `ermittlung` löst sie pro Bindung auf. Nur wenn überhaupt
+        # ermittelt wird (sonst wird stdin nie angerührt – ein lesbarer
+        # Terminal-stdin würde sonst blockieren, bis EOF kommt).
+        "creds": ({q: get_stdin_credentials(q) for q in sorted(quellen.plugins())}
+                  if ermitteln else {}),
         "pw": None,
         "no_browser": bool(args.no_browser),
     }

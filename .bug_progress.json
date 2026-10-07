@@ -6,7 +6,7 @@
  },
  "[2]": {
   "title": "endungen liest bei jedem Lauf stdin und blockiert am Terminal",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[3]": {

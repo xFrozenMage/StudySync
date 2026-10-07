@@ -32,8 +32,13 @@ def _lese_stdin() -> dict[str, tuple[str, str]]:
         {"ilias": {"benutzer": "df209", "passwort": "..."}, "moodle": {...}}
     Format (alt, weiterhin gültig): zwei Zeilen Benutzername, Passwort – die
     gelten dann für jede Quelle, die danach fragt.
+
+    Interaktives Terminal (isatty): garantiert kein blockierendes ``read()``
+    – sonst hängt ``run.py endungen`` auf EOF und wartet ewig auf Eingabe.
     """
     try:
+        if sys.stdin.isatty():
+            return {}
         roh = sys.stdin.read()
     except Exception:  # noqa: BLE001
         return {}
