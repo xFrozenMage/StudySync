@@ -347,7 +347,7 @@
  },
  "[70]": {
   "title": "include_stichworte wird nie dekodiert",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[71]": {

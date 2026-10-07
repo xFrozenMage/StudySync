@@ -50,6 +50,10 @@ struct QuellenBindung: Identifiable, Codable, Equatable {
             endungen = try c.decodeIfPresent([String].self, forKey: .endungen)
             ausschlussStichworte = try c.decodeIfPresent([String].self,
                                                         forKey: .ausschlussStichworte)
+            // Bug 70: fehlte – include_stichworte ging beim Laden verloren und
+            // „nur Stichworte einschließen“ war nach App-Neustart wirkungslos.
+            includeStichworte = try c.decodeIfPresent(Bool.self,
+                                                      forKey: .includeStichworte)
         }
     }
 
