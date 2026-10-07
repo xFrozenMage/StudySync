@@ -227,7 +227,7 @@
  },
  "[46]": {
   "title": "Host-Schlüssel sind uneinheitlich – derselbe Server läuft je nach Schreibweise in zwei verschiedene Sperren",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[47]": {

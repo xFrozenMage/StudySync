@@ -55,12 +55,18 @@ _JITTER_S = 0.2
 
 
 def _host_aus(ziel) -> str:
-    """Host aus einer URL oder direkt aus einem Hostnamen; "" wenn keiner."""
-    text = str(ziel or "").strip()
+    """Host aus einer URL oder direkt aus einem Hostnamen; "" wenn keiner.
+
+    Strings ohne Schema gehen durch urlparse, indem ein Schema ergänzt wird:
+    sonst blieben Port ("…:8443") oder Pfade ("…/pfad") im Host-Schlüssel
+    hängen, und derselbe Server liefe je nach Schreibweise in zwei
+    verschiedenen Sperren (Bug 46).
+    """
+    text = str(ziel or "").strip().lower()
     if not text:
         return ""
     if "://" not in text:
-        return text.lower()
+        text = "https://" + text
     try:
         return (urlparse(text).hostname or "").lower()
     except Exception:
