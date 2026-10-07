@@ -448,8 +448,11 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
                 externe_links.append(target)
         # Alles andere (private Seiten, Suchmaschinen, mailto:) bleibt draußen.
 
-    # 2. Daphne-interne Subpages (z. B. Übungsblatt-Detailseiten) untersuchen
-    for subpage in set(interne_subpages):
+    # 2. Daphne-interne Subpages (z. B. Übungsblatt-Detailseiten) untersuchen.
+    # Gedeckelt: beliebig viele interne Links zu verfolgen, hieße beliebig
+    # viele Requests – die Obergrenze gilt für interne wie externe Seiten
+    # gleichermaßen (Bug 65).
+    for subpage in list(set(interne_subpages))[:MAX_EXT_SEITEN]:
         try:
             sub_html = sess.fetch_html(subpage, referer=course_url, timeout=15.0)
             for m in _HREF_RE.finditer(sub_html):
