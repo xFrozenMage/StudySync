@@ -317,7 +317,7 @@
  },
  "[64]": {
   "title": "Cookie und Requesttoken werden bei Weiterleitung an einen fremden Host mitgeschickt",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[65]": {

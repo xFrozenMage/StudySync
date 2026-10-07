@@ -50,10 +50,16 @@ def get_shared_ssl_context() -> ssl.SSLContext:
     return _DEFAULT_SSL_CTX
 
 
-def urlopen(req, timeout: float):
-    """urllib.request.urlopen mit robustem, gecachtem SSL-Kontext (nur für HTTPS nötig)."""
+def urlopen(req, timeout: float, opener=None):
+    """urllib.request.urlopen mit robustem, gecachtem SSL-Kontext (nur für HTTPS nötig).
+
+    ``opener`` optional: Aufrufer mit eigenem Opener (z. B. Nextcloud mit
+    Redirect-Handler für sensitive Header, Bug 64) reichen ihn hier durch.
+    """
     import urllib.request
 
+    if opener is not None:
+        return opener.open(req, timeout=timeout)
     url = req.full_url if hasattr(req, "full_url") else req
     if url.startswith("https://"):
         return urllib.request.urlopen(req, timeout=timeout, context=get_shared_ssl_context())
@@ -105,7 +111,7 @@ def _wartezeit(basis: float, versuch: int, e: Exception | None = None) -> float:
 
 
 def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0,
-          max_bytes: int | None = None):
+          max_bytes: int | None = None, opener=None):
     """Öffnet req, liest die Antwort vollständig und liefert (status, body, headers).
 
     Wiederholt transiente Fehler (HTTP 408/429/500/502/503/504 sowie Netzwerk-/
@@ -128,7 +134,10 @@ def fetch(req, timeout: float, versuche: int = 3, backoff_sekunden: float = 2.0,
     """
     for versuch in range(1, versuche + 1):
         try:
-            with urlopen(req, timeout=timeout) as resp:
+            # opener nur übergeben, wenn wirklich gesetzt – Tests ersetzen
+            # tls.urlopen durch Fakes mit der alten Signatur.
+            zusatz = {} if opener is None else {"opener": opener}
+            with urlopen(req, timeout=timeout, **zusatz) as resp:
                 if max_bytes is None:
                     return resp.status, resp.read(), dict(resp.headers)
                 return (resp.status,

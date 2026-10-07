@@ -26,6 +26,43 @@ NEXTCLOUD_TOKEN_RE = re.compile(r"/(?:index\.php/)?s/([A-Za-z0-9_-]+)")
 # Nur diese Endungen werden heruntergeladen (kein Video, Audio, etc.)
 KEEP_EXTENSIONS = set(SUPPORTED_EXTENSIONS)
 
+# Header, die niemals an einen fremden Host mitwandern dürfen, wenn ein
+# Redirect den Host wechselt (Bug 64): Cookie und requesttoken gehören zur
+# eigenen Session, X-Requested-With/Authorization sind ebenfalls sensibel.
+_SENSITIVE_HEADER_NAMEN = ("cookie", "requesttoken", "x-requested-with", "authorization")
+
+
+class _RedirectOhneSensitiveHandler(urllib.request.HTTPRedirectHandler):
+    """Wirft sensitive Header bei einem Host-Wechsel während eines Redirects weg.
+
+    urllib kopiert beim Redirect die Header der ursprünglichen Anfrage auf
+    den neuen Request – auch ``Cookie`` und ``requesttoken``. Folgt ein
+    Share-Link einem Redirect auf eine externe Domain, gingen diese Werte
+    sonst unverschlüsselt dorthin mit. Gleicher Host: alles bleibt erhalten.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        neu = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if neu is None:
+            return None
+        alt_host = urllib.parse.urlparse(req.full_url).netloc
+        neu_host = urllib.parse.urlparse(newurl).netloc
+        if alt_host != neu_host:
+            # remove_header ist case-sensitive und add_header normalisiert die
+            # Großschreibung – also selbst groß/klein-unsensibel löschen.
+            for name in _SENSITIVE_HEADER_NAMEN:
+                for k in [k for k in neu.headers if k.lower() == name]:
+                    del neu.headers[k]
+        return neu
+
+
+#: Opener für alle Nextcloud-Anfragen: mit dem Redirect-Handler, der
+#: sensitive Header bei Host-Wechseln verwirft (Bug 64).
+_OPENER = urllib.request.build_opener(
+    _RedirectOhneSensitiveHandler(),
+    urllib.request.HTTPSHandler(context=tls.get_shared_ssl_context()),
+)
+
 QUELLE = {
     "quelle": "web",
     "label": "Nextcloud",
@@ -75,7 +112,8 @@ def _http(host: str, path: str, method: str = "GET",
         req.add_header(k, v)
     # Retry bei transienten Fehlern (503/Timeout) – Nextcloud antwortet auf
     # PROPFIND Depth:infinity gelegentlich kurz mit 503 („instabil bei 503“).
-    return tls.fetch(req, timeout=timeout, versuche=versuche, max_bytes=max_bytes)
+    return tls.fetch(req, timeout=timeout, versuche=versuche, max_bytes=max_bytes,
+                     opener=_OPENER)
 
 
 class WebSession:
