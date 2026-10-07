@@ -297,7 +297,7 @@
  },
  "[60]": {
   "title": "ilias_abgabe.AbgabeFehler erbt nicht von abgabe.AbgabeFehler",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[61]": {

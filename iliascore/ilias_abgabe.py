@@ -14,11 +14,18 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .abgabe import AbgabeFehler as BasisAbgabeFehler
+
 BASE_URL = "https://ilias.uni-freiburg.de"
 
 
-class AbgabeFehler(Exception):
-    """Basis-Fehlerklasse für ILIAS-Abgaben."""
+class AbgabeFehler(BasisAbgabeFehler):
+    """Basis-Fehlerklasse für ILIAS-Abgaben.
+
+    Erbt bewusst von ``abgabe.AbgabeFehler``: run.py fängt die plattform-
+    neutrale Basisklasse, und nur so greifen vorhandene ``except``-Klappen
+    auch für ILIAS-spezifische Fehler (Bug 60).
+    """
 
 
 class AbgabeGeschlossenFehler(AbgabeFehler):
