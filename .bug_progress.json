@@ -287,7 +287,7 @@
  },
  "[58]": {
   "title": "Status-Erkennung ist eine Keyword-Kette über die ganze Zeile; is_open ignoriert die Frist",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[59]": {

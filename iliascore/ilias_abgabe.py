@@ -355,13 +355,21 @@ def parse_exercise_assignments_page(html_or_page) -> list[IliasAssignment]:
         if dl_m:
             deadline_str = dl_m.group(1).strip()
 
-        # Status ermitteln (Abgegeben, Nicht abgegeben, Frist abgelaufen)
-        row_lower = clean_row.lower()
-        if "abgegeben" in row_lower and "nicht abgegeben" not in row_lower:
+        # Status ermitteln (Abgegeben, Nicht abgegeben, Frist abgelaufen) – gezielt
+        # über die Tabellenzellen, ausgenommen die Titel-Zelle: ein Wort wie
+        # "beendet" oder "Abgabe" im Titel durfte früher den Status fälschen,
+        # weil über den Gesamttext der Zeile gesucht wurde (Bug 58).
+        zellen = [
+            re.sub(r"<[^>]+>", " ", c).replace("\xa0", " ").strip().lower()
+            for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.IGNORECASE | re.DOTALL)
+        ]
+        status_roh = " ".join(z for z in zellen if z != title.strip().lower())
+        if "abgegeben" in status_roh and "nicht abgegeben" not in status_roh:
             status_str = "Abgegeben"
-        elif "frist abgelaufen" in row_lower or "abgabefrist abgelaufen" in row_lower or "beendet" in row_lower:
+        elif ("frist abgelaufen" in status_roh or "abgabefrist abgelaufen" in status_roh
+              or "beendet" in status_roh):
             status_str = "Frist abgelaufen"
-        elif "nicht abgegeben" in row_lower:
+        elif "nicht abgegeben" in status_roh:
             status_str = "Nicht abgegeben"
         else:
             status_str = "Offen"
