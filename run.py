@@ -509,7 +509,14 @@ def select_courses_interactively(courses: list[dict]) -> list[dict]:
     for i in idx:
         if 1 <= i <= len(courses):
             sel.append(courses[i - 1])
-    return sel or courses
+        else:
+            print(f"[!] Ungültige Kursnummer: {i}")
+    if not sel:
+        # Auf "alle" zurückfallen würde eine bewusste Auswahl stillschweigend
+        # ausweiten – der Nutzer hätte sonst gar nichts ausgewählt.
+        print("[!] Keine gültigen Kurse ausgewählt.")
+        return []
+    return sel
 
 
 def cleanup_part_files(root: Path):
@@ -1380,6 +1387,14 @@ def cmd_select(pw):
     browser, context, page = ensure_logged_in(pw)
     courses = get_courses(page)
     sel = select_courses_interactively(courses)
+    if not sel:
+        # Nichts Gültiges gewählt: Der bisherige Stand bleibt unangetastet.
+        # Ein leerer Eintrag in config.json würde später als "alle Kurse"
+        # gelesen – genau das sollte die ungültige Auswahl verhindern.
+        print("[!] Keine Auswahl getroffen – config.json bleibt unverändert.")
+        context.close()
+        browser.close()
+        return
     cfg = load_config()
     cfg["selected_courses"] = [
         {"id": c["id"], "name": c["name"]} for c in sel
