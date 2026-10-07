@@ -830,6 +830,20 @@ def _zuletzt_geprueft(dest: Path, href: str, pruefe_version: bool) -> bool:
     return True
 
 
+def _sync_ziel(dest: Path) -> Path:
+    """Zeigt auf die vom Sync verwaltete Fassung einer belegten Datei.
+
+    Liegt unter ``dest`` eine Datei, die nicht vom Sync stammt (vom Nutzer
+    selbst abgelegt), lagert StudySync seine eigene Version als
+    „<Name> (N)“ daneben – und trägt die Validatoren genau dort ein. Ohne
+    diesen Griff würden alle Vorprüfungen auf der Fremddatei landen und jede
+    Folgeladung den Kopf der echten Sync-Datei nie wieder lesen.
+    """
+    if dest.is_file() and not versions.ist_sync_eigentum(dest):
+        return versions.parallel_pfad(dest)
+    return dest
+
+
 def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool = False,
                  stopp: threading.Event | None = None):
     """Lädt genau eine Datei herunter (in eigenem Thread ausführbar).
@@ -849,10 +863,11 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         # so lange wie der Vorgang, für den er gesetzt wird.
         _STOOP.stopp = stopp
     try:
+        dest = _sync_ziel(dest)
         cname = sanitize(name)
         sfx = filetypes.get_supported_extension(cname)
         if sfx:
-            dest = dest.with_name(cname)
+            dest = _sync_ziel(dest.with_name(cname))
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
                 print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
                 return True
@@ -879,7 +894,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             cname = cname + sfx
 
         if sfx:
-            dest = dest.with_name(cname)
+            dest = _sync_ziel(dest.with_name(cname))
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
                 print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
                 return True
@@ -958,7 +973,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
                 print(f"  [überspringen] nicht unterstütztes Format: {cname or name} ({ctype or 'unbekannt'})", flush=True)
                 return True
 
-        dest = dest.with_name(cname)
+        dest = _sync_ziel(dest.with_name(cname))
         if dest.suffix.lower() == ".pdf" and not body.startswith(b"%PDF"):
             print(f"  [überspringen] keine gültige PDF (Inhalt, {len(body)} Bytes): {dest.name}", flush=True)
             return True
