@@ -16,7 +16,7 @@
  },
  "[4]": {
   "title": "Auto-Login verlässt die Funktion auf Fehlerpfaden ohne browser.close()",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[5]": {

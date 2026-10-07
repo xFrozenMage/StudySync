@@ -221,6 +221,7 @@ def try_auto_login(pw):
         shib = page.locator("form[name=formlogin]").nth(0)
         if shib.count() == 0:
             print("[!] Auto-Login: Shibboleth-Formular nicht gefunden.")
+            browser.close()
             return None
         shib.evaluate("f => f.submit()")
         try:
@@ -231,12 +232,14 @@ def try_auto_login(pw):
             page.wait_for_url("**/authn/login**", timeout=30000)
         except PlaywrightTimeoutError:
             print("[!] Auto-Login: Weiterleitung zu myLogin nicht erkannt.")
+            browser.close()
             return None
 
         # Schritt 2: Zugangsdaten im myLogin-Formular eintragen und absenden.
         form = page.locator("form[action*='/authn/login']")
         if form.count() == 0:
             print("[!] Auto-Login: myLogin-Formular nicht gefunden.")
+            browser.close()
             return None
         form.locator("input[name='LoginForm[username]']").fill(user)
         form.locator("input[name='LoginForm[password]']").fill(passwort)
