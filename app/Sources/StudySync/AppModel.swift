@@ -1724,6 +1724,10 @@ final class AppModel: ObservableObject {
     /// Variante (run.py autosync run) denselben State mitlesen können.
     private func erledigtKey(_ datum: Date) -> String {
         let f = DateFormatter()
+        // Bug 77: ohne feste Locale/TimeZone würde auf nicht-gregorianischen
+        // Systemkalendern ein anderes Format entstehen als in autosync.py.
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone.current
         f.dateFormat = "yyyy-MM-dd'T'HH:mm"
         return f.string(from: datum)
     }

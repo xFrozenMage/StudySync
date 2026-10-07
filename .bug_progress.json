@@ -382,7 +382,7 @@
  },
  "[77]": {
   "title": "DateFormatter ohne Locale/Calendar",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[78]": {
