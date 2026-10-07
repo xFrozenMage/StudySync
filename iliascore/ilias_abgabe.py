@@ -638,6 +638,15 @@ def submit_assignment(
     except Exception:
         pass
 
+    # Bug 52: ILIAS kann die Datei ablehnen (zu groß, falscher Typ, doppelte
+    # Abgabe). Ohne die Prüfung würde jedes Ergebnis pauschal "ok" melden,
+    # sobald kein Python-Fehler auftrat – der Nutzer glaubte abgegeben zu
+    # haben, obwohl die Datei verworfen wurde.
+    err_box = page.query_selector(".alert-danger, .ilFailureMessage")
+    if err_box:
+        err_msg = err_box.inner_text().strip()
+        raise AbgabeFehler(f"ILIAS hat die Abgabe abgewiesen: {err_msg}")
+
     _sichere_quittung(page, screenshot_path, "Abgabe-Quittung gesichert")
 
     log("[+] Abgabe erfolgreich übermittelt!")

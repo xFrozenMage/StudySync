@@ -257,7 +257,7 @@
  },
  "[52]": {
   "title": "Upload wird nie verifiziert – jedes Ergebnis meldet „ok\"",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[53]": {
