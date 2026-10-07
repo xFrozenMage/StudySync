@@ -117,7 +117,7 @@
  },
  "[24]": {
   "title": "set-dateiregeln setzt include_stichworte bei jedem Lauf auf false zurück",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[25]": {

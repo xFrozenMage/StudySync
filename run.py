@@ -3990,9 +3990,9 @@ def main():
     p_fdr.add_argument("--bindung", required=True, help="Kennung der Bindung (siehe 'fach quellen')")
     p_fdr.add_argument("--endungen", help="Dateiendungen (kommagetrennt); leer = keine")
     p_fdr.add_argument("--ausschluss-stichworte", help="Nie herunterladen (kommagetrennt)")
-    p_fdr.add_argument("--include-stichworte", action="store_true",
+    p_fdr.add_argument("--include-stichworte", action="store_true", default=None,
                        help="Nur Dateien mit Stichworten herunterladen (invertiert Ausschluss)")
-    p_fdr.add_argument("--ausschluss-stichworte-invert", action="store_true",
+    p_fdr.add_argument("--ausschluss-stichworte-invert", action="store_true", default=None,
                        help="Alias für --include-stichworte")
     p_fdr.add_argument("--standard", action="store_true",
                        help="Regeln entfernen: wieder exakt das Verhalten ohne Auswahl")
