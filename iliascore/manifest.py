@@ -51,9 +51,16 @@ def studysync_ordner(fach: dict) -> list[str]:
     if isinstance(eigene, list):
         for eintrag in eigene:
             if isinstance(eintrag, dict):
-                name = str(eintrag.get("ordner") or "").strip()
-                if name:
-                    namen.append(name)
+                roh = str(eintrag.get("ordner") or "").strip()
+                if not roh:
+                    continue
+                # Derselbe Bereinigungspfad wie bei der Zielordnerbildung
+                # (organize.eigener_ordner): ".strip('. ')", Traversal- und
+                # Trennzeichen-Neutralisierung. Vorher stand hier nur .strip(),
+                # und ein Name wie "Tutorium." wurde vom Manifest anders
+                # gelesen als vom Sortierer – die Datei blieb beim Entfernen
+                # des Faches als vermeintliche Nutzerdatei stehen (Bug 42).
+                namen.append(organize.eigener_ordner(roh))
 
     gesehen: set[str] = set()
     raus: list[str] = []

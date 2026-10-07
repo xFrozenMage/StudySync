@@ -207,7 +207,7 @@
  },
  "[42]": {
   "title": "Manifest und Zielordnerbildung meinen bei eigenen Regeln verschiedene Ordnernamen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[43]": {
