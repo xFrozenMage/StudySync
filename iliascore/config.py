@@ -888,7 +888,13 @@ def normiere_eigene_ordner(eigene, reservierte=None) -> list[dict]:
     """
     if not isinstance(eigene, list):
         return []
-    gesperrt = set(RESERVIERTE_ORDNER if reservierte is None else reservierte)
+    # RESERVIERTE_ORDNER werden NIE ersetzt, nur erweitert: set_regeln meldet
+    # ggf. zusätzliche Sperren, aber "Folien/Uebungen/Sonstiges/…" müssen
+    # immer davor geschützt sein – sonst wandert eine Regel mitten in den
+    # Sortierbaum des Syncs (Bug 39).
+    gesperrt = {r.casefold() for r in RESERVIERTE_ORDNER}
+    if reservierte:
+        gesperrt.update(r.casefold() for r in reservierte)
     gut: list[dict] = []
     gesehen: set[str] = set()
     for eintrag in eigene:
@@ -903,7 +909,7 @@ def normiere_eigene_ordner(eigene, reservierte=None) -> list[dict]:
         name = org_sanitize(name)
         # Punkt-Namen sind nach dem Sanitizing nicht mehr sinnvoll: "..",
         # versteckte Ordner oder eine erkennbar misslingende Eingabe.
-        if not name or name.startswith(".") or name in gesperrt:
+        if not name or name.startswith(".") or name.casefold() in gesperrt:
             continue
         schluessel = name.casefold()
         if schluessel in gesehen:
