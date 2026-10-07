@@ -1782,8 +1782,17 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             continue
         try:
             download_course(page, c, cfg)
+        except SessionAbgelaufenFehler as e:
+            # Abgelaufene Session: Der Rest des Laufs wäre ins Leere gelaufen –
+            # sauber schließen und mit Fehlercode beenden (Exit-Code 0 wäre eine
+            # Lüge gegenüber App/Daemon-Dedup).
+            print(f"[fehler] Session abgelaufen bei '{c.get('name')}': {e}")
+            context.close()
+            browser.close()
+            return 1
         except Exception as e:
             print(f"[fehler] Kurs {c.get('name')}: {e}")
+            gescheitert = True
     context.close()
     browser.close()
     # Hash-Cache von verwaisten Zielpfaden befreien (gelöschte Kurse/Dateien).
