@@ -82,7 +82,7 @@
  },
  "[17]": {
   "title": "subprocess ist nicht importiert – die Deinstallation des LaunchAgent scheitert still",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[18]": {
