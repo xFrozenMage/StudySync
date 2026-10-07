@@ -24,7 +24,12 @@ SORTIER_ORDNER = {"Folien", "Uebungen", SONSTIGES, "Altklausuren & Pruefungsmate
 
 def sanitize(name: str) -> str:
     """Konsistent mit run.py - damit Fachname und Download-Ordner matchen."""
-    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "kurs"
+    s = re.sub(r'[\\/:*?"<>|]', "_", name).strip()
+    # Punkt-Namen (".", "..", "…") dürfen nicht durch: über sie verlässt
+    # der Fachordner den Download-Root (course_dir baut daraus echte Pfade).
+    if not s or set(s) == {"."}:
+        return "kurs"
+    return s
 
 
 def ist_fachordner(ordner: Path, fach: dict) -> bool:

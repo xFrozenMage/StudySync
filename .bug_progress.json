@@ -197,7 +197,7 @@
  },
  "[40]": {
   "title": "sanitize lässt „.\" und „..\" durch – der Fachordner verlässt den Download-Root",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[41]": {
