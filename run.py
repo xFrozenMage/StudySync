@@ -3106,21 +3106,17 @@ def cmd_sortieren(args):
         vorg = _drop_ziel(fach, cfg, src, ziel=ziel)
         dst = Path(vorg["pfad"])
         if dst.exists():
-            if dst.stat().st_size == src.stat().st_size:
-                # Ziel ist identisch – nur das Duplikat entfernen, nichts benennen.
-                org.move_file(src, dst)
-                try:
-                    rel = dst.relative_to(target_root).as_posix()
-                except ValueError:
-                    rel = str(dst)
-                print("[ok] Ziel existierte bereits mit gleichem Inhalt (Duplikat aufgeräumt): {} -> {}".format(src.name, rel))
-                print("ERGEBNIS=duplikat")
-                return
-            dst = _freier_pfad(dst)
-            umbenannt = True
-        else:
-            umbenannt = False
+            # Nicht die Größe entscheidet über "Duplikat", sondern der Inhalt:
+            # gleiche Größe mit anderem Inhalt ist eine andere Datei – dort
+            # muss "(N)" daneben, nicht "duplikat" gemeldet werden.
+            identisch = (dst.stat().st_size == src.stat().st_size
+                         and versions.datei_sha256(dst) == versions.datei_sha256(src))
+            if not identisch:
+                dst = _freier_pfad(dst)
+        # Der Rückgabewert von move_file ist die Wahrheit: "skip" = echtes
+        # Duplikat (Quelle aufgeräumt), "ok" = verschoben, sonst Fehler.
         status = org.move_file(src, dst)
+        umbenannt = dst.name != src.name
         try:
             rel = dst.relative_to(target_root).as_posix()
         except ValueError:

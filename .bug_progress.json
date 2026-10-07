@@ -112,7 +112,7 @@
  },
  "[23]": {
   "title": "Duplikat-Erkennung nur über Dateigröße, Rückgabewert von move_file verworfen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[24]": {
