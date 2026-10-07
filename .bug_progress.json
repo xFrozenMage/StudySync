@@ -1,0 +1,617 @@
+{
+ "[1]": {
+  "title": "Session-Ablauf bricht den Sync nicht ab",
+  "status": "DONE",
+  "modified_tests": []
+ },
+ "[2]": {
+  "title": "endungen liest bei jedem Lauf stdin und blockiert am Terminal",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[3]": {
+  "title": "Timeout-Thread schreibt in die Queue der nächsten Datei (Closure-Race auf q)",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[4]": {
+  "title": "Auto-Login verlässt die Funktion auf Fehlerpfaden ohne browser.close()",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[5]": {
+  "title": "cmd_sync liefert None zurück – Exit-Code 0 trotz Fehler",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[6]": {
+  "title": "Zweiter Konfigurations-Schreiber: kein Lock, kein Backup, STUDYSYNC_CONFIG ignoriert",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[7]": {
+  "title": "Faltung doppelter Abgabe-Orte wirft die aktiv-Markierung weg",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[8]": {
+  "title": "_content_length zerfällt bei Content-Type mit Parametern",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[9]": {
+  "title": "session.json liegt gruppen- und weltlesbar auf der Platte",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[10]": {
+  "title": "Validatoren der „daneben\"-Ablage werden nie wieder gelesen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[11]": {
+  "title": "sanitize lässt . und .. durch den Ordner-Namen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[12]": {
+  "title": "Worker-Fehler (\"err\", …) werden nie ausgewertet",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[13]": {
+  "title": "Ungültige Auswahl-Nummern laden still ALLE Kurse",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[14]": {
+  "title": "http_opener() baut pro Ordner Cookie-Jar, Session-Lesung und SSL-Context neu",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[15]": {
+  "title": "Aufräum-Hinweis nennt die neue statt der alten Kurs-ID",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[16]": {
+  "title": "_browser_seite startet Playwright nie – abgabe upload und abgabe list scheitern garantiert",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[17]": {
+  "title": "subprocess ist nicht importiert – die Deinstallation des LaunchAgent scheitert still",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[18]": {
+  "title": "--no-browser wirkt umgekehrt: das Flag öffnet genau das Fenster, das es verbietet",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[19]": {
+  "title": "--ohne-erkennung erzwingt die Link-Erkennung, statt sie abzuschalten",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[20]": {
+  "title": "altklausuren list --prof verwirft den Dozenten-Filter still",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[21]": {
+  "title": "Der Exit-Code von abgabe erreicht den Aufrufer nie",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[22]": {
+  "title": "Trockenlauf (--dry-run) ignoriert --ziel",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[23]": {
+  "title": "Duplikat-Erkennung nur über Dateigröße, Rückgabewert von move_file verworfen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[24]": {
+  "title": "set-dateiregeln setzt include_stichworte bei jedem Lauf auf false zurück",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[25]": {
+  "title": "Besitzstand der Quelldatei wird auch dann gelöscht, wenn sie noch existiert",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[26]": {
+  "title": "org.move_file wird ohne Exception-Handling aufgerufen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[27]": {
+  "title": "--max-age 0 wird auf 12 Stunden umgeschrieben",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[28]": {
+  "title": "daphne login endet mit EOFError-Traceback statt mit dem beworbenen Prompt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[29]": {
+  "title": "args.abgabe wird nie gesetzt – zwei Äste in quelle-hinzu sind unerreichbar",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[30]": {
+  "title": "sortieren schreibt den Hash-Cache zweimal pro Datei komplett neu",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[31]": {
+  "title": "Prozessübergreifender Mindestabstand wird nie erzwungen – die flock-Sperre sitzt nach der Zeitberechnung",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[32]": {
+  "title": "Der neue Hash wird in den Besitzstand geschrieben, bevor die Datei ersetzt wurde",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[33]": {
+  "title": "Nach dem Auto-Login wird die Antwort nicht mehr auf eine Login-Seite geprüft",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[34]": {
+  "title": "download_file kennt die Download-Grenze nicht",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[35]": {
+  "title": "Größen-Regex ohne Wortgrenze zerschneidet Dateinamen und erzeugt Namenskollisionen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[36]": {
+  "title": "Kaputter Cache wirft AttributeError, obwohl er „ein leerer Cache\" sein soll",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[37]": {
+  "title": "typen_fuer verwirft ausschließlich unbekannte Endungen (Datenverlust) und erzeugt doppelte „sonstiges\"-Gruppen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[38]": {
+  "title": "Nach Normalisierung leerer Suchbegriff trifft jede Datei",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[39]": {
+  "title": "Reservierte Zielordner werden ersetzt statt vereinigt – Sperrliste wirkungslos",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[40]": {
+  "title": "sanitize lässt „.\" und „..\" durch – der Fachordner verlässt den Download-Root",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[41]": {
+  "title": "Die Konfigurationssperre wird vor dem Schreiben losgelassen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[42]": {
+  "title": "Manifest und Zielordnerbildung meinen bei eigenen Regeln verschiedene Ordnernamen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[43]": {
+  "title": "Vorhandene, nicht von StudySync geschriebene Dateien werden als Sync-Eigentum registriert",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[44]": {
+  "title": "Der Auth-Abbruch überspringt Übersichtsordner und Finalevent",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[45]": {
+  "title": "detect_week bricht bei Treffer mit Nummer 0 die gesamte Suche ab",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[46]": {
+  "title": "Host-Schlüssel sind uneinheitlich – derselbe Server läuft je nach Schreibweise in zwei verschiedene Sperren",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[47]": {
+  "title": "versions.py importiert fcntl bedingungslos",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[48]": {
+  "title": "tls.urlopen erzeugt pro Anfrage einen neuen SSLContext",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[49]": {
+  "title": "Cache-Schlüssel weicht je nach Fachform ab",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[50]": {
+  "title": "URL-Schutz greift nur, wenn beide Seiten eine URL haben",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[51]": {
+  "title": "Unerreichbarer zweiter if menge is None in endung_erlaubt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[52]": {
+  "title": "Upload wird nie verifiziert – jedes Ergebnis meldet „ok\"",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[53]": {
+  "title": "Fehlender Datei-Input wird als „Frist abgelaufen\" gemeldet",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[54]": {
+  "title": "Abgabe-Cache wird nur nach Kurs-ID indiziert, nicht nach Gruppe",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[55]": {
+  "title": "Leerer Scan überschreibt den Cache und sperrt ihn dann 7 Tage",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[56]": {
+  "title": "Zielgruppe wird per Teilstreng gesucht und bei Fehlschlag still auf Kurs-Ebene zurückgefallen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[57]": {
+  "title": "Wochenzahl wird zusätzlich als Titel-Teilstring benutzt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[58]": {
+  "title": "Status-Erkennung ist eine Keyword-Kette über die ganze Zeile; is_open ignoriert die Frist",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[59]": {
+  "title": "pruefe_login(creds) prüft übergebene Zugangsdaten nie",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[60]": {
+  "title": "ilias_abgabe.AbgabeFehler erbt nicht von abgabe.AbgabeFehler",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[61]": {
+  "title": "Wochennummer aus der gesamten Zeilenbereinigung statt aus dem Titel",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[62]": {
+  "title": "Tabellenzeilen per Regex über das ganze HTML gepaart",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[63]": {
+  "title": "is_supported erkennt Nextcloud an /s/<token> irgendwo im Text",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[64]": {
+  "title": "Cookie und Requesttoken werden bei Weiterleitung an einen fremden Host mitgeschickt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[65]": {
+  "title": "Interne Subpages ohne Obergrenze",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[66]": {
+  "title": "metadaten()[\"fehler\"] kann nie gesetzt sein",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[67]": {
+  "title": "pruefe_login überschreibt die gespeicherte Session trotz gegenteiliger Zusage",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[68]": {
+  "title": "cache_alter_geprueft kehrt die eigene Docstring-Bedeutung um und wird nie aufgerufen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[69]": {
+  "title": "Login-Seiten-Antworten werden unbegrenzt gelesen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[70]": {
+  "title": "include_stichworte wird nie dekodiert",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[71]": {
+  "title": "beteiligteQuellen sieht nur die erste Quelle eines Fachs",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[72]": {
+  "title": "uploadIliasAbgabe sammelt alles ab der ersten {-Zeile – JSON-Antwort wird zerstört",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[73]": {
+  "title": "lokaleAbgabeDatei gleicht die Wochennummer per Teilstring ab",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[74]": {
+  "title": "runAsync liefert alle Zeilen erst nach Prozessende",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[75]": {
+  "title": "suchKlaDaBaKurse dekodiert den Rohausgabestring statt einen JSON-Ausschnitt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[76]": {
+  "title": "dateiNameSafe kennt „.\" und „..\" nicht",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[77]": {
+  "title": "DateFormatter ohne Locale/Calendar",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[78]": {
+  "title": "Update-Skript interpoliert Pfade nur gegen \"",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[79]": {
+  "title": "autoState: Lost Update bei parallelem Schreiben + Auto-Lock erst nach await",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[80]": {
+  "title": "holeIliasAbgaben: naive {…}-Extraktion über gemischtem stdout/stderr",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[81]": {
+  "title": "NSRange mit String.count statt UTF-16-Länge in Menü-Einträgen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[82]": {
+  "title": "dateiNameAusZeile schneidet Dateinamen an jeder Klammer und an \"->\" ab",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[83]": {
+  "title": "Dashboard-Termine: nicht-atomarer Read-Modify-Write",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[84]": {
+  "title": "aktualisiereAutoInfo liefert dauerhaft veralteten Stand",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[85]": {
+  "title": "AnmeldeSpeicher: Benutzername vor dem Keychain geschrieben",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[86]": {
+  "title": "Update-Health-Check per pgrep -x",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[87]": {
+  "title": "GitUpdateInfo.git: stderr-Pipe nie ausgelesen, stdout erst nach Prozessende",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[88]": {
+  "title": "Beim bloßen Öffnen der Datei-Regeln wird „Standard\" in eine feste Endungsliste umgeschrieben",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[89]": {
+  "title": "Reihenfolge-Logik mischt Modellliste und lokale Anzeige",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[90]": {
+  "title": "Eingegebene Feldwerte werden beim Wechsel der geöffneten Plattformzeile nicht zurückgesetzt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[91]": {
+  "title": "Schutzflag uebernehmeGerade greift nie",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[92]": {
+  "title": "„Sync\" hängt an einem Completion, der nur bei Erfolg der Vorabspeicherung aufgerufen wird",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[93]": {
+  "title": "Timeline-Scan wird mehrfach gestartet, nie abgebrochen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[94]": {
+  "title": "Suchtask wird nicht abgebrochen",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[95]": {
+  "title": "Security-Scoped Resource wird nie wieder freigegeben",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[96]": {
+  "title": "Beim Verlassen einer Fachansicht wird bedingungslos vollständig gespeichert",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[97]": {
+  "title": "Tote Bedingung – der Ladeindikator in der Liste ist unerreichbar",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[98]": {
+  "title": "Wochenzahl wird für eine Anzeige mit 0, für den Upload mit 1 aufgefüllt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[99]": {
+  "title": "Überlappende Katalog-Ladungen ohne Request-Kennung",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[100]": {
+  "title": "pfadKurz nimmt mit dem Dateinamen statt mit dem übergeordneten Ordner",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[101]": {
+  "title": "Download-Hilfetext behauptet immer „0 Dateien\"",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[102]": {
+  "title": "Lesefehler beim Marker-Datei wird stillschweigend durch einen leeren Stand ersetzt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[103]": {
+  "title": "ausstehende() liest und dekodiert die Marker-Datei dreimal pro Aufruf",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[104]": {
+  "title": "PDF-Volltext-Index wird nur beim Tippen gestartet",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[105]": {
+  "title": "Die ganze Timeline wird nicht lazy aufgebaut – jedes PDF bekommt sofort ein Thumbnail",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[106]": {
+  "title": "Signatur des App-Bundles wird bei Fehlschlag verschluckt und nie verifiziert",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[107]": {
+  "title": "Autosync-Statusdatei wird von zwei Schreibern verlustig überschrieben (Lost Update)",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[108]": {
+  "title": "Schlüsselbund- und Defaults-Aufrufe ohne Timeout blockieren den Auto-Sync",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[109]": {
+  "title": "Abgebrochener Diff lädt trotzdem und überschreibt das neue Ergebnis",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[110]": {
+  "title": "Fehlendes id-Feld in config.json bricht den kompletten Auto-Sync-Lauf ab",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[111]": {
+  "title": "„Fach samt Ordner entfernen\" ist während des Manifest-Ladens klickbar – Ordner bleibt verwaist",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[112]": {
+  "title": "Selbst gewählter Zielordner überlebt den Quellenwechsel",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[113]": {
+  "title": "AppleScript-Banner schluckt Fehler und fällt nie auf den Notification Center zurück",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[114]": {
+  "title": "Uhrzeit-Format „16.00\" wird vom Regex erkannt, aber nie ausgewertet",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[115]": {
+  "title": "Öffnen der Einstellungen löscht die gespeicherte Erinnerungs-Liste",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[116]": {
+  "title": "Volltext-Cache ohne Kostenlimit hält bis zu 200 PDFs gleichzeitig im Speicher",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[117]": {
+  "title": "Prozessabbau blockiert den Shutdown und lässt Chromium-Kinder zurück",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[118]": {
+  "title": "Reste des .new-Ordners machen die installierte App unbrauchbar",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[119]": {
+  "title": "Installations-Skript nennt einen Pfad, den das Build-Skript nicht zwingend nutzt",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[120]": {
+  "title": "Startskript arbeitet mit einem relativen Verzeichnis und ohne jede Fehlerprüfung",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[121]": {
+  "title": "Dashboard-Termine bekommen eine ID, die zwei Dateien teilen können",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[122]": {
+  "title": "Debug-Log wird von mehreren Threads gleichzeitig beschrieben",
+  "status": "PENDING",
+  "modified_tests": []
+ },
+ "[123]": {
+  "title": "Indizes aus dem Kleinschreiben-String werden auf den Originaltext angewendet",
+  "status": "PENDING",
+  "modified_tests": []
+ }
+}
