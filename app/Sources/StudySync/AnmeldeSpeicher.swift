@@ -66,7 +66,7 @@ final class AnmeldeSpeicher: ObservableObject {
         guard Schluesselbund.speicherePasswort(passwort, quelle: quelle, benutzer: sauber) else {
             return false
         }
-        let alterBenutzer = benutzer(quelle)
+        let alterBenutzer = AppEinstellungen.quellenBenutzer(quelle)
         if !alterBenutzer.isEmpty && alterBenutzer != sauber {
             Schluesselbund.loeschePasswort(quelle: quelle, benutzer: alterBenutzer)
         }
