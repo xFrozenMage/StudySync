@@ -163,10 +163,6 @@ struct AltklausurenPanel: View {
         alleEintraege.filter { zustand.auswahl.contains($0.id) }
     }
 
-    /// Anzahl Dateien der Auswahl. Ohne Detailabruf kennt die Oberfläche die
-    /// Dateien nicht – der Engine meldet sie beim Laden als Ereignis.
-    private var ausgewaehlteDateien: Int { 0 }
-
     private var kursName: String {
         zustand.gewaehlterKurs?.name ?? zustand.daten?.courseName ?? fach.name
     }
@@ -284,8 +280,10 @@ struct AltklausurenPanel: View {
             .disabled(zustand.laeuft || ausgewaehlteEintraege.isEmpty)
             .help(ausgewaehlteEintraege.isEmpty
                   ? "Erst Dokumente auswählen"
-                  : "Lädt die \(ausgewaehlteEintraege.count) ausgewählten Dokumente"
-                    + " mit zusammen \(ausgewaehlteDateien) Dateien")
+                  : "Lädt die \(ausgewaehlteEintraege.count) ausgewählten Dokumente")
+                // Bug 101: Der Zusatz „mit zusammen N Dateien“ war hier nie
+                // wahr – ohne Detailabruf kennt die Oberfläche die Dateizahl
+                // nicht und zeigte dauerhaft „0 Dateien“.
         }
     }
 
@@ -920,7 +918,9 @@ struct AltklausurenPanel: View {
         guard let pfad else { return nil }
         let teile = pfad.split(separator: "/").map(String.init)
         guard teile.count >= 3 else { return nil }
-        return teile.suffix(2).joined(separator: "/")
+        // Bug 100: suffix(2) hätte "SoSe 2024/x.pdf" geliefert – der Dateiname
+        // fliegt raus, es bleiben die beiden übergeordneten Ordner.
+        return teile.dropLast().suffix(2).joined(separator: "/")
     }
 }
 

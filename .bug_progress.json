@@ -497,12 +497,12 @@
  },
  "[100]": {
   "title": "pfadKurz nimmt mit dem Dateinamen statt mit dem übergeordneten Ordner",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[101]": {
   "title": "Download-Hilfetext behauptet immer „0 Dateien\"",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[102]": {
