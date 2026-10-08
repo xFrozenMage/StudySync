@@ -472,12 +472,12 @@
  },
  "[95]": {
   "title": "Security-Scoped Resource wird nie wieder freigegeben",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[96]": {
   "title": "Beim Verlassen einer Fachansicht wird bedingungslos vollständig gespeichert",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[97]": {

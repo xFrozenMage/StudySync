@@ -643,8 +643,12 @@ struct FachDetailView: View {
         }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
-                _ = url.startAccessingSecurityScopedResource()
-                frageNachVerschieben(neu: url.path)
+                if url.startAccessingSecurityScopedResource() {
+                    defer { url.stopAccessingSecurityScopedResource() }
+                    frageNachVerschieben(neu: url.path)
+                } else {
+                    frageNachVerschieben(neu: url.path)
+                }
             }
         }
         .confirmationDialog(
@@ -661,7 +665,9 @@ struct FachDetailView: View {
         .onDisappear {
             planSpeicherTimer?.invalidate()
             planSpeicherTimer = nil
-            speichern()
+            if edit.ungespeichert {
+                speichern()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .timelineAnzeigenGeaendert)) { _ in
             timelineSichtbar = AppEinstellungen.timelineAnzeigen
