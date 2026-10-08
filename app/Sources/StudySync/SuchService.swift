@@ -22,6 +22,10 @@ struct SuchService {
     private static let cache: NSCache<NSString, NSString> = {
         let c = NSCache<NSString, NSString>()
         c.countLimit = 200
+        // Bug 116: Allein die Anzahl begrenzt den Speicher nicht – 200 große
+        // Volltexte wären leicht ein halber Gigabyte. Kosten = Textlänge,
+        // Obergrenze 50 MB.
+        c.totalCostLimit = 50 * 1024 * 1024
         return c
     }()
 
@@ -81,7 +85,9 @@ struct SuchService {
             return kandidat as String
         }
         guard let doc = PDFDocument(url: url), let text = doc.string, !text.isEmpty else { return nil }
-        Self.cache.setObject(NSString(string: text), forKey: schlüssel)
+        // Kosten = byteweise Textlänge, damit totalCostLimit greift (Bug 116).
+        Self.cache.setObject(NSString(string: text), forKey: schlüssel,
+                             cost: text.utf8.count)
         return text
     }
 

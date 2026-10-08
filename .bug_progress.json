@@ -577,7 +577,7 @@
  },
  "[116]": {
   "title": "Volltext-Cache ohne Kostenlimit hält bis zu 200 PDFs gleichzeitig im Speicher",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[117]": {
