@@ -597,7 +597,7 @@
  },
  "[120]": {
   "title": "Startskript arbeitet mit einem relativen Verzeichnis und ohne jede Fehlerprüfung",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[121]": {

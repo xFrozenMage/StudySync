@@ -1,4 +1,6 @@
 #!/bin/bash
-# StudySync Start
-cd "$(dirname "$0")"
-exec ./venv/bin/python run.py "$@"
+# StudySync Start – funktioniert aus jedem Arbeitsverzeichnis.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+cd "$HERE"
+exec "$HERE/venv/bin/python" "$HERE/run.py" "$@"
