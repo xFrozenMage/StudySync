@@ -798,6 +798,8 @@ struct AltklausurenPanel: View {
         var ersteAntwortMalt = false
 
         let kursId = zustand.gewaehlterKurs?.id
+        let reqId = UUID()
+        zustandAktuellerRequest = reqId
         zustand.daten = await model.ladeAltklausuren(
             fuer: fach,
             kladabaKursId: aktiveKursId,
@@ -806,6 +808,7 @@ struct AltklausurenPanel: View {
                 // Hintergrund – die Ansicht darf nur auf dem Hauptthread
                 // angefasst werden.
                 Task { @MainActor in
+                    guard self.zustandAktuellerRequest == reqId else { return }
                     if !ersteAntwortMalt {
                         ersteAntwortMalt = true
                         zustand.laedtKatalog = false
@@ -817,7 +820,7 @@ struct AltklausurenPanel: View {
                 }
             }
         )
-
+        guard zustandAktuellerRequest == reqId else { return }
         zustand.laedtKatalog = false
         // Nur eine Antwort, die wirklich zu diesem Kurs gehört, merkt sich
         // ihren Kurs. Sonst hielte ein fehlgeschlagener Versuch den alten

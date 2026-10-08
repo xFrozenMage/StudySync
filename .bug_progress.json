@@ -492,7 +492,7 @@
  },
  "[99]": {
   "title": "Überlappende Katalog-Ladungen ohne Request-Kennung",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[100]": {
