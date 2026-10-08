@@ -1485,8 +1485,18 @@ final class AppModel: ObservableObject {
             geprueft = true
         }
         guard geprueft else { return nil }
-        text = text.split(separator: "(").first.map(String.init) ?? text
-        text = text.split(separator: "->").first.map(String.init) ?? text
+        text = text.replacingOccurrences(of: " (", with: "\u{0}\u{0}(")
+        if let idx = text.range(of: " (")?.lowerBound {
+            text = String(text[..<idx])
+        } else {
+            text = text.replacingOccurrences(of: "\u{0}\u{0}(", with: " (")
+        }
+        text = text.replacingOccurrences(of: " ->", with: "\u{0}\u{0}->")
+        if let idx = text.range(of: " ->")?.lowerBound {
+            text = String(text[..<idx])
+        } else {
+            text = text.replacingOccurrences(of: "\u{0}\u{0}->", with: " ->")
+        }
         let name = text.trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? nil : name
     }

@@ -407,7 +407,7 @@
  },
  "[82]": {
   "title": "dateiNameAusZeile schneidet Dateinamen an jeder Klammer und an \"->\" ab",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[83]": {
