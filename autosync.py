@@ -205,9 +205,11 @@ def _holeAutoLoginDaten(state: dict):
     nur still zu loggen. Der Zähler wird bei Erfolg zurückgesetzt.
     """
     try:
+        # Bug 108: Ohne timeout hängt ein klemmender `defaults`-Aufruf den
+        # ganzen Auto-Sync-Lauf auf – abfangen und ohne Auto-Login weiter.
         aktiv = subprocess.run(
             ["defaults", "read", "de.studysync", "autoLoginAktiv"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, timeout=15,
         ).stdout.strip()
     except Exception:
         return None
@@ -216,7 +218,8 @@ def _holeAutoLoginDaten(state: dict):
 
     defaults = ["defaults", "read", "de.studysync", "autoLoginBenutzer"]
     try:
-        user = subprocess.run(defaults, capture_output=True, text=True, check=True).stdout.strip()
+        user = subprocess.run(defaults, capture_output=True, text=True,
+                              check=True, timeout=15).stdout.strip()
     except Exception:
         user = ""
     if not user:
@@ -224,7 +227,8 @@ def _holeAutoLoginDaten(state: dict):
     cmd = ["security", "find-generic-password", "-s",
            "de.studysync", "-a", user, "-w"]
     try:
-        passwort = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()[0]
+        passwort = subprocess.run(cmd, capture_output=True, text=True,
+                                  check=True, timeout=15).stdout.splitlines()[0]
     except Exception:
         _log("Auto-Login konfiguriert, aber Passwort nicht aus dem Schlüsselbund lesbar.")
         _zahle_auto_login_fehler(state)
@@ -297,8 +301,13 @@ def offener_slot(fach: dict, state: dict, now: datetime) -> datetime | None:
     Der Vergleich läuft auf den Slot-Zeitpunkt (nicht auf "heute"), sodass ein
     am Termintag verschlafener Sync beim nächsten Lauf nachgeholt wird.
     """
+    fid = fach.get("id")
+    if fid is None:
+        # Ohne id ist nichts markierbar – der Fächer-Eintrag kann nicht
+        # verfolgt werden. Kein KeyError, sondern still übersprungen.
+        return None
     for occ in _alle_slots(fach, now):
-        if state.get(str(fach["id"])) != _erledigt_key(occ):
+        if state.get(str(fid)) != _erledigt_key(occ):
             return occ
     return None
 
@@ -326,13 +335,19 @@ def main() -> int:
 
     anzahl = 0
     for fach in cfg.get("fach", []):
+        # Bug 110: Ein Fächer-Eintrag ohne id brachte vorher mit einem
+        # KeyError den kompletten Auto-Sync-Lauf zu Fall.
+        fid = fach.get("id")
+        if fid is None:
+            _log("Fächer-Eintrag ohne id – wird übersprungen.")
+            continue
         occ = offener_slot(fach, state, now)
         if occ is None:
             continue
-        key = str(fach["id"])
+        key = str(fid)
 
         # Backoff: Nach einem Fehlschlag nicht im Minutentakt erneut versuchen.
-        bis, _ = _lese_backoff(state, fach["id"], now)
+        bis, _ = _lese_backoff(state, fid, now)
         if bis and now < bis:
             _log(f"Überspringe {fach['name']}: Backoff bis {bis.isoformat(timespec='minutes')}")
             continue
@@ -346,7 +361,7 @@ def main() -> int:
         ok = False
         try:
             args = [sys.executable, str(HERE / "run.py"), "sync", "--faechtner",
-                    "--fach-id", str(fach["id"])]
+                    "--fach-id", str(fid)]
             stdin_text = None
             auto = _holeAutoLoginDaten(state)
             if auto:
@@ -373,13 +388,13 @@ def main() -> int:
         # Backoff IMMER fortschreiben (Erfolg = zurücksetzen, Fehlschlag =
         # nächste Stufe) und den State auch bei Fehlschlag speichern, damit die
         # Bremse den nächsten Lauf wirklich erreicht.
-        _setze_backoff(state, fach["id"], now, erfolg=ok)
+        _setze_backoff(state, fid, now, erfolg=ok)
         state = _write_state(state, vorher)
         vorher = dict(state)
         if ok:
             # Nur bei Erfolg den Slot als erledigt markieren – sonst wird der
             # Sync beim nächsten Lauf erneut versucht (stabil bei Netz/503).
-            setze_erledigt(state, fach["id"], occ)
+            setze_erledigt(state, fid, occ)
             state = _write_state(state, vorher)
             vorher = dict(state)
         anzahl += 1

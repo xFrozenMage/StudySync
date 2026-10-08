@@ -537,7 +537,7 @@
  },
  "[108]": {
   "title": "Schlüsselbund- und Defaults-Aufrufe ohne Timeout blockieren den Auto-Sync",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[109]": {
@@ -547,7 +547,7 @@
  },
  "[110]": {
   "title": "Fehlendes id-Feld in config.json bricht den kompletten Auto-Sync-Lauf ab",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[111]": {
