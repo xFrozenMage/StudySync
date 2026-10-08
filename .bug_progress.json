@@ -557,7 +557,7 @@
  },
  "[112]": {
   "title": "Selbst gewählter Zielordner überlebt den Quellenwechsel",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[113]": {

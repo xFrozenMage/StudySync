@@ -138,6 +138,9 @@ struct FachHinzufuegenView: View {
             werte = [:]
             gewaehlterKurs = nil
             kursSuche = ""
+            // Bug 112: Ein selbst gewählter Zielordner gilt nur für die
+            // Quelle, für die er gewählt wurde – sonst überlebt er den Wechsel.
+            gewaehlterPfad = nil
             // Ein offener Namens-Dialog gehört zum vorherigen Fach.
             aufraeumen()
         }
