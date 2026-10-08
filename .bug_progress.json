@@ -587,7 +587,7 @@
  },
  "[118]": {
   "title": "Reste des .new-Ordners machen die installierte App unbrauchbar",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[119]": {

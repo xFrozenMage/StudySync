@@ -82,6 +82,9 @@ fi
 # "<TARGET>.new", dann wird per mv getauscht. So gibt es nie ein Zeitfenster,
 # in dem /Applications/StudySync.app fehlt – stirbt der Prozess mittendrin,
 # liegt höchstens ein altes ".old"-Bundle herum (manuell reaktivierbar).
+# Bug 118: Reste eines vorherigen Laufs (z. B. nach einem Abbruch) dürfen
+# nicht in das neue Bundle verschachtelt werden – also vorher bereinigen.
+rm -rf "$TARGET.new" 2>/dev/null || true
 cp -R "$BUNDLE" "$TARGET.new"
 rm -rf "$TARGET.old" 2>/dev/null || true
 mv "$TARGET" "$TARGET.old" 2>/dev/null || true
