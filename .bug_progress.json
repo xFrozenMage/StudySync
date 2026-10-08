@@ -427,12 +427,12 @@
  },
  "[86]": {
   "title": "Update-Health-Check per pgrep -x",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[87]": {
   "title": "GitUpdateInfo.git: stderr-Pipe nie ausgelesen, stdout erst nach Prozessende",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[88]": {

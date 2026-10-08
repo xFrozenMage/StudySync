@@ -105,9 +105,21 @@ final class AppUpdate {
                 printf '{"status":"ok","zeit":"%s","meldung":"Update installiert, aber nicht neu gestartet – der Mac fuhr gerade herunter. StudySync startet beim nächsten Anmelden mit dem neuen Stand."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
                 exit 0
               fi
+              # Bug 86: Erst die Alt-Instanz erfassen, dann beenden und auf
+              # ihr tatsächliches Ende warten – sonst meldet der Health-Check
+              # weiter unten einen Prozess, der nur das Beiben verzögert.
+              ALT_PIDS="$(pgrep -x StudySync | tr '\n' ' ')"
               pkill -x StudySync || true
-              echo "== $(date +%H:%M:%S) pkill exit=$? =="
-              sleep 2
+              echo "== $(date +%H:%M:%S) pkill exit=$? (Alt: $ALT_PIDS) =="
+              for _ in $(seq 1 20); do
+                pgrep -x StudySync >/dev/null || break
+                sleep 0.5
+              done
+              if pgrep -x StudySync >/dev/null; then
+                echo "== $(date +%H:%M:%S) Alt-Instanz hängt noch – pkill -9 =="
+                pkill -9 -x StudySync || true
+                sleep 1
+              fi
               open "$ZIEL"
               echo "== $(date +%H:%M:%S) Neustart angestoßen ($ZIEL) =="
             else
@@ -127,8 +139,18 @@ final class AppUpdate {
           fi
           echo "== $(date +%H:%M:%S) Health-Check …"
           sleep 5
-          if pgrep -x StudySync >/dev/null; then
-            echo "== Health-Check ok, Update abgeschlossen =="
+          # Bug 86: Nicht irgendein StudySync-Prozess zählt, sondern ein
+          # NEUER – ein Prozess der Alt-Instanz, der das Beenden verzögert
+          # hat, darf den Health-Check nicht fälschlich grün machen.
+          NEUER_PID=""
+          for pid in $(pgrep -x StudySync); do
+            case " $ALT_PIDS " in
+              *" $pid "*) ;;
+              *) NEUER_PID="$pid"; break ;;
+            esac
+          done
+          if [ -n "$NEUER_PID" ]; then
+            echo "== Health-Check ok (neue PID $NEUER_PID), Update abgeschlossen =="
             NEUER_COMMIT="$(/usr/bin/git -C "$REPO" rev-parse --short HEAD)"
             printf '{"status":"ok","zeit":"%s","meldung":"Update auf Commit %s erfolgreich installiert."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NEUER_COMMIT" > "$STATUS"
           else
@@ -242,7 +264,11 @@ struct GitUpdateInfo {
         p.arguments = ["-C", repo] + args
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = Pipe()
+        // Bug 87: Die stderr-Pipe wurde nie entleert – bei genug Ausgabe
+        // (z. B. git-Versionshinweisen oder Hook-Warnungen) blockiert der
+        // Prozess im Full-Pipe-Deadlock. stderr wird hier nicht gebraucht,
+        // also direkt auf /dev/null leiten.
+        p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
 
         let deadline = Date().addingTimeInterval(45)
