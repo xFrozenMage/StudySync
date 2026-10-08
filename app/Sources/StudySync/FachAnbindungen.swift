@@ -701,17 +701,16 @@ struct DateiregelnSicht: View {
         }
         .onAppear {
             guard !geladen else { return }
-            geladen = true
+            // Initialwerte laden, aber die .onChange-Handler (endungen?,
+            // includeStichworte, stichworte) müssen nicht sofort als
+            // „Benutzer hat was geändert" feuern (Bug 88). Verzögere laden=true.
             standard = bindung.regeln.endungen == nil
-            // Bei „Standard" alle angebotenen Endungen vormerken, damit die
-            // Kästchen den Stand zeigen, der heute wirklich läuft – angefasst
-            // ist die Auswahl trotzdem noch nicht.
-            //
-            // Das Angebot ist die ermittelte Liste, nicht die globale: sie
-            // zeigt nur, was diese Quelle hergibt.
             endungen = bindung.regeln.endungen.map(Set.init) ?? vorauswahl
             stichworte = bindung.regeln.ausschlussStichworte ?? []
             includeStichworte = bindung.regeln.includeStichworte ?? false
+            DispatchQueue.main.async {
+                self.geladen = true
+            }
         }
         // Nach einer Ermittlung die Arbeitskopie nachziehen – aber nur solange
         // der Nutzer nichts angefasst hat. Sonst würde ein Klick auf

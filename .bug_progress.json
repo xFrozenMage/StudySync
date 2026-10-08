@@ -437,7 +437,7 @@
  },
  "[88]": {
   "title": "Beim bloßen Öffnen der Datei-Regeln wird „Standard\" in eine feste Endungsliste umgeschrieben",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[89]": {
