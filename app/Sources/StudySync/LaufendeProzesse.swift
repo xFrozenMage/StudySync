@@ -53,6 +53,16 @@ final class LaufendeProzesse: @unchecked Sendable {
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try? p.run()
-        p.waitUntilExit()
+        // Bug 117: pkill ist normalerweise sofort fertig – aber ein hängender
+        // Aufruf darf den Main-Thread beim Beenden nicht blockieren. Deshalb
+        // höchstens kurz warten (2 s) und dann hart abbrechen; die Signale
+        // sind dann längst raus.
+        let deadline = Date().addingTimeInterval(2.0)
+        while p.isRunning && Date() < deadline {
+            usleep(20_000)
+        }
+        if p.isRunning {
+            p.terminate()
+        }
     }
 }

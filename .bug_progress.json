@@ -582,7 +582,7 @@
  },
  "[117]": {
   "title": "Prozessabbau blockiert den Shutdown und lässt Chromium-Kinder zurück",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[118]": {
