@@ -422,7 +422,7 @@
  },
  "[85]": {
   "title": "AnmeldeSpeicher: Benutzername vor dem Keychain geschrieben",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[86]": {

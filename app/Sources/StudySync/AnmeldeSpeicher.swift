@@ -60,10 +60,17 @@ final class AnmeldeSpeicher: ObservableObject {
     func speichern(quelle: String, benutzer: String, passwort: String) -> Bool {
         let sauber = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sauber.isEmpty, !passwort.isEmpty else { return false }
-        AppEinstellungen.setzeQuellenBenutzer(sauber, quelle: quelle)
+        // Bug 85: erst in den Schlüsselbund schreiben, dann erst den Namen im
+        // Einstellungen-Speicher aktualisieren. Gelingt der Keychain-Schreibvorgang
+        // nicht, bleibt der alte Benutzername erhalten.
         guard Schluesselbund.speicherePasswort(passwort, quelle: quelle, benutzer: sauber) else {
             return false
         }
+        let alterBenutzer = benutzer(quelle)
+        if !alterBenutzer.isEmpty && alterBenutzer != sauber {
+            Schluesselbund.loeschePasswort(quelle: quelle, benutzer: alterBenutzer)
+        }
+        AppEinstellungen.setzeQuellenBenutzer(sauber, quelle: quelle)
         aenderung &+= 1
         NotificationCenter.default.post(name: .anmeldungGeaendert, object: nil)
         return true
