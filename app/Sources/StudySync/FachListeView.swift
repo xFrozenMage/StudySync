@@ -86,6 +86,10 @@ struct FachListeView: View {
                 Button("Fach samt Ordner entfernen", role: .destructive) {
                     entferne(fachContextMenu, mitOrdner: true)
                 }
+                // Solange das Manifest lädt, ist das Löschen mit Ordner
+                // gesperrt: entferneFach überspringt ohne Manifest still das
+                // Löschen im Dateisystem und der Ordner bliebe verwaist.
+                .disabled(fachManifest == nil)
                 // Ohne zweite Wahl wäre der Knopf gefährlich, mit zweiter
                 // Wahl ist er die harmlose Variante – und rot markieren beide
                 // nebeneinander beantwortet die Frage nicht, welcher wie

@@ -552,7 +552,7 @@
  },
  "[111]": {
   "title": "„Fach samt Ordner entfernen\" ist während des Manifest-Ladens klickbar – Ordner bleibt verwaist",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[112]": {
