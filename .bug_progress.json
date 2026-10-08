@@ -252,7 +252,7 @@
  },
  "[51]": {
   "title": "Unerreichbarer zweiter if menge is None in endung_erlaubt",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[52]": {

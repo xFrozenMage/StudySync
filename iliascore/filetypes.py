@@ -296,8 +296,8 @@ def endung_erlaubt(name: str, erlaubt=None) -> bool:
     if erlaubt is None:
         return is_supported_file(name)
     menge = erlaubte_endungen(erlaubt)
-    if menge is None:
-        return is_supported_file(name)
+    # erlaubte_endungen liefert nur None, wenn erlaubt None ist – das ist
+    # oben bereits ausgeschlossen, menge ist also immer eine Menge.
     name = str(name or "").lower()
     # Längere Endungen zuerst: bei ".tar.gz" muss ".gz" nicht gewinnen.
     for e in sorted(menge, key=len, reverse=True):
