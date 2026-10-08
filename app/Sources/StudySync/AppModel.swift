@@ -1437,7 +1437,9 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 self.dashboardTermine = self.dashboardTermine.filter { $0.fachName != fach.name } + neu
             }
-            self.aktualisiereAutoInfo()
+            await MainActor.run { [weak self] in
+                self?.aktualisiereAutoInfo()
+            }
         }
     }
 
