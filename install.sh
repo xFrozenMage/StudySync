@@ -43,7 +43,14 @@ else
 fi
 
 echo "[4/4] Fertig!"
-echo "     Öffne die App jetzt mit:  open '/Applications/StudySync.app'"
+# Bug 119: Der genannte Pfad muss dem des Build-Skripts entsprechen –
+# ohne Schreibrecht in /Applications landet die App in ~/Applications.
+if [ -w "/Applications" ]; then
+    ZIEL="/Applications/StudySync.app"
+else
+    ZIEL="$HOME/Applications/StudySync.app"
+fi
+echo "     Öffne die App jetzt mit:  open '$ZIEL'"
 echo "     (Beim ersten Start: Rechtsklick > Öffnen, da nicht notarisiert.)"
 echo "     Danach in den Einstellungen Auto-Login + Fächer/Zeiten einrichten."
 echo "     Automatischer Sync läuft über die App (Login-Item), kein separater Daemon."

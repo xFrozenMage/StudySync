@@ -592,7 +592,7 @@
  },
  "[119]": {
   "title": "Installations-Skript nennt einen Pfad, den das Build-Skript nicht zwingend nutzt",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[120]": {
