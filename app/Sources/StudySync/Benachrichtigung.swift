@@ -201,8 +201,18 @@ enum Benachrichtigung {
         let t = esc(titel)
         let b = esc(body)
         let script = "display notification \"\(b)\" with title \"\(t)\""
-        guard let s = NSAppleScript(source: script) else { return }
+        // Bug 113: Fehler dürfen nicht verschluckt werden – scheitert das
+        // AppleScript (z. B. ohne Benachrichtigungs-Berechtigung), fällt die
+        // Zustellung auf das UserNotification-Center zurück.
+        guard let s = NSAppleScript(source: script) else {
+            benachrichtigeViaNotificationCenter(titel: titel, body: body)
+            return
+        }
         var err: NSDictionary?
         s.executeAndReturnError(&err)
+        if err != nil {
+            logg("AppleScript-Benachrichtigung fehlgeschlagen: \(err?.description ?? "?")")
+            benachrichtigeViaNotificationCenter(titel: titel, body: body)
+        }
     }
 }

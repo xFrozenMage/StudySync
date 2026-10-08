@@ -562,7 +562,7 @@
  },
  "[113]": {
   "title": "AppleScript-Banner schluckt Fehler und fällt nie auf den Notification Center zurück",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[114]": {
