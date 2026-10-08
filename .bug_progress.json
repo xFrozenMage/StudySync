@@ -567,7 +567,7 @@
  },
  "[114]": {
   "title": "Uhrzeit-Format „16.00\" wird vom Regex erkannt, aber nie ausgewertet",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[115]": {

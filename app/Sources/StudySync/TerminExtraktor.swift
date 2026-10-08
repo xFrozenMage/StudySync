@@ -470,6 +470,14 @@ enum TerminExtraktor {
            (0...23).contains(h), (0...59).contains(mi) {
             return (h, mi)
         }
+        // Bug 114: Format "16.00" (Gruppen 3/4) wurde vom Regex erkannt,
+        // aber nie ausgewertet – die Uhrzeit ging verloren.
+        if m.range(at: 3).location != NSNotFound, m.range(at: 4).location != NSNotFound,
+           let h = Int(ns.substring(with: m.range(at: 3))),
+           let mi = Int(ns.substring(with: m.range(at: 4))),
+           (0...23).contains(h), (0...59).contains(mi) {
+            return (h, mi)
+        }
         if m.range(at: 5).location != NSNotFound, m.range(at: 6).location != NSNotFound,
            let h = Int(ns.substring(with: m.range(at: 5))),
            let mi = Int(ns.substring(with: m.range(at: 6))),
