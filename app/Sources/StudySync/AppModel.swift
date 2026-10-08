@@ -1434,8 +1434,9 @@ final class AppModel: ObservableObject {
             let termine = await TerminExtraktor.extrahiereUebungen(in: ordner, fach: fach)
             Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
             let neu = Self.dashboardTermine(fachName: fach.name, termine: termine)
-            let rest = await MainActor.run { self.dashboardTermine.filter { $0.fachName != fach.name } }
-            await MainActor.run { self.dashboardTermine = rest + neu }
+            await MainActor.run {
+                self.dashboardTermine = self.dashboardTermine.filter { $0.fachName != fach.name } + neu
+            }
         }
     }
 

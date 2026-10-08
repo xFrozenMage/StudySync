@@ -412,7 +412,7 @@
  },
  "[83]": {
   "title": "Dashboard-Termine: nicht-atomarer Read-Modify-Write",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[84]": {
