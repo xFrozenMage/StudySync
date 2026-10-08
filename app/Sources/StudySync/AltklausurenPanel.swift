@@ -21,7 +21,10 @@ struct AltklausurenPanel: View {
     @ObservedObject var zustand: AltklausurenZustand
 
     // MARK: Katalog-Lade-Tracking
-    private var aktuellerKatalogRequest: UUID?
+    // @State, weil ladeKatalog() die Kennung in einer nicht-mutierenden
+    // Methode schreibt und der abgebrochene Ladevorgang über die Ansicht
+    // hinweg bestehen bleiben muss.
+    @State private var aktuellerKatalogRequest: UUID?
 
     // MARK: Kurs
     // Nur die Eingabefelder liegen in der Ansicht: eine offene Suche ist ein
