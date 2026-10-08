@@ -542,7 +542,7 @@
  },
  "[109]": {
   "title": "Abgebrochener Diff lädt trotzdem und überschreibt das neue Ergebnis",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[110]": {

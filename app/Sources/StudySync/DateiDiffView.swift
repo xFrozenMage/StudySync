@@ -195,6 +195,10 @@ struct TimelineDiffView: View {
     @State private var eintraege: [DiffEintrag] = []
     @State private var laedt = true
     @State private var fehler: String?
+    /// Bug 109: Der laufende Diff wird vor einem Neustart abgebrochen und
+    /// sein Ergebnis nicht mehr übernommen – sonst überschreibt ein
+    /// abgebrochener (langsamer) Lauf das neue Ergebnis.
+    @State private var diffTask: Task<[DiffEintrag]?, Never>?
 
     private var backups: [URL] { datei.backups }
 
@@ -349,12 +353,23 @@ struct TimelineDiffView: View {
             fehler = "Keine frühere Version gefunden."
             return
         }
-        let ergebnis = await Task.detached(priority: .userInitiated) {
+        // Bug 109: Einen noch rechnenden Diff abbrechen, bevor ein neuer
+        // startet – und sein Ergebnis später nicht mehr übernehmen.
+        diffTask?.cancel()
+        let task = Task.detached(priority: .userInitiated) { () -> [DiffEintrag]? in
+            guard !Task.isCancelled else { return nil }
             let alt = DiffEngine.extrahiereZeilen(ziel)
             let neu = DiffEngine.extrahiereZeilen(datei.url)
+            guard !Task.isCancelled else { return nil }
             return DiffEngine.diff(alt: alt, neu: neu)
-        }.value
+        }
+        diffTask = task
+        let ergebnis = await task.value
+        // Abbruch (neue Version gewählt oder Sheet geschlossen): das alte
+        // Ergebnis darf das neue nicht mehr überschreiben.
+        guard let ergebnis, !Task.isCancelled else { return }
         await MainActor.run {
+            guard !Task.isCancelled else { return }
             eintraege = ergebnis
             laedt = false
             if ergebnis.isEmpty {
