@@ -612,7 +612,7 @@
  },
  "[123]": {
   "title": "Indizes aus dem Kleinschreiben-String werden auf den Originaltext angewendet",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "modified_tests": [

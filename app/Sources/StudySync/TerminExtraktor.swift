@@ -394,11 +394,15 @@ enum TerminExtraktor {
     /// dann gibt der deterministische Pfad bewusst nach (die Regex/KI löst den
     /// relativen Termin über den Wochentag korrekt auf).
     private static func datumImKontext(_ snippet: String, suchwort: String) -> DateComponents? {
-        let klein = snippet.lowercased()
-        let musterText = "\\b" + NSRegularExpression.escapedPattern(for: suchwort.lowercased()) + "\\b"
-        guard let rx = try? NSRegularExpression(pattern: musterText) else { return nil }
-        guard let m = rx.firstMatch(in: klein, range: NSRange(location: 0, length: (klein as NSString).length)) else { return nil }
-        let wb = Range(m.range(at: 0), in: klein) ?? snippet.startIndex..<snippet.startIndex
+        // Bug 123: Der Matchbereich wurde aus dem Kleinschreiben-String
+        // erzeugt und auf das Original-Snippet angewendet – bei Zeichen wie
+        // İ (U+0130) weichen die Längen ab und der Index ist falsch (oder
+        // ein Index aus einem fremden String trappt). Die Regex läuft jetzt
+        // direkt case-insensitiv auf dem Original.
+        let musterText = "\\b" + NSRegularExpression.escapedPattern(for: suchwort) + "\\b"
+        guard let rx = try? NSRegularExpression(pattern: musterText, options: [.caseInsensitive]) else { return nil }
+        guard let m = rx.firstMatch(in: snippet, range: NSRange(location: 0, length: (snippet as NSString).length)) else { return nil }
+        let wb = Range(m.range(at: 0), in: snippet) ?? snippet.startIndex..<snippet.startIndex
         if let dc = naechstesDatum(in: snippet, nahe: wb) { return dc }
         if hatRelativenWochentagDirektNach(snippet, suchwort: suchwort) { return nil }
         return datumMitMonatsname(in: snippet, nahe: wb)
