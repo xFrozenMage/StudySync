@@ -729,7 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             let text = "⚠ Sync-Fehler: \(meldung)"
             let attr = NSMutableAttributedString(string: text)
             attr.addAttribute(.foregroundColor, value: NSColor.systemRed,
-                              range: NSRange(location: 0, length: text.count))
+                               range: NSRange(location: 0, length: (text as NSString).length))
             infoFehler.attributedTitle = attr
         } else {
             infoFehler.isHidden = true
@@ -749,7 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         let commits = appUpdate.anzahlNeueCommits
         let text = "Update verfügbar: „\(meldung)“ (\(commits) \(commits == 1 ? "Commit" : "Commits"))"
         let attr = NSMutableAttributedString(string: text)
-        attr.addAttribute(.foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: text.count))
+        attr.addAttribute(.foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: (text as NSString).length))
         updateMenuItem.attributedTitle = attr
     }
 

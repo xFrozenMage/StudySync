@@ -402,7 +402,7 @@
  },
  "[81]": {
   "title": "NSRange mit String.count statt UTF-16-Länge in Menü-Einträgen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[82]": {
