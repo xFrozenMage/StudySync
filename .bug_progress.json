@@ -417,7 +417,7 @@
  },
  "[84]": {
   "title": "aktualisiereAutoInfo liefert dauerhaft veralteten Stand",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[85]": {

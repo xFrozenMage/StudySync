@@ -1437,6 +1437,7 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 self.dashboardTermine = self.dashboardTermine.filter { $0.fachName != fach.name } + neu
             }
+            self.aktualisiereAutoInfo()
         }
     }
 
@@ -1861,6 +1862,7 @@ final class AppModel: ObservableObject {
         // konkurrieren über dieselbe syncRunning-Flag). Die State-Markierung
         // passiert NUR bei Erfolg – stirbt die App während des Syncs, bleibt
         // der Slot offen und wird beim nächsten Tick erneut versucht.
+        aktualisiereAutoInfo()
         Task { [weak self] in
             guard let self else { return }
             // Netz-Check: Den teuren Python-Sync nur bei erreichbarem Host starten.
