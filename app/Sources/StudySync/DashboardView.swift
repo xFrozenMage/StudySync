@@ -6,8 +6,12 @@ struct DashboardTermin: Identifiable {
     let datum: Date
     let titel: String
     let hinweis: String?
+    /// Quelldatei des Termins (Bug 121): Zwei Übungen mit gleichem Titel im
+    /// selben Fach stammen aus verschiedenen Dateien – ohne sie in der ID
+    /// kollidieren die Zeilen in der SwiftUI-Liste.
+    let quelle: String
 
-    var id: String { "\(fachName)/\(titel)" }
+    var id: String { "\(fachName)/\(titel)/\(quelle)/\(datum.timeIntervalSince1970)" }
 }
 
 /// Die wählbaren Dashboard-Bereiche (Einstellungen → Dashboard).

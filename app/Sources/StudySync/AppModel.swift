@@ -167,7 +167,8 @@ final class AppModel: ObservableObject {
                 fachName: fachName,
                 datum: datum,
                 titel: termin.titel,
-                hinweis: termin.hinweis
+                hinweis: termin.hinweis,
+                quelle: termin.quelle
             )
         }
     }

@@ -602,7 +602,7 @@
  },
  "[121]": {
   "title": "Dashboard-Termine bekommen eine ID, die zwei Dateien teilen können",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[122]": {
