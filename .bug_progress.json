@@ -457,7 +457,7 @@
  },
  "[92]": {
   "title": "„Sync\" hängt an einem Completion, der nur bei Erfolg der Vorabspeicherung aufgerufen wird",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[93]": {

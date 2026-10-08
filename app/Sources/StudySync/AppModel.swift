@@ -1167,6 +1167,11 @@ final class AppModel: ObservableObject {
 
     private func runFachImpl(_ arguments: [String], completion: (() -> Void)?,
                              onAusgabe: ((String) -> Void)?) async {
+        // Bug 92: Der Abschluss muss auf JEDEN Pfad laufen – Early-Return
+        // (fehlendes Passwort) und Fehlerfang haben ihn bisher verschluckt
+        // und der Aufrufer (z. B. „Sync") hing dann auf ewig auf dem
+        // Completion der Vorabspeicherung.
+        defer { completion?() }
         do {
             var args = arguments
             var stdinText: String?
@@ -1243,7 +1248,6 @@ final class AppModel: ObservableObject {
             if istAnlegen {
                 await ladeEndungen()
             }
-            completion?()
         } catch {
             Benachrichtigung.logg("runFach Fehler: \(error.localizedDescription)")
             // Auch bei hinterlegtem Passwort kann die Anmeldung scheitern
