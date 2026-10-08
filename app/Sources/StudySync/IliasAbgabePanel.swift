@@ -56,9 +56,7 @@ struct IliasAbgabePanel: View {
             if let daten = abgabeDaten {
                 gruppenAuswahlLeiste(daten: daten)
 
-                if istAmLaden && abgabeDaten == nil {
-                    ladeIndikator
-                } else if !daten.assignments.isEmpty {
+                if !daten.assignments.isEmpty {
                     assignmentsListe(assignments: daten.assignments)
                 } else {
                     keineAssignmentsHinweis
