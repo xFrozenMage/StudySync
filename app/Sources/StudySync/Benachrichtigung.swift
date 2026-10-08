@@ -98,15 +98,25 @@ enum Benachrichtigung {
         }
     }
 
+    /// Bug 122: Das Log wird von Engine-Callbacks, Hintergrund-Tasks und dem
+    /// Main-Thread gleichzeitig beschrieben – nur eine serielle Queue
+    /// verhindert überlappende, verwaschene Zeilen. `sync`, damit beim
+    /// Beenden keine letzten Zeilen in einer ausstehenden Async-Que liegen
+    /// bleiben.
+    private static let logQueue = DispatchQueue(label: "de.studysync.log")
+
     static func logg(_ s: String) {
-        guard let p = logPfad else { return }
+        guard logPfad != nil else { return }
         let zeile = "[\(Date())] \(s)\n"
-        if let handle = try? FileHandle(forWritingTo: p) {
-            handle.seekToEndOfFile()
-            handle.write(Data(zeile.utf8))
-            try? handle.close()
-        } else {
-            try? zeile.write(to: p, atomically: true, encoding: .utf8)
+        logQueue.sync {
+            guard let p = logPfad else { return }
+            if let handle = try? FileHandle(forWritingTo: p) {
+                handle.seekToEndOfFile()
+                handle.write(Data(zeile.utf8))
+                try? handle.close()
+            } else {
+                try? zeile.write(to: p, atomically: true, encoding: .utf8)
+            }
         }
     }
 

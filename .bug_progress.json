@@ -607,7 +607,7 @@
  },
  "[122]": {
   "title": "Debug-Log wird von mehreren Threads gleichzeitig beschrieben",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[123]": {
