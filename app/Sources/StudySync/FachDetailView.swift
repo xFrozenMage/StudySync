@@ -1593,8 +1593,14 @@ struct FachDetailView: View {
         edit.abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
         edit.eigene = neuerFach.regeln.eigene
         edit.plan = neuerFach.plan
-        edit.uebernehmeGerade = false
-        edit.ungespeichert = false
+        // Bug 91: Die Schutzflagge muss stehen bleiben, bis SwiftUI die
+        // .onChange-Handler der geänderten Felder ausgeliefert hat – synchron
+        // zurückgesetzt sahen die Handler sie nie und markierten jede
+        // Übernahme als fremde Bearbeitung.
+        DispatchQueue.main.async {
+            self.edit.uebernehmeGerade = false
+            self.edit.ungespeichert = false
+        }
     }
 
     private func speichern(kette: (() -> Void)? = nil) {
