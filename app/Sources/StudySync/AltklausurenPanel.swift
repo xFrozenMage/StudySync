@@ -20,6 +20,9 @@ struct AltklausurenPanel: View {
     /// Katalog wäre weg, obwohl er im `AppModel` noch stünde.
     @ObservedObject var zustand: AltklausurenZustand
 
+    // MARK: Katalog-Lade-Tracking
+    private var aktuellerKatalogRequest: UUID?
+
     // MARK: Kurs
     // Nur die Eingabefelder liegen in der Ansicht: eine offene Suche ist ein
     // nebenbei-Spiel und soll den nächsten Tab nicht als Restschleppe begrüßen.
@@ -799,7 +802,7 @@ struct AltklausurenPanel: View {
 
         let kursId = zustand.gewaehlterKurs?.id
         let reqId = UUID()
-        zustandAktuellerRequest = reqId
+        aktuellerKatalogRequest = reqId
         zustand.daten = await model.ladeAltklausuren(
             fuer: fach,
             kladabaKursId: aktiveKursId,
@@ -808,7 +811,7 @@ struct AltklausurenPanel: View {
                 // Hintergrund – die Ansicht darf nur auf dem Hauptthread
                 // angefasst werden.
                 Task { @MainActor in
-                    guard self.zustandAktuellerRequest == reqId else { return }
+                    guard self.aktuellerKatalogRequest == reqId else { return }
                     if !ersteAntwortMalt {
                         ersteAntwortMalt = true
                         zustand.laedtKatalog = false
@@ -820,7 +823,7 @@ struct AltklausurenPanel: View {
                 }
             }
         )
-        guard zustandAktuellerRequest == reqId else { return }
+        guard aktuellerKatalogRequest == reqId else { return }
         zustand.laedtKatalog = false
         // Nur eine Antwort, die wirklich zu diesem Kurs gehört, merkt sich
         // ihren Kurs. Sonst hielte ein fehlgeschlagener Versuch den alten
