@@ -294,7 +294,7 @@ struct IliasAbgabePanel: View {
     }
 
     private func assignmentZeile(assignment: IliasAssignmentEntry) -> some View {
-        let wocheNr = assignment.week ?? 0
+        let wocheNr = assignment.week ?? 1
         let lokaleDatei = manuellGewaehlteDateien[assignment.id] ?? model.lokaleAbgabeDatei(fach: fach, woche: wocheNr)
 
         return HStack(spacing: 10) {
