@@ -29,10 +29,16 @@ struct AbgabenSpeicher {
         var verworfen: [String: [String]] = [:]
     }
 
-    private func laden() -> Inhalt {
+    /// Lädt den Bestand. `nil` bedeutet: Die Datei existiert, ist aber nicht
+    /// lesbar oder beschädigt. In diesem Fall darf nichts geschrieben werden –
+    /// früher wurde der Lesefehler still durch einen leeren Stand ersetzt und
+    /// der nächste Schreibvorgang hat damit den ganzen Datenbestand
+    /// überschrieben. Fehlt die Datei ganz, ist der leere Stand korrekt.
+    private func laden() -> Inhalt? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return Inhalt() }
         guard let data = try? Data(contentsOf: url),
               let inhalt = try? JSONDecoder().decode(Inhalt.self, from: data) else {
-            return Inhalt()
+            return nil
         }
         return inhalt
     }
@@ -48,23 +54,26 @@ struct AbgabenSpeicher {
     }
 
     func bestaetigteQuellen(fachId: Int) -> Set<String> {
-        synchron { Set(laden().bestaetigt[String(fachId)] ?? []) }
+        synchron { Set(laden()?.bestaetigt[String(fachId)] ?? []) }
     }
 
     func vorgeschlageneQuellen(fachId: Int) -> Set<String> {
-        synchron { Set(laden().vorgeschlagen[String(fachId)] ?? []) }
+        synchron { Set(laden()?.vorgeschlagen[String(fachId)] ?? []) }
     }
 
     func verworfenQuellen(fachId: Int) -> Set<String> {
-        synchron { Set(laden().verworfen[String(fachId)] ?? []) }
+        synchron { Set(laden()?.verworfen[String(fachId)] ?? []) }
     }
 
     /// Termine, die noch nicht vorgeschlagen, bestätigt oder verworfen wurden.
     func ausstehende(fachId: Int, termine: [Abgabetermin]) -> [Abgabetermin] {
         synchron {
-            let bestaetigt = Set(laden().bestaetigt[String(fachId)] ?? [])
-            let vorgeschlagen = Set(laden().vorgeschlagen[String(fachId)] ?? [])
-            let verworfen = Set(laden().verworfen[String(fachId)] ?? [])
+            // Bug 103: Einmal laden und wiederverwenden – bisher wurde die
+            // Marker-Datei hier dreimal gelesen und dekodiert.
+            let inhalt = laden()
+            let bestaetigt = Set(inhalt?.bestaetigt[String(fachId)] ?? [])
+            let vorgeschlagen = Set(inhalt?.vorgeschlagen[String(fachId)] ?? [])
+            let verworfen = Set(inhalt?.verworfen[String(fachId)] ?? [])
             return termine.filter {
                 !bestaetigt.contains($0.quelle)
                     && !vorgeschlagen.contains($0.quelle)
@@ -75,7 +84,9 @@ struct AbgabenSpeicher {
 
     func markiereBestaetigt(fachId: Int, quelle: String) {
         synchron {
-            var inhalt = laden()
+            // Kaputte Marker-Datei: nicht schreiben, sonst wird der Bestand
+            // durch den leeren Stand überschrieben (Bug 102).
+            guard var inhalt = laden() else { return }
             let key = String(fachId)
             anhaengen(&inhalt.bestaetigt[key, default: []], quelle: quelle)
             if let i = inhalt.vorgeschlagen[key]?.firstIndex(of: quelle) {
@@ -88,7 +99,7 @@ struct AbgabenSpeicher {
     /// Merkt sich, dass diese Quelle benachrichtigt wurde (nur einmal).
     func markiereVorgeschlagen(fachId: Int, quelle: String) -> Bool {
         synchron {
-            var inhalt = laden()
+            guard var inhalt = laden() else { return false }
             let key = String(fachId)
             let liste = inhalt.vorgeschlagen[key] ?? []
             guard !liste.contains(quelle) else { return false }
@@ -101,7 +112,7 @@ struct AbgabenSpeicher {
     /// "Löschen": Quelle wird verworfen und nie wieder vorgeschlagen.
     func markiereVerworfen(fachId: Int, quelle: String) {
         synchron {
-            var inhalt = laden()
+            guard var inhalt = laden() else { return }
             let key = String(fachId)
             anhaengen(&inhalt.verworfen[key, default: []], quelle: quelle)
             if let i = inhalt.vorgeschlagen[key]?.firstIndex(of: quelle) {

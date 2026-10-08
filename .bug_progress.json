@@ -507,12 +507,12 @@
  },
  "[102]": {
   "title": "Lesefehler beim Marker-Datei wird stillschweigend durch einen leeren Stand ersetzt",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[103]": {
   "title": "ausstehende() liest und dekodiert die Marker-Datei dreimal pro Aufruf",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[104]": {
