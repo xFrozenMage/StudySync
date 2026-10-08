@@ -572,7 +572,7 @@
  },
  "[115]": {
   "title": "Öffnen der Einstellungen löscht die gespeicherte Erinnerungs-Liste",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[116]": {

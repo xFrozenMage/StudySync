@@ -716,7 +716,12 @@ struct EinstellungenView: View {
 
     private func ladeErinnerungsListen() {
         erinnerungsListen = ErinnerungenStore.shared.verfuegbareListen()
-        if !erinnerungsListeId.isEmpty,
+        // Bug 115: Ohne Berechtigung (oder leserlichem Ergebnis) ist die
+        // Liste leer – dann darf die gespeicherte Auswahl NICHT gelöscht
+        // werden, sonst löscht das bloße Öffnen der Einstellungen die
+        // angelegte Erinnerungs-Liste.
+        if !erinnerungsListen.isEmpty,
+           !erinnerungsListeId.isEmpty,
            !erinnerungsListen.contains(where: { $0.id == erinnerungsListeId }) {
             erinnerungsListeId = ""
             AppEinstellungen.erinnerungenListeId = nil
