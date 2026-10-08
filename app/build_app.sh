@@ -99,12 +99,17 @@ if [ -n "$DEV_ZERT" ]; then
     if codesign --force --deep --sign "$DEV_ZERT" "$TARGET" >/dev/null 2>&1 && codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1; then
         echo "   signiert mit Developer-Zertifikat"
     else
-        codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1 || true
-        echo "   Signatur fehlgeschlagen => ad-hoc signiert"
+        # Bug 106: Fehler nicht mit || true verschlucken – die Signatur wird
+        # danach verifiziert und ein Scheitern bricht den Build ab.
+        echo "   Signatur mit Zertifikat fehlgeschlagen => ad-hoc"
+        codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1
+        codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1
+        echo "   ad-hoc signiert und verifiziert"
     fi
 else
-    codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1 || true
-    echo "   kein Zertifikat => ad-hoc signiert"
+    codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1
+    codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1
+    echo "   kein Zertifikat => ad-hoc signiert und verifiziert"
 fi
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 "$lsregister" -u "$TARGET" >/dev/null 2>&1 || true

@@ -527,7 +527,7 @@
  },
  "[106]": {
   "title": "Signatur des App-Bundles wird bei Fehlschlag verschluckt und nie verifiziert",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[107]": {
