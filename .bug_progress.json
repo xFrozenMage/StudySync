@@ -532,7 +532,7 @@
  },
  "[107]": {
   "title": "Autosync-Statusdatei wird von zwei Schreibern verlustig überschrieben (Lost Update)",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[108]": {

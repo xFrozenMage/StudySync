@@ -10,11 +10,17 @@ markiert (identisches Format wie in der App).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+
+try:  # Windows hat kein fcntl; dort fällt die Dateisperre auf einen No-Op zurück.
+    import fcntl
+except ImportError:  # pragma: no cover - nur auf Plattformen ohne fcntl
+    fcntl = None
 
 from iliascore.config import atomic_write_text
 
@@ -111,21 +117,83 @@ def _log(msg: str) -> None:
         f.write(f"[{datetime.now().isoformat(timespec='seconds')}] {msg}\n")
 
 
-def _write_state(state: dict) -> None:
-    atomic_write_text(STATE, json.dumps(state, indent=2))
+_FEHLT = object()
 
 
-def _read_state() -> dict:
-    """Liest den State; kaputte/leere Datei wird als leer behandelt statt zu crashen."""
+@contextlib.contextmanager
+def _state_sperre():
+    """Exklusive Dateisperre für .autosync_ausgefuehrt.json (Bug 107).
+
+    Die Datei wird gleichzeitig von der App (AppModel.swift) und hier
+    geschrieben; ohne gemeinsame Sperre überschreibt der eine Schreibvorgang
+    die Zwischenstände des anderen (Lost Update). Die Sperre sitzt auf einer
+    eigenen `.lock`-Datei, weil `os.replace` das Inode tauscht (siehe
+    `config.config_sperre`).
+    """
+    if fcntl is None:
+        yield
+        return
+    lock = STATE.with_name(STATE.name + ".lock")
+    fh = open(lock, "a+")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+
+def _read_state_unlocked() -> dict:
+    """Liest den State – RUFT NUR UNTER _state_sperre AUF."""
     if not STATE.exists():
         return {}
     try:
         data = json.loads(STATE.read_text())
         return data if isinstance(data, dict) else {}
     except Exception:
-        _log("State-Datei beschädigt – wird zurückgesetzt.")
         return {}
 
+
+def _write_state(state: dict, vorher: dict | None = None) -> dict:
+    """Schreibt den State unter der Dateisperre und liefert den Stand danach.
+
+    Bug 107: Die App schreibt dieselbe Datei. Wer den ganzen Stand
+    ungefiltert überschreibt, löscht die zwischenzeitlichen Änderungen des
+    anderen Schreibers. Deshalb werden unter der Sperre nur die Schlüssel
+    übernommen, die sich gegenüber `vorher` (Stand beim letzten Lesen)
+    tatsächlich geändert haben. `vorher=None` bedeutet: alles übernehmen.
+    """
+    with _state_sperre():
+        frisch = _read_state_unlocked()
+        if vorher is None:
+            frisch.update(state)
+        else:
+            for k in set(state) | set(vorher):
+                alt = vorher.get(k, _FEHLT)
+                neu = state.get(k, _FEHLT)
+                if neu == alt:
+                    continue
+                if neu is _FEHLT:
+                    frisch.pop(k, None)
+                else:
+                    frisch[k] = neu
+        atomic_write_text(STATE, json.dumps(frisch, indent=2))
+        return frisch
+
+
+def _read_state() -> dict:
+    """Liest den State; kaputte/leere Datei wird als leer behandelt statt zu crashen."""
+    with _state_sperre():
+        if not STATE.exists():
+            return {}
+        try:
+            data = json.loads(STATE.read_text())
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            _log("State-Datei beschädigt – wird zurückgesetzt.")
+            return {}
 
 def _holeAutoLoginDaten(state: dict):
     """Liest Auto-Login-Daten (falls konfiguriert): Benutzer aus UserDefaults,
@@ -252,6 +320,9 @@ def main() -> int:
         _log("config.json beschädigt – Sync übersprungen.")
         return 0
     state = _read_state()
+    # Snapshot vom letzten Lesen: beim Schreiben werden nur die Schlüssel
+    # übernommen, die sich hier tatsächlich geändert haben (Bug 107).
+    vorher = dict(state)
 
     anzahl = 0
     for fach in cfg.get("fach", []):
@@ -303,12 +374,14 @@ def main() -> int:
         # nächste Stufe) und den State auch bei Fehlschlag speichern, damit die
         # Bremse den nächsten Lauf wirklich erreicht.
         _setze_backoff(state, fach["id"], now, erfolg=ok)
-        _write_state(state)
+        state = _write_state(state, vorher)
+        vorher = dict(state)
         if ok:
             # Nur bei Erfolg den Slot als erledigt markieren – sonst wird der
             # Sync beim nächsten Lauf erneut versucht (stabil bei Netz/503).
             setze_erledigt(state, fach["id"], occ)
-            _write_state(state)
+            state = _write_state(state, vorher)
+            vorher = dict(state)
         anzahl += 1
 
     return 0

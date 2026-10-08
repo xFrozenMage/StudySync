@@ -1696,17 +1696,50 @@ final class AppModel: ObservableObject {
     }
 
     private func leseAutoState() {
-        guard let data = try? Data(contentsOf: stateUrl),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
-            autoState = [:]
-            return
-        }
-        autoState = obj
+        autoState = mitStateSperre { liesAutoStateDatei() }
     }
 
-    private func schreibeAutoState() {
-        guard let data = try? JSONSerialization.data(withJSONObject: autoState) else { return }
+    /// Liest die State-Datei – RUFT NUR UNTER mitStateSperre AUF.
+    private func liesAutoStateDatei() -> [String: String] {
+        guard let data = try? Data(contentsOf: stateUrl),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+            return [:]
+        }
+        return obj
+    }
+
+    /// Schreibt den Stand – RUFT NUR UNTER mitStateSperre AUF.
+    private func schreibeAutoState(_ inhalt: [String: String]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: inhalt) else { return }
         try? data.write(to: stateUrl, options: .atomic)
+    }
+
+    /// Bug 107: Exklusive Dateisperre (flock auf `.lock`-Datei) für
+    /// `.autosync_ausgefuehrt.json` – autosync.py schreibt dieselbe Datei
+    /// und würde sonst überschrieben (bzw. unsere Zwischenstände löschen).
+    private func mitStateSperre<T>(_ body: () -> T) -> T {
+        let fd = open(stateUrl.path + ".lock", O_WRONLY | O_CREAT, 0o644)
+        if fd >= 0 { flock(fd, LOCK_EX) }
+        defer {
+            if fd >= 0 {
+                flock(fd, LOCK_UN)
+                close(fd)
+            }
+        }
+        return body()
+    }
+
+    /// Ändert den State atomar: unter der Dateisperre lesen, Änderung
+    /// anwenden, schreiben – und den frischen Stand (inkl. der Schlüssel,
+    /// die ein anderer Schreiber zwischenzeitlich gesetzt hat) übernehmen.
+    private func aktualisiereAutoState(_ aenderung: (inout [String: String]) -> Void) {
+        let frisch = mitStateSperre { () -> [String: String] in
+            var s = liesAutoStateDatei()
+            aenderung(&s)
+            schreibeAutoState(s)
+            return s
+        }
+        autoState = frisch
     }
 
     /// Plan-Slots des Faches: für jeden Plan-Tag der jüngste erreichte Slot
@@ -1759,30 +1792,32 @@ final class AppModel: ObservableObject {
 
     /// Liefert (Sperre-bis, Versuche). Versuche werden verworfen, wenn der letzte
     /// Fehlschlag älter als 24 h ist – der Zähler läuft sonst nie wieder runter.
-    private func leseBackoff(_ id: Int, jetzt: Date) -> (bis: Date?, versuche: Int) {
+    private func leseBackoff(_ id: Int, jetzt: Date,
+                             state: [String: String]) -> (bis: Date?, versuche: Int) {
         let kb = backoffKeys(id)
         var versuche = 0
-        if let letzteRaw = autoState[kb.letzte], let letzte = Self.isoDatum(letzteRaw),
+        if let letzteRaw = state[kb.letzte], let letzte = Self.isoDatum(letzteRaw),
            jetzt.timeIntervalSince(letzte) <= backoffAlterMax,
-           let roh = autoState[kb.versuche], let v = Int(roh) {
+           let roh = state[kb.versuche], let v = Int(roh) {
             versuche = v
         }
-        return (autoState[kb.bis].flatMap(Self.isoDatum), versuche)
+        return (state[kb.bis].flatMap(Self.isoDatum), versuche)
     }
 
-    private func setzeBackoff(_ id: Int, erfolg: Bool, jetzt: Date) {
+    private func setzeBackoff(_ id: Int, erfolg: Bool, jetzt: Date,
+                              state: inout [String: String]) {
         let kb = backoffKeys(id)
         if erfolg {
-            autoState.removeValue(forKey: kb.bis)
-            autoState.removeValue(forKey: kb.versuche)
-            autoState.removeValue(forKey: kb.letzte)
+            state.removeValue(forKey: kb.bis)
+            state.removeValue(forKey: kb.versuche)
+            state.removeValue(forKey: kb.letzte)
             return
         }
-        let staffel = leseBackoff(id, jetzt: jetzt).versuche
+        let staffel = leseBackoff(id, jetzt: jetzt, state: state).versuche
         let stufe = min(staffel, backoffStufen.count - 1)
-        autoState[kb.bis] = Self.isoString(jetzt.addingTimeInterval(backoffStufen[stufe]))
-        autoState[kb.versuche] = "\(staffel + 1)"
-        autoState[kb.letzte] = Self.isoString(jetzt)
+        state[kb.bis] = Self.isoString(jetzt.addingTimeInterval(backoffStufen[stufe]))
+        state[kb.versuche] = "\(staffel + 1)"
+        state[kb.letzte] = Self.isoString(jetzt)
     }
 
     // MARK: - Netz-Erreichbarkeit (vor dem teuren Sync)
@@ -1855,7 +1890,7 @@ final class AppModel: ObservableObject {
                 if autoState[id] != erledigtKey(occ) {
                     // Backoff: Nach einem Fehlschlag nicht im Minutentakt erneut
                     // versuchen (der Plan-Slot bleibt trotzdem offen).
-                    if let bis = leseBackoff(fach.id, jetzt: jetzt).bis, jetzt < bis {
+                    if let bis = leseBackoff(fach.id, jetzt: jetzt, state: autoState).bis, jetzt < bis {
                         return nil
                     }
                     return Kandidat(fach: fach, occ: occ)
@@ -1876,9 +1911,10 @@ final class AppModel: ObservableObject {
                 Benachrichtigung.logg("Auto-Sync übersprungen (Host nicht erreichbar): \(kandidat.fach.name)")
                 // Bug 79: selbst bei frühem Abbruch muss der Auto-State aktualisiert
                 // werden (neue Termine können sonst nie wieder angestupst werden).
-                self.leseAutoState()
-                self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date())
-                self.schreibeAutoState()
+                // Bug 107: atomar unter der Dateisperre statt lese/schreibe getrennt.
+                self.aktualisiereAutoState { state in
+                    self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date(), state: &state)
+                }
                 return
             }
             // Bug 79: Auto-Lock setzen, bevor der teure Netz-/CLI-Teil läuft –
@@ -1892,16 +1928,19 @@ final class AppModel: ObservableObject {
                     // Sync fehlgeschlagen (Netz, Session, Crash): Der Slot bleibt
                     // offen und wird nach Ablauf des Backoff-Fensters erneut
                     // versucht (verhindert Minutentakt bei anhaltendem Ausfall).
-                    self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date())
-                    self.schreibeAutoState()
+                    self.aktualisiereAutoState { state in
+                        self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date(), state: &state)
+                    }
                     return
                 }
                 // Nur bei Erfolg den Slot als erledigt markieren und den Backoff
                 // zurücksetzen, dann das nächste fällige Fach direkt abarbeiten.
-                self.leseAutoState()
-                self.setzeBackoff(kandidat.fach.id, erfolg: true, jetzt: Date())
-                self.autoState[String(kandidat.fach.id)] = self.erledigtKey(kandidat.occ)
-                self.schreibeAutoState()
+                // Bug 107: alles unter einer Dateisperre – sonst überschreibt
+                // autosync.py die Markierung (oder wir deren Backoff-Stand).
+                self.aktualisiereAutoState { state in
+                    self.setzeBackoff(kandidat.fach.id, erfolg: true, jetzt: Date(), state: &state)
+                    state[String(kandidat.fach.id)] = self.erledigtKey(kandidat.occ)
+                }
                 self.pruefeAutomatik()
             })
         }
