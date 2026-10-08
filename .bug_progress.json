@@ -517,12 +517,12 @@
  },
  "[104]": {
   "title": "PDF-Volltext-Index wird nur beim Tippen gestartet",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[105]": {
   "title": "Die ganze Timeline wird nicht lazy aufgebaut – jedes PDF bekommt sofort ein Thumbnail",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[106]": {

@@ -556,7 +556,7 @@ struct TimelineBaum: View {
     @State private var inhaltsIndex: [String: String] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             TimelineKopfBereich()
 
             if wochen.isEmpty {
@@ -588,6 +588,15 @@ struct TimelineBaum: View {
         }
         .onChange(of: sucheText) { _, neu in
             if neu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                ladeInhaltsIndex()
+            }
+        }
+        .onAppear {
+            // Bug 104: .onChange feuert nur bei Änderungen – kommt der
+            // Suchtext bereits aus dem vorherigen Tab mit, startete der
+            // Volltext-Index bisher nie und Treffer im PDF-Inhalt blieben
+            // unsichtbar.
+            if sucheText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
                 ladeInhaltsIndex()
             }
         }
