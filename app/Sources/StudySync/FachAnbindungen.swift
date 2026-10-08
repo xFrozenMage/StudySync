@@ -111,7 +111,7 @@ struct MaterialQuellenKarte: View {
     /// Lokal sofort umsortieren, damit die Pfeile nicht trödeln; geschrieben
     /// wird über `ordneQuellen`, das dieselbe Bindung samt Regeln verschiebt.
     private func verschiebe(_ kennung: String, um richtung: Int) {
-        var neu = fach.bindungen
+        var neu = bindungen
         guard let i = neu.firstIndex(where: { $0.kennung == kennung }) else { return }
         let ziel = i + richtung
         guard neu.indices.contains(ziel) else { return }

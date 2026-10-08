@@ -442,7 +442,7 @@
  },
  "[89]": {
   "title": "Reihenfolge-Logik mischt Modellliste und lokale Anzeige",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[90]": {
