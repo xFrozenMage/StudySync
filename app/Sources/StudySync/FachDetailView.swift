@@ -400,9 +400,15 @@ struct FachDetailView: View {
     @State private var suchTreffer: [SuchTreffer] = []
     @State private var suchSuche: String?
     @State private var suchtLaeuft = false
+    /// Bug 94: Der laufende Suchtask – vor jedem Neustart abbrechen.
+    @State private var suchTask: Task<Void, Never>?
     @State private var zeigeSuchPopover = false
     @State private var planSpeicherTimer: Timer?
     @State private var timelineWochen: [TimelineWoche] = []
+    /// Bug 93: Der laufende Scan wird vor einem Neustart abgebrochen, damit
+    /// sich nicht mehrere Scans überschneiden und ein langsamer Alt-Lauf das
+    /// frische Ergebnis überschreibt.
+    @State private var timelineTask: Task<Void, Never>?
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
     @State private var cacheUpdateTrigger = UUID()
     // Doppelklick auf die Überschrift benennt das Fach um.
@@ -1570,10 +1576,15 @@ struct FachDetailView: View {
         suchtLaeuft = true
         zeigeSuchPopover = true
         let ordner = model.fachOrdner(fuer: fach)
-        Task {
+        // Bug 94: Ein früherer, langsamerer Suchlauf darf das neuere
+        // Ergebnis nicht mehr überschreiben – also vor jedem Neustart
+        // abbrechen und nur noch den jeweils letzten schreiben lassen.
+        suchTask?.cancel()
+        suchTask = Task {
             let ergebnisse = await Task.detached(priority: .userInitiated) {
                 SuchService.geteilt.begriffeSuche(in: ordner, begriff: begriff)
             }.value
+            guard !Task.isCancelled else { return }
             suchTreffer = ergebnisse
             suchtLaeuft = false
         }
@@ -1673,12 +1684,18 @@ struct FachDetailView: View {
     private func ladeTimeline() {
         let fach = self.fach
         let engine = self.model.engine
-        Task.detached(priority: .utility) {
+        // Bug 93: Einen noch laufenden Scan abbrechen, bevor ein neuer startet.
+        timelineTask?.cancel()
+        let task = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
             let wochen = TimelineScanner.scan(fach: fach, engine: engine)
+            guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard !Task.isCancelled else { return }
                 self.timelineWochen = wochen
             }
         }
+        timelineTask = task
     }
 }
 

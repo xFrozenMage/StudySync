@@ -462,12 +462,12 @@
  },
  "[93]": {
   "title": "Timeline-Scan wird mehrfach gestartet, nie abgebrochen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[94]": {
   "title": "Suchtask wird nicht abgebrochen",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[95]": {
