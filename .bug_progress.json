@@ -447,7 +447,7 @@
  },
  "[90]": {
   "title": "Eingegebene Feldwerte werden beim Wechsel der geöffneten Plattformzeile nicht zurückgesetzt",
-  "status": "PENDING",
+  "status": "DONE",
   "modified_tests": []
  },
  "[91]": {

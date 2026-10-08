@@ -436,6 +436,10 @@ struct AbgabeOrtKarte: View {
             return
         }
         if moeglichkeit.brauchtEingabe {
+            // Bug 90: Beim Umschalten auf eine andere Zeile dürfen die
+            // Feldwerte der vorherigen Zeile nicht stehen bleiben – sonst
+            // speichert man versehentlich einen fremden Link/Ort mit.
+            werte = [:]
             withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                 offeneFelder = moeglichkeit.id
             }
