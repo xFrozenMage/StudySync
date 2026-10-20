@@ -349,6 +349,36 @@ def test_kurse_meldet_erfolg_nur_bei_echter_kursliste(capsys, monkeypatch):
     assert "[ok]" in capsys.readouterr().out
 
 
+def test_kurse_leere_liste_ist_kein_erfolg(capsys, monkeypatch):
+    """Bug 125: Eine leere Kursliste ist kein Erfolg.
+
+    Sonst überschreibt ein kaputter/geänderter Seitenaufbau den letzten
+    Offline-Stand, und die App zeigt einen leeren Picker, ohne den Grund zu
+    nennen. Der Lauf muss mit Fehler enden und den alten Snapshot behalten.
+    """
+    import run
+
+    class Kontext:
+        def close(self): pass
+
+    class Seite:
+        pass
+
+    monkeypatch.setattr(run, "ensure_logged_in", lambda *a, **k: (Kontext(), Kontext(), Seite()))
+    monkeypatch.setattr(run, "get_courses", lambda page: [])
+    monkeypatch.setattr("iliascore.config.load_config", lambda: {"kurse": [{"id": 7, "name": "Alt"}]})
+    gespeichert = {}
+    monkeypatch.setattr("iliascore.config.save_kurse", lambda cfg, k: gespeichert.update(kurse=k))
+    monkeypatch.setattr("iliascore.quellen.ilias._offline_kurse",
+                        lambda: [{"id": 7, "name": "Alt"}])
+
+    assert run.cmd_kurse(None, auto_login=False, no_browser_fallback=True) == 1
+    assert gespeichert == {}, "leere Liste darf den alten Snapshot nicht ersetzen"
+    ausgabe = capsys.readouterr().out
+    assert "[fehler]" in ausgabe
+    assert "Keine Kurse" in ausgabe
+
+
 def test_ilias_sync_scheitert_still_ohne_anmeldung(capsys, monkeypatch):
     """Ohne Anmeldung: Rückgabe False und Meldung – kein Exception-Trace, kein Fenster."""
     import contextlib

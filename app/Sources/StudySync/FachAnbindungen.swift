@@ -1139,6 +1139,10 @@ struct QuelleHinzufuegenSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
 
+            if let fehler = model.kursFehler {
+                KursFehlerZeile(text: fehler)
+            }
+
             HStack {
                 // Ohne diesen Knopf ist der Dialog für ILIAS eine Sackgasse:
                 // die Trefferliste ist leer, bis jemand die Kurse geladen hat,
@@ -1204,6 +1208,7 @@ struct QuelleHinzufuegenSheet: View {
         // hier im Sheet erscheinen, nicht erst nach dem Schließen.
         .anmeldeDialog()
         .onAppear {
+            model.kursFehler = nil
             waehleErsteFrei()
         }
         // Die Quellenliste kommt aus dem Backend. Trifft sie nach dem ersten

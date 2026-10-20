@@ -625,6 +625,16 @@
    }
   ]
  },
+ "[125]": {
+  "title": "„Kurse aktualisieren“ scheitert stumm: Fehler landet nur im Log, leere Kursliste gilt als Erfolg",
+  "status": "DONE",
+  "modified_tests": [
+   {
+    "datei": "tests/test_quellen.py",
+    "aenderung": "Neuer Regressionstest: eine leere Kursliste beendet cmd_kurse mit 1, meldet den Grund und behält den bisherigen Offline-Snapshot."
+   }
+  ]
+ },
  "modified_tests": [
   {
    "bug": "[69]",

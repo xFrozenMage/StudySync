@@ -18,6 +18,14 @@ final class AppModel: ObservableObject {
     @Published var einstellungsDialog: EinstellungsDialog?
     @Published var syncRunning = false
     @Published var kurseLaeuft = false
+    /// Warum der letzte „Kurse aktualisieren"-Lauf gescheitert ist.
+    ///
+    /// Steht bewusst hier und nicht nur in `errorMessage`: Der Fehler entsteht
+    /// in einem Sheet (Fach hinzufügen / Quelle anhängen), und ein Alert am
+    /// Hauptfenster erscheint auf macOS erst, wenn das Sheet geschlossen ist.
+    /// Für den Nutzer sah das bisher so aus, als wäre der Klick ins Leere
+    /// gelaufen. Die Sheets zeigen diesen Text direkt unter der Kursliste.
+    @Published var kursFehler: String?
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
     @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
     /// Fächer, deren Zielordner auf der Platte (aktuell) leer ist.
@@ -1202,6 +1210,7 @@ final class AppModel: ObservableObject {
                     return
                 }
                 kurseLaeuft = true
+                kursFehler = nil
                 // Die Kursliste kommt ausschließlich von ILIAS – also nur dann
                 // Auto-Login anfordern, wenn ILIAS auch ein Passwort hat. Sonst
                 // sucht das Backend vergebens nach ILIAS-Daten im Block.
@@ -1250,12 +1259,13 @@ final class AppModel: ObservableObject {
                 await ladeEndungen()
             }
         } catch {
-            Benachrichtigung.logg("runFach Fehler: \(error.localizedDescription)")
+            let roh = error.localizedDescription
+            Benachrichtigung.logg("runFach Fehler: \(roh)")
             // Auch bei hinterlegtem Passwort kann die Anmeldung scheitern
-            // (abgelaufene Sitzung, falsches Passwort). Dann denselben Dialog
-            // zeigen statt des Rohfehlers – und die Rohmeldung trotzdem
-            // protokollieren, damit der Grund in der Logdatei steht.
-            if istAnmeldeFehler(error.localizedDescription) {
+            // (abgelaufene Sitzung, falsches Passwort, 2FA). Dann denselben
+            // Dialog zeigen statt des Rohfehlers – und die Rohmeldung
+            // trotzdem protokollieren, damit der Grund in der Logdatei steht.
+            if istAnmeldeFehler(roh) {
                 einstellungsDialog = EinstellungsDialog(
                     titel: "Die Anmeldung hat nicht geklappt",
                     text: "StudySync konnte sich nicht bei ILIAS anmelden. Prüfe "
@@ -1264,8 +1274,34 @@ final class AppModel: ObservableObject {
                     knopf: "Zu den Anmeldungen")
                 return
             }
-            errorMessage = error.localizedDescription
+            // Im Sheet gibt es keinen Alert vom Hauptfenster: der käme erst
+            // nach „Abbrechen". Deshalb landet der Grund als Text direkt unter
+            // der Kursliste (siehe `kursFehler` in den beiden Sheets).
+            if arguments.first == "kurse" {
+                kursFehler = lesbareKursfehler(roh)
+                return
+            }
+            errorMessage = roh
         }
+    }
+
+    /// Holt aus der Engine-Ausgabe die Zeile, die dem Nutzer etwas sagt.
+    ///
+    /// `EngineError.nonZero` hängt die komplette Ausgabe an die Meldung –
+    /// inklusive Playwright-Zeilen und Traceback. Im Sheet zählt die eine
+    /// `[fehler]`-Zeile; nur wenn es keine gibt, wird der Rest gezeigt.
+    private func lesbareKursfehler(_ roh: String) -> String {
+        let zeilen = roh
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        for praefix in ["[fehler]", "[!]"] {
+            if let treffer = zeilen.first(where: { $0.hasPrefix(praefix) }) {
+                return String(treffer.dropFirst(praefix.count))
+                    .trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return zeilen.last ?? roh
     }
 
     /// Erkennt die Fehlermeldung des Backends, die eine fehlende oder
@@ -1276,6 +1312,11 @@ final class AppModel: ObservableObject {
         return t.contains("nicht eingeloggt")
             || t.contains("keine gültige sitzung")
             || t.contains("nur mit anmeldung")
+            // Diese beiden Sätze stammen aus `AutoLoginFehler` bzw. dem
+            // fehlgeschlagenen myLogin – ohne sie erschien statt des
+            // Anmelde-Dialogs nur die rohe Engine-Ausgabe.
+            || t.contains("auto-login fehlgeschlagen")
+            || t.contains("anmeldung fehlgeschlagen")
     }
 
     func syncAlle(onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
@@ -1632,8 +1673,9 @@ final class AppModel: ObservableObject {
         }
         args += ["--no-browser"]
         // Abgabe-Scan je Kurs: Sekunden, die der Cache gelten darf – 0 = bei
-        // jedem Sync. Die App entscheidet hier, wie oft der Opportunitäts-Scan
-        // laufen darf; ohne dieses Argument würden CLI-Läufe mit 12 h dabeistehen.
+        // jedem Sync, Standard 12 h. Die App entscheidet hier, wie oft der
+        // Opportunitäts-Scan laufen darf; ohne dieses Argument würden CLI-Läufe
+        // mit 12 h dabeistehen.
         args += ["--abgabe-max-age", String(AppEinstellungen.abgabeCacheStunden * 3600)]
         return args
     }

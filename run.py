@@ -1911,7 +1911,11 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
 def cmd_kurse(pw, auto_login=False, no_browser_fallback=False) -> int:
     """Holt die Kursliste von der Website und speichert sie in config.json.
 
-    Rückgabe 0 = Kursliste aktualisiert, 1 = nicht möglich (kein Login).
+    Rückgabe 0 = Kursliste aktualisiert, 1 = nicht möglich (kein Login oder
+    keine Kurse gefunden). Eine leere Antwort ist ausdrücklich kein Erfolg:
+    Sonst überschriebe ein kaputter Seitenaufbau den letzten brauchbaren
+    Offline-Stand, und die App zeigte einen leeren Kurs-Picker, ohne zu sagen,
+    warum (Bug 125).
     """
     import iliascore.config as cfgmod
 
@@ -1930,6 +1934,18 @@ def cmd_kurse(pw, auto_login=False, no_browser_fallback=False) -> int:
     finally:
         context.close()
         browser.close()
+    if not kurse:
+        # Die Anmeldung hat geklappt, aber die Mitgliederübersicht lieferte
+        # nichts. Häufigste Gründe: noch keine Kurse belegt, die Seite hat
+        # (noch) einen anderen Aufbau, oder der Kursbaum steht nicht unter
+        # „Mein Bereich“. Der alte Snapshot bleibt stehen – er ist besser als
+        # eine leere Liste.
+        print("[fehler] Keine Kurse in deiner ILIAS-Kursliste gefunden. "
+              "Prüfe unter „Mein Bereich → Meine Kurse und Gruppen“, ob dort "
+              "Kurse stehen. Die zuletzt gespeicherte Liste bleibt erhalten.")
+        from iliascore.quellen.ilias import _offline_kurse
+        _offline_kurse()
+        return 1
     cfg = cfgmod.load_config()
     cfgmod.save_kurse(cfg, kurse)
     print(f"[ok] {len(kurse)} Kurse gespeichert in config.json (Offline-Snapshot).")

@@ -305,6 +305,31 @@ struct KursAuswahl: View {
     }
 }
 
+/// Warum „Kurse aktualisieren" nicht geklappt hat – direkt unter der Liste.
+///
+/// Ein Alert am Hauptfenster taucht auf macOS erst auf, wenn das Sheet
+/// geschlossen ist. Genau deshalb sah der Klick für den Nutzer wie „lädt und
+/// dann nichts" aus. Diese Zeile gehört deshalb in beide Sheets, in denen der
+/// Knopf sitzt (Fach hinzufügen und Quelle anhängen).
+struct KursFehlerZeile: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(D.statusRot)
+            Text(text)
+                .font(.system(size: 11, design: .rounded))
+                .foregroundStyle(D.statusRot)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Kursliste konnte nicht geladen werden: \(text)")
+    }
+}
+
 /// Ein beschriftetes Eingabefeld in der Optik des Hinzufügen-Dialogs.
 ///
 /// `Text` statt `Label`, weil die Beschriftung über dem Feld steht – so sieht

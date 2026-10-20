@@ -106,6 +106,11 @@ struct FachHinzufuegenView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
 
+            if let fehler = model.kursFehler {
+                KursFehlerZeile(text: fehler)
+                    .padding(.top, 10)
+            }
+
             DTrennlinie()
             aktionsZeile
                 .padding(.top, 14)
@@ -125,6 +130,7 @@ struct FachHinzufuegenView: View {
         // Systemknöpfe, Checkbox und Fokusringe der Ablaufsteuerung.
         .tint(D.akzentFuellung)
 .onAppear {
+        model.kursFehler = nil
         if gewaehlteQuelle.isEmpty {
             gewaehlteQuelle = model.quellen.first?.quelle ?? ""
         }
