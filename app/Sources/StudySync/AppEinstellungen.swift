@@ -211,12 +211,14 @@ enum AppEinstellungen {
 
     /// Gültigkeitsdauer des Abgabe-Caches in Stunden.
     ///
-    /// 0 = „bei jedem Sync erneuern" (Standard): Der Scan läuft genau dann,
-    /// wenn ohnehin ein Sync ansteht – keine Einzelabfragen beim Öffnen der
-    /// Oberfläche, damit die Serverlast planbar und praktisch null bleibt.
-    /// 12/24 = der Cache darf bis zu so viele Stunden alt sein.
+    /// 12 = Standard: Der Abgabe-Scan läuft höchstens zweimal am Tag, auch
+    /// wenn die App häufiger synchronisiert. Der Sync ist ohnehin auf ILIAS
+    /// eingeloggt; ohne diese Bremse navigierte er bei jedem Lauf erneut
+    /// durch Kurs, Gruppe und Übungsobjekt.
+    /// 0 = „bei jedem Sync erneuern" (bewusste Wahl, mehr Serverlast).
+    /// 24 = der Cache darf bis zu einen Tag alt sein.
     static var abgabeCacheStunden: Int {
-        get { defaults.object(forKey: "abgabeCacheStunden") == nil ? 0 : defaults.integer(forKey: "abgabeCacheStunden") }
+        get { defaults.object(forKey: "abgabeCacheStunden") == nil ? 12 : defaults.integer(forKey: "abgabeCacheStunden") }
         set { defaults.set(newValue, forKey: "abgabeCacheStunden") }
     }
 

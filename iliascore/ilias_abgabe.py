@@ -15,9 +15,34 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import hostlimiter
 from .abgabe import AbgabeFehler as BasisAbgabeFehler
 
 BASE_URL = "https://ilias.uni-freiburg.de"
+
+
+def _goto(page, url: str, timeout: int) -> None:
+    """Navigation mit zentralem Host-Abstand.
+
+    Der Abgabe-Scan läuft im selben Browser wie der Datei-Sync. Vorher gingen
+    seine `page.goto`-Aufrufe (Kurs, Tutoratsgruppe, Übungsobjekt, ggf.
+    Unterordner) ohne jede Pause raus – zusätzlich zu den ohnehin gedrosselten
+    Ordneraufrufen. Hier zählt jeder Seitenaufruf als Anfrage an ILIAS.
+    """
+    hostlimiter.wartez(url or BASE_URL)
+    page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+
+
+def _klicke_nach_warten(element) -> None:
+    """Klick, der eine Navigation auslöst – erst nach dem Host-Abstand.
+
+    Der Tab-Wechsel („Übungseinheiten“) ist ein eigener Seitenaufruf, taucht
+    aber nicht als `page.goto` im Code auf. Ohne diese Stelle würde direkt
+    nach dem Laden der Unterseite geklickt, also im Takt des Servers statt
+    im Takt der Drosselung.
+    """
+    hostlimiter.wartez(BASE_URL)
+    element.click()
 
 
 class AbgabeFehler(BasisAbgabeFehler):
@@ -465,14 +490,14 @@ def parse_exercise_assignments_page(html_or_page) -> list[IliasAssignment]:
 
 def _crawl_exercise(page, exercise_url: str) -> list[IliasAssignment]:
     """Navigiert in ein Übungsobjekt, öffnet ggf. den 'Übungseinheiten'-Tab und parst alle Einheiten."""
-    page.goto(exercise_url, wait_until="domcontentloaded", timeout=30000)
+    _goto(page, exercise_url, 30000)
     expand_all_collapsibles(page)
 
     # ILIAS Tab-Check: Falls wir auf dem Info-Screen gelandet sind, auf 'Übungseinheiten' / 'showOverview' wechseln
     overview_tab = page.query_selector("a[href*='showOverview'], a[href*='cmdClass=ilexercisegui'], a:has-text('Übungseinheiten'), a:has-text('Assignments')")
     if overview_tab:
         try:
-            overview_tab.click()
+            _klicke_nach_warten(overview_tab)
             page.wait_for_load_state("domcontentloaded", timeout=15000)
             expand_all_collapsibles(page)
         except Exception:
@@ -492,7 +517,7 @@ def inspect_course_abgaben(page, course_ref_id: int, target_group_id_or_name: in
     Entfaltet Akkordeons/Klapp-Teile automatisch und löst die passende Tutoratsgruppe auf.
     """
     course_url = f"{BASE_URL}/ilias.php?baseClass=ilRepositoryGUI&cmd=view&ref_id={course_ref_id}"
-    page.goto(course_url, wait_until="domcontentloaded", timeout=40000)
+    _goto(page, course_url, 40000)
 
     course_title = (page.title() or f"Kurs {course_ref_id}").strip()
     expand_all_collapsibles(page)
@@ -508,12 +533,14 @@ def inspect_course_abgaben(page, course_ref_id: int, target_group_id_or_name: in
             if any(k in sf_txt for k in ("tutor", "gruppe", "übung", "uebung")):
                 sf_href = sf.get_attribute("href") or ""
                 if sf_href:
-                    page.goto(sf_href if sf_href.startswith("http") else f"{BASE_URL}/{sf_href.lstrip('/')}", wait_until="domcontentloaded", timeout=25000)
+                    _goto(page,
+                          sf_href if sf_href.startswith("http") else f"{BASE_URL}/{sf_href.lstrip('/')}",
+                          25000)
                     all_groups = find_groups_in_page(page)
                     if all_groups:
                         break
         # Zurück zur Kursseite, falls wir in einem Ordner waren
-        page.goto(course_url, wait_until="domcontentloaded", timeout=25000)
+        _goto(page, course_url, 25000)
         expand_all_collapsibles(page)
 
     # 2. Zielgruppe auswählen
@@ -543,7 +570,7 @@ def inspect_course_abgaben(page, course_ref_id: int, target_group_id_or_name: in
 
     if selected_group:
         # In die Gruppe navigieren
-        page.goto(selected_group.url, wait_until="domcontentloaded", timeout=30000)
+        _goto(page, selected_group.url, 30000)
         expand_all_collapsibles(page)
         group_exercises = find_exercises_in_page(page)
         for g_ex in group_exercises:
@@ -555,7 +582,7 @@ def inspect_course_abgaben(page, course_ref_id: int, target_group_id_or_name: in
 
     # Falls in der Gruppe kein Übungsobjekt war, im Hauptkurs suchen
     if not assignments:
-        page.goto(course_url, wait_until="domcontentloaded", timeout=30000)
+        _goto(page, course_url, 30000)
         expand_all_collapsibles(page)
         course_exercises = find_exercises_in_page(page)
         for c_ex in course_exercises:
@@ -640,14 +667,14 @@ def submit_assignment(
             target_ref = info.exercise_ref_id or (info.selected_group.ref_id if info.selected_group else course_ref_id)
             target_url = f"{BASE_URL}/ilias.php?baseClass=ilRepositoryGUI&cmd=view&ref_id={target_ref}"
             log(f"[*] Navigiere zum Abgabe-Ziel ({target_url})...")
-            page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+            _goto(page, target_url, 25000)
             expand_all_collapsibles(page)
 
             # In ILIAS standardmäßig auf den Tab 'Übungseinheiten' wechseln
             overview_tab = page.query_selector("a[href*='showOverview'], a[href*='cmdClass=ilexercisegui'], a:has-text('Übungseinheiten'), a:has-text('Assignments')")
             if overview_tab:
                 try:
-                    overview_tab.click()
+                    _klicke_nach_warten(overview_tab)
                     page.wait_for_load_state("domcontentloaded", timeout=15000)
                     expand_all_collapsibles(page)
                 except Exception:
@@ -691,7 +718,7 @@ def submit_assignment(
 
     # Wenn die Einheit einen direkten Submission-Link hat, dorthin navigieren
     if target_ass.submission_url:
-        page.goto(target_ass.submission_url, wait_until="domcontentloaded", timeout=25000)
+        _goto(page, target_ass.submission_url, 25000)
 
     # Upload-Formular und Datei-Input suchen
     file_input = page.query_selector("input[type='file'][name*='deliver'], input[type='file']")

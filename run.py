@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from iliascore import downloadlimit, filetypes, gueltigkeit, hostlimiter, manifest, versions
+from iliascore import downloadlimit, filetypes, gueltigkeit, hostlimiter, manifest, tls, versions
 from iliascore.config import atomic_write_text, ConfigUnlesbarFehler
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -594,15 +594,77 @@ def resolve_folder_url(href: str) -> str:
     return f"{BASE_URL}/{href.lstrip('/')}"
 
 
+#: HTTP-Status, bei denen ein erneuter Versuch sinnvoll ist – der Server
+#: signalisiert damit „gerade zu viel“ und nicht „diese Seite gibt es nicht“.
+_WARTBARE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
+_MAX_RETRY_AFTER_S = 120.0
+
+
+def _retry_after_sekunden(response) -> float:
+    """Vom Server gewünschte Wartezeit aus ``Retry-After`` (0 = keine Angabe).
+
+    Playwright liefert den Header an der Response, nicht als Exception. Ein
+    ``Retry-After`` darf den Sync nicht endlos blockieren, deshalb dieselbe
+    Obergrenze wie in :mod:`iliascore.tls`.
+    """
+    try:
+        roh = (response.header_value("Retry-After") or "").strip()
+    except Exception:
+        return 0.0
+    if not roh:
+        return 0.0
+    try:
+        return min(max(0.0, float(roh)), _MAX_RETRY_AFTER_S)
+    except ValueError:
+        pass
+    try:
+        import datetime as _dt
+        from email.utils import parsedate_to_datetime
+
+        datum = parsedate_to_datetime(roh)
+        if datum is None:
+            return 0.0
+        if datum.tzinfo is None:
+            datum = datum.replace(tzinfo=_dt.timezone.utc)
+        return max(0.0, min(
+            (datum - _dt.datetime.now(_dt.timezone.utc)).total_seconds(),
+            _MAX_RETRY_AFTER_S))
+    except Exception:
+        return 0.0
+
+
 def goto_with_retry(page, url: str, retries: int = 4) -> bool:
+    """Navigiert mit zentraler Drosselung und respektiert 429/503.
+
+    ``page.goto`` wirft bei einem HTTP-Fehlerstatus keine Exception – ohne
+    die Statusprüfung würde ein 503 als „geladen“ gelten und der Crawler
+    sofort zur nächsten Seite weiterziehen. Genau das war das Gegenteil von
+    schonend: Der Server bat um Pause, wir antworteten mit dem nächsten
+    Aufruf. Jetzt wird bei 408/429/5xx gewartet, ein ``Retry-After`` beachtet
+    und jeder Versuch erneut durch den Host-Limiter geschickt.
+    """
     for attempt in range(retries):
+        hostlimiter.wartez(url)
+        response = None
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            return True
+            response = page.goto(url, wait_until="domcontentloaded", timeout=45000)
         except Exception:
             if attempt == retries - 1:
                 return False
             time.sleep(2 + attempt * 2)
+            continue
+
+        try:
+            status = int(getattr(response, "status", 0) or 0)
+        except Exception:
+            status = 0
+        if status in _WARTBARE_HTTP_STATUS:
+            if attempt == retries - 1:
+                return False
+            warte = _retry_after_sekunden(response)
+            time.sleep(warte if warte > 0 else 2 + attempt * 2)
+            continue
+        return True
     return False
 
 
@@ -632,7 +694,6 @@ def http_opener():
                     continue
         except Exception:
             pass
-    from iliascore import tls
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(cj),
         urllib.request.HTTPRedirectHandler(),
@@ -664,27 +725,38 @@ def head_pdf(opener, href: str) -> tuple[str, int, str]:
 
     Auf einen Fehler (403, 404, Timeout) folgt wie bisher ein leerer String;
     dort gibt es nichts, das sich lohnte zu speichern.
+
+    Der Aufruf läuft durch den zentralen Host-Limiter. Bisher war nur die
+    Ordnernavigation gedrosselt; die Datei-HEADs und -GETs gingen dagegen
+    ungebremst hintereinander raus – bei einem Kurs mit 200 Dateien also
+    hunderte Anfragen im Sekundentakt.
     """
     req = urllib.request.Request(href, method="HEAD")
-    try:
-        with opener.open(req, timeout=20) as resp:
-            ct = resp.headers.get("Content-Type", "")
-            cl = resp.headers.get("Content-Length", "")
-            disp = "".join(resp.headers.get_all("Content-Disposition", []) or [])
-            lm = resp.headers.get("Last-Modified", "") or ""
-            etag = resp.headers.get("ETag", "") or ""
-            # Content-Type kann Parameter mitführen ("text/html; charset=…").
-            # Für die HEAD-Metadaten-String-Form (typ;länge;disposition) zählt
-            # nur der Typ selbst – sonst verrutscht beim Lesen die Spalte und
-            # int() scheitert an " charset=UTF-8".
-            ct_clean = ct.split(";")[0].strip()
-            return (";".join([ct_clean, cl, disp])
-                    + _VALID_TRENN + lm + _VALID_TRENN + etag,
-                    resp.status, ct.lower())
-    except urllib.error.HTTPError as e:
-        return "", e.code, (e.headers.get("Content-Type") or "").lower()
-    except Exception:
-        return "", -1, ""
+    for versuch in range(1, 4):
+        hostlimiter.wartez(href)
+        try:
+            with opener.open(req, timeout=20) as resp:
+                ct = resp.headers.get("Content-Type", "")
+                cl = resp.headers.get("Content-Length", "")
+                disp = "".join(resp.headers.get_all("Content-Disposition", []) or [])
+                lm = resp.headers.get("Last-Modified", "") or ""
+                etag = resp.headers.get("ETag", "") or ""
+                # Content-Type kann Parameter mitführen ("text/html; charset=…").
+                # Für die HEAD-Metadaten-String-Form (typ;länge;disposition) zählt
+                # nur der Typ selbst – sonst verrutscht beim Lesen die Spalte und
+                # int() scheitert an " charset=UTF-8".
+                ct_clean = ct.split(";")[0].strip()
+                return (";".join([ct_clean, cl, disp])
+                        + _VALID_TRENN + lm + _VALID_TRENN + etag,
+                        resp.status, ct.lower())
+        except urllib.error.HTTPError as e:
+            if e.code in _WARTBARE_HTTP_STATUS and versuch < 3:
+                time.sleep(tls._wartezeit(2.0, versuch, e))
+                continue
+            return "", e.code, (e.headers.get("Content-Type") or "").lower()
+        except Exception:
+            return "", -1, ""
+    return "", -1, ""
 
 
 def _validatoren(meta: str) -> tuple[str, str]:
@@ -737,19 +809,30 @@ def get_pdf(opener, href: str) -> bytes | None:
     nicht einmal angefangen, sonst endet der Abbruch beim Lesen. Beides wirft
     :class:`~iliascore.downloadlimit.ZuGrossError` – kein Netzwerkfehler, aber
     auch keine Datei.
+
+    Auch der GET läuft durch den Host-Limiter: HEAD und GET zählen beide als
+    Anfrage an denselben Server.
     """
     req = urllib.request.Request(href)
-    try:
-        with opener.open(req, timeout=120) as resp:
-            return downloadlimit.lies_mit_grenze(resp, stopp=_STOOP.stopp)
-    except downloadlimit.ZuGrossError:
-        raise
-    except downloadlimit.AbgebrochenError:
-        # Kein Fehler: der Aufrufer hat selbst abgebrochen und liest das
-        # Ergebnis ohnehin nicht mehr.
-        return None
-    except Exception:
-        return None
+    for versuch in range(1, 4):
+        hostlimiter.wartez(href)
+        try:
+            with opener.open(req, timeout=120) as resp:
+                return downloadlimit.lies_mit_grenze(resp, stopp=_STOOP.stopp)
+        except downloadlimit.ZuGrossError:
+            raise
+        except downloadlimit.AbgebrochenError:
+            # Kein Fehler: der Aufrufer hat selbst abgebrochen und liest das
+            # Ergebnis ohnehin nicht mehr.
+            return None
+        except urllib.error.HTTPError as e:
+            if e.code in _WARTBARE_HTTP_STATUS and versuch < 3:
+                time.sleep(tls._wartezeit(2.0, versuch, e))
+                continue
+            return None
+        except Exception:
+            return None
+    return None
 
 
 def _content_length(meta: str) -> int:
@@ -899,6 +982,13 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
                 return True
 
         meta, status, ctype = head_pdf(opener, href)
+        # Der Server hat auch nach den Wiederholungen um Pause gebeten. Ein
+        # GET jetzt würde genau das Gegenteil bewirken – also diesen einen
+        # Lauf aussetzen und beim nächsten Sync erneut fragen.
+        if status in _WARTBARE_HTTP_STATUS:
+            print(f"  [überspringen] Server gerade ausgelastet "
+                  f"(HTTP {status}): {name}", flush=True)
+            return True
         disp = ""
         if "filename=" in meta:
             disp = meta.split("filename=", 1)[1].split(";")[0].strip().strip('"')
@@ -1053,14 +1143,9 @@ def _sammle_eintraege(page, url: str, visited: set, depth: int = 0) -> list[dict
     visited.add(url)
     if depth > 20:
         return None
-    # Zentrale Drosselung vor JEDEM Seitenaufruf. Beide Schleifen, die den
-    # Kursbaum ablaufen (`ermittle_kurs_endungen` und die Rekursion von
-    # `download_item_recursive`), laufen über diesen einen Punkt – dort war
-    # bis hierher gar keine Pause, also bis zu 400 Aufrufe im gleichmäßigen
-    # Takt. Eine Stelle statt zwei Schleifen-Verzögerungen ist auch deshalb
-    # richtig, weil Daphne, Nextcloud und die Website-Quelle denselben
-    # Aufrufer haben.
-    hostlimiter.wartez(url)
+    # Die Drosselung sitzt jetzt in `goto_with_retry` selbst – dort gilt sie
+    # auch für die Wiederholungsversuche und für jeden anderen Aufrufer, nicht
+    # nur für die beiden Schleifen, die den Kursbaum ablaufen.
     if not goto_with_retry(page, url):
         print(f"  [fehler] Seite nicht ladbar: {url}")
         return None

@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .. import downloadlimit, filetypes, hostlimiter, tls, versions
+from .. import downloadlimit, filetypes, gueltigkeit, hostlimiter, tls, versions
 from . import website as htmlpage
 from ._support import melde_uebersprungen, ueberspringgrund
 from ..filetypes import is_supported_file
@@ -262,18 +262,63 @@ class DaphneSession:
         print("[!] DaphneTF-Login fehlgeschlagen (falsche Zugangsdaten).")
         return False
 
-    def download_file(self, url: str, referer: str, dest: Path, timeout: float = 300.0) -> str:
-        """Lädt eine Datei mit Session-Unterstützung und übergibt sie an versions.ersetze_mit_version."""
-        req = urllib.request.Request(url, method="GET")
-        req.add_header("User-Agent", "StudySync/0.1")
-        if referer:
-            req.add_header("Referer", referer)
+    def download_file(self, url: str, referer: str, dest: Path,
+                      timeout: float = 300.0) -> tuple[str, Path]:
+        """Lädt eine Datei mit Session-Unterstützung und legt sie atomar ab.
 
-        with self._opener.open(req, timeout=timeout) as resp:
-            # Abbruch vor dem Schreiben: eine zu große Datei wird nicht
-            # angelegt, weder ganz noch halb.
-            data = downloadlimit.lies_mit_grenze(resp)
+        Vor dem Request wird geprüft, ob die Datei lokal bereits als
+        unverändert gilt (dann gar kein Netz) und ob Validatoren aus einem
+        früheren Lauf vorliegen. Mit ``If-None-Match``/``If-Modified-Since``
+        antwortet Daphne auf eine unveränderte Datei mit ``304``; der Körper
+        wird nie übertragen. Vorher wurde jede Datei bei jedem Sync erneut
+        komplett geladen, obwohl der Server die Entscheidung längst selbst
+        treffen konnte.
+        """
+        dest = Path(dest)
+        schl = versions.hash_schluessel(dest)
+        if gueltigkeit.schnell_unveraendert(schl, dest, url):
+            return "unveraendert", dest
 
+        # Zentrale Drosselung – auch für den Datei-Download. `fetch_html`
+        # drosselt die Seitenaufrufe bereits; die Downloads liefen bisher nur
+        # mit einem festen `sleep(0.3)` in der Schleife und ignorierten damit
+        # die Einstellung „Uni-Server schonen“.
+        hostlimiter.wartez(url)
+
+        alt = gueltigkeit.holen().hole(schl)
+        bedingt = (bool(alt) and dest.is_file()
+                   and versions.ist_sync_eigentum(dest))
+        extra = gueltigkeit.konditions_headers(schl, url) if bedingt else {}
+
+        def anfrage(bedingt: bool):
+            req = urllib.request.Request(url, method="GET")
+            req.add_header("User-Agent", "StudySync/0.1")
+            if referer:
+                req.add_header("Referer", referer)
+            if bedingt:
+                for kopf, wert in extra.items():
+                    req.add_header(kopf, wert)
+            return tls.fetch(
+                req, timeout=timeout, max_bytes=downloadlimit.grenze(),
+                opener=self._opener,
+            )
+
+        status, data, headers = anfrage(bedingt)
+
+        if status == 304:
+            if dest.is_file() and versions.ist_sync_eigentum(dest):
+                gueltigkeit.merke(
+                    schl, url,
+                    etag=gueltigkeit.header(headers, "ETag"),
+                    last_modified=gueltigkeit.header(headers, "Last-Modified"),
+                )
+                return "unveraendert", dest
+            # 304 ohne lokale Datei (dazwischen gelöscht): einmal ohne
+            # Bedingung neu anfragen, sonst bliebe die Datei dauerhaft weg.
+            status, data, headers = anfrage(False)
+
+        if status != 200:
+            raise RuntimeError(f"Download {url}: HTTP {status}")
         if not data:
             raise ValueError("Datei ist leer")
         if dest.suffix.lower() == ".pdf" and not data.startswith(b"%PDF"):
@@ -286,7 +331,15 @@ class DaphneSession:
             fh.flush()
             os.fsync(fh.fileno())
 
-        return versions.ersetze_mit_version(tmp, dest)
+        ergebnis = versions.ersetze_mit_version(tmp, dest)
+        _, ziel = ergebnis
+        gueltigkeit.merke(
+            versions.hash_schluessel(ziel), url,
+            etag=gueltigkeit.header(headers, "ETag"),
+            last_modified=gueltigkeit.header(headers, "Last-Modified"),
+            size=len(data),
+        )
+        return ergebnis
 
 
 def list_periods(session: DaphneSession | None = None) -> list[dict]:
@@ -569,7 +622,9 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
             rel_ziel = dest.relative_to(target_root) if dest.is_relative_to(target_root) else dest
             print(f"  [neu] {name} -> {rel_ziel}")
 
-        time.sleep(0.3)
+        # Kein festes `time.sleep(0.3)` mehr: das Warten sitzt jetzt in
+        # `download_file` direkt vor dem Request und folgt damit der
+        # Einstellung „Uni-Server schonen“ (0,5 s bzw. 1,5 s je Host).
 
     print(f"[i] Daphne-Sync abgeschlossen: {neu} neu/aktualisiert, {skip} übersprungen.")
 

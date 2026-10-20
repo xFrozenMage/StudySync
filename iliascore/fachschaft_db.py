@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import downloadlimit
+from . import hostlimiter
 from . import tls
 from . import versions
 from .tls import _wartezeit
@@ -380,6 +381,11 @@ class FachschaftDBSession:
             wartezeit = self._letzter_request_ts + FETCH_MIN_ABSTAND_S - jetzt
             if wartezeit > 0:
                 time.sleep(wartezeit)
+            # Zusätzlich der zentrale Limiter: Er kennt auch andere Prozesse
+            # (App + LaunchAgent) und die Einstellung „Uni-Server schonen“.
+            # Der feste Abstand oben bleibt als Untergrenze, damit auch ein
+            # abgeschalteter Limiter (Tests) nicht im Sekundentakt fragt.
+            hostlimiter.wartez(url)
 
             req = urllib.request.Request(url, method="GET")
             req.add_header("User-Agent", "StudySync/0.1 (Macintosh; Intel Mac OS X)")
@@ -514,6 +520,7 @@ class FachschaftDBSession:
         part_path = dest_path.with_suffix(dest_path.suffix + ".part")
 
         def _do_request() -> urllib.response.addinfourl:
+            hostlimiter.wartez(full_url)
             req = urllib.request.Request(full_url, method="GET")
             req.add_header("User-Agent", "StudySync/0.1 (Macintosh; Intel Mac OS X)")
             req.add_header("Referer", SUBMISSION_URL)

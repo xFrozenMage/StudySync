@@ -429,12 +429,12 @@ struct EinstellungenView: View {
                     .einstellungsHilfe("Fragt vor jedem verbindlichen Upload auf ILIAS noch einmal nach, damit du nie aus Versehen eine falsche Datei abgibst.", zustand: hilfe)
 
                 Picker("Abgabe-Cache erneuern", selection: $abgabeCacheStunden) {
-                    Text("Bei jedem Sync (empfohlen)").tag(0)
-                    Text("Alle 12 Stunden").tag(12)
+                    Text("Alle 12 Stunden (empfohlen)").tag(12)
                     Text("Alle 24 Stunden").tag(24)
+                    Text("Bei jedem Sync").tag(0)
                 }
                 .onChange(of: abgabeCacheStunden) { _, neu in AppEinstellungen.abgabeCacheStunden = neu }
-                .einstellungsHilfe("Legt fest, wann die Übungseinheiten frisch von ILIAS geholt werden. Standard „bei jedem Sync“ fragt dort ab, wo ohnehin gerade verbunden wird – ganz ohne Extra-Anfrage.", zustand: hilfe)
+                .einstellungsHilfe("Legt fest, wie oft die Übungseinheiten frisch von ILIAS geholt werden. „Alle 12 Stunden“ besucht den Kurs höchstens zweimal am Tag; „bei jedem Sync“ jedes Mal, auch wenn sich nichts geändert hat.", zustand: hilfe)
             } header: {
                 Text("Übungsblatt-Abgabe")
             } footer: {
