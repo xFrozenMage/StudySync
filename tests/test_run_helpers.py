@@ -421,9 +421,28 @@ class UmbenennenTest(unittest.TestCase):
             self.assertTrue((dl / "Mathe II" / "wichtig.pdf").exists())
             self.assertIn("existiert schon", ausgabe)
 
+    def test_fehlgeschlagener_umzug_laesst_den_namen_stehen(self):
+        """Wenn der Ordner nicht mitkam, darf der Name nicht geändert werden –
+        sonst zeigt die App auf einen leeren Pfad und die Dateien sind weg."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            (dl / "Altes Fach").mkdir()
+            (dl / "Altes Fach" / "x.pdf").write_text("x")
+            cfg = self._cfg(dl, "Altes Fach")
+
+            with mock.patch.object(
+                organize, "verschiebe_fach_ordner",
+                return_value=("fehler", "Platte voll", organize.Verschiebung()),
+            ):
+                ausgabe = self._aufrufen(cfg, "Mathe II")
+
+            self.assertEqual(cfg["fach"][0]["name"], "Altes Fach")
+            self.assertTrue((dl / "Altes Fach" / "x.pdf").exists())
+            self.assertIn("behält seinen Namen", ausgabe)
+
     def test_eigener_zielordner_bleibt_stehen(self):
-        """Wer sich einen Zielordner ausgesucht hat, will ihn nicht verschoben
-        haben - der ist Absicht, nicht Folge des Namens."""
+        """Der gewählte Zielordner (die Wurzel) bleibt Absicht – liegt dort
+        noch kein Fachordner, wird nichts angelegt oder verschoben."""
         with tempfile.TemporaryDirectory() as d:
             dl = Path(d)
             eigen = dl / "Mein Kram"
@@ -439,6 +458,67 @@ class UmbenennenTest(unittest.TestCase):
             self.assertTrue((dl / "Fachname" / "y.pdf").exists(), "Standardordner bleibt")
             self.assertTrue((eigen / "x.pdf").exists())
             self.assertIn("Eigener Zielordner bleibt", ausgabe)
+
+    def test_umbenennen_bewegt_ordner_im_eigenen_zielordner_mit(self):
+        """`pfad` ist die Wurzel, der Fachordner heißt `<pfad>/<Name>`.
+
+        Blieb er beim Umbenennen liegen, suchte die App danach unter
+        `<pfad>/<neuer Name>` und der Dateien-Tab war leer – obwohl die
+        Dateien weiterhin im alten Ordner lagen. Genau das passiert nach
+        „Speicherort verschieben“ + „Fach umbenennen“.
+        """
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            eigen = dl / "Mein Kram"
+            alt = eigen / "Altes Fach"
+            (alt / "Folien").mkdir(parents=True)
+            (alt / "Folien" / "Blatt.pdf").write_text("x")
+            cfg = self._cfg(dl, "Altes Fach", pfad=str(eigen))
+
+            ausgabe = self._aufrufen(cfg, "Mathe II")
+
+            neu = eigen / "Mathe II"
+            self.assertEqual(cfg["fach"][0]["name"], "Mathe II")
+            self.assertTrue((neu / "Folien" / "Blatt.pdf").exists())
+            self.assertFalse(alt.exists(), "der alte Fachordner muss mitwandern")
+            self.assertIn("mitverschoben", ausgabe)
+
+    def test_umbenennen_mit_eigenem_pfad_zieht_besitzstand_mit(self):
+        """Auch im eigenen Zielordner hängt der Besitzstand an absoluten
+        Pfaden – sonst gelten die Dateien nach dem Umbenennen als fremd."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            eigen = dl / "Mein Kram"
+            blatt = eigen / "Altes Fach" / "Folien" / "Blatt.pdf"
+            blatt.parent.mkdir(parents=True)
+            blatt.write_text("%PDF-1.4 inhalte")
+            versions.registriere_bestand(blatt)
+            cfg = self._cfg(dl, "Altes Fach", pfad=str(eigen))
+
+            self._aufrufen(cfg, "Mathe II")
+
+            neu = eigen / "Mathe II" / "Folien" / "Blatt.pdf"
+            self.assertTrue(neu.exists())
+            self.assertIsNotNone(versions.holen().hole(str(neu)))
+            self.assertEqual(
+                [k for k in versions.holen().schluessel() if "Altes Fach" in k], [])
+
+    def test_eigener_pfad_der_schon_fachordner_ist_bleibt(self):
+        """Altbestand: `pfad` zeigt selbst auf den Fachordner (erkennbar an
+        Folien/ und Uebungen/). Dessen Name gehört dem Nutzer und bleibt."""
+        with tempfile.TemporaryDirectory() as d:
+            dl = Path(d)
+            ordner = dl / "Mein Fachordner"
+            (ordner / "Folien").mkdir(parents=True)
+            (ordner / "Uebungen").mkdir()
+            (ordner / "Folien" / "x.pdf").write_text("x")
+            cfg = self._cfg(dl, "Altes Fach", pfad=str(ordner))
+
+            self._aufrufen(cfg, "Mathe II")
+
+            self.assertEqual(cfg["fach"][0]["name"], "Mathe II")
+            self.assertTrue((ordner / "Folien" / "x.pdf").exists())
+            self.assertFalse((ordner / "Mathe II").exists())
 
     def test_unzulaessige_zeichen_wird_abgelehnt(self):
         """Ein '/' im Namen würde den Ordner an anderer Stelle anlegen - das
@@ -539,8 +619,8 @@ class UmbenennenTest(unittest.TestCase):
             self.assertTrue(link.exists(), "der Link muss nach dem Umbenennen gültig sein")
             self.assertIn("Verweis", ausgabe)
 
-    def test_umbenennen_bei_eigenem_zielordner_aendert_den_besitzstand_nicht(self):
-        """Mit gesetztem `pfad` wird nichts verschoben – also auch nichts umgehängt."""
+    def test_umbenennen_ohne_fachordner_unter_pfad_aendert_den_besitzstand_nicht(self):
+        """Liegt unter `pfad` noch kein Fachordner, gibt es nichts zu verschieben."""
         with tempfile.TemporaryDirectory() as d:
             dl = Path(d)
             alt = dl / "Altes Fach"

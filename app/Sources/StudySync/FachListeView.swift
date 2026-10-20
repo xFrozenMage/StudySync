@@ -71,8 +71,10 @@ struct FachListeView: View {
         } message: {
             // Der Name ist auch der Ordnername – deshalb wird der Ordner
             // mitverschoben, damit die bisherigen Dateien nicht zurückbleiben.
+            // Bei eigenem `pfad` bleibt nur die gewählte Wurzel stehen; der
+            // Fachordner darin (<pfad>/<Name>) wandert wie sonst mit.
             if umbenennenZiel?.pfad != nil {
-                Text("Dein eigener Zielordner bleibt unverändert.")
+                Text("Dein eigener Zielordner bleibt als Wurzel unverändert; der Fachordner darin wird mit umbenannt, damit die vorhandenen Dateien nicht zurückbleiben.")
             } else {
                 Text("Der Download-Ordner wird mitbenannt, damit die vorhandenen Dateien nicht zurückbleiben.")
             }

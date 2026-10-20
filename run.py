@@ -2891,41 +2891,46 @@ def _umbenenne_fach(cfgmod, cfg, args):
         print(f"[ok] '{alter_name}' ist bereits so benannt.")
         return
 
-    # Nur mitnehmen, was wirklich im Standardordner lag. Ein selbst gewählter
-    # Zielordner (fach['pfad']) gehört dem Nutzer und bleibt, wo er ist.
+    # Der Name ist zugleich Ordnername – das gilt auch bei gesetztem
+    # `fach['pfad']`. Der ist der **übergeordnete** Ordner, der Fachordner
+    # heißt weiterhin `<pfad>/<Name>` (siehe `course_dir`). Wurde er beim
+    # Umbenennen nicht mitgezogen, rechnete die App danach mit
+    # `<pfad>/<neuer Name>` und zeigte im Dateien-Tab einen leeren Ordner,
+    # obwohl die Dateien unter `<pfad>/<alter Name>` lagen.
+    #
+    # Einzige Ausnahme bleibt der Altbestand, in dem `pfad` selbst schon ein
+    # Fachordner ist: den erkennt `course_dir` an Folien/+Uebungen/, und dann
+    # gehören Ordnername und -ort dem Nutzer.
+    ziel_root = Path(os.path.expanduser(cfg.get("download_dir", str(HERE / "downloads"))))
+    alt_dir = org.course_dir(ziel_root, f)
+    neu_dir = org.course_dir(ziel_root, {**f, "name": neuer_name})
+
     ordner_verschoben = None
     mitgezogen = 0
     links_umgehaengt = 0
-    if not f.get("pfad"):
-        ziel_root = Path(os.path.expanduser(cfg.get("download_dir", str(HERE / "downloads"))))
-        alt_dir = ziel_root / sanitize(alter_name)
-        neu_dir = ziel_root / neuer_name
-        if alt_dir.is_dir() and alt_dir != neu_dir:
-            if neu_dir.exists():
-                print(f"[!] Der Ordner „{neu_dir.name}“ existiert schon - "
-                      f"der alte Ordner „{alt_dir.name}“ bleibt deshalb, wo er "
-                      f"ist, und wird nicht verschoben.")
-            else:
-                try:
-                    alt_dir.rename(neu_dir)
-                    ordner_verschoben = (alt_dir.name, neu_dir.name)
-                except OSError as e:
-                    print(f"[!] Ordner konnte nicht verschoben werden ({e}) - "
-                          f"der Name wird geändert, der Ordner bleibt unter "
-                          f"„{alt_dir.name}“.")
-                else:
-                    # Beides Erst-Nach-dem-Rename: der Ordner ist jetzt am neuen
-                    # Ort, aber zwei Dinge zeigen noch auf den alten.
-                    #
-                    # Der Übersichtsordner der Altklausuren besteht aus
-                    # Symlinks mit absolutem Ziel – die wären jetzt tote Links.
-                    links_umgehaengt = org.haenge_symlinks_um(neu_dir, alt_dir)
-                    # Der Besitzstand hängt an absoluten Pfaden. Ohne dieses
-                    # Umschreiben fielen die Dateien am neuen Ort auf Nutzerdatei
-                    # zurück: kein Ersetzen mehr, und beim Entfernen des Faches
-                    # blieben sie als „nicht zuordenbar" stehen, statt mit wegzu-
-                    # gehen. `fach pfad` macht es seit dem Manifest genauso.
-                    mitgezogen = versions.besitz_verschieben(alt_dir, neu_dir)
+    if alt_dir != neu_dir:
+        # `verschiebe_fach_ordner` nimmt Besitzstand und die absoluten
+        # Altklausur-Symlinks mit. Ohne das gälten die Dateien am neuen Ort
+        # als Nutzerdateien (kein Ersetzen beim Sync, kein Löschen beim
+        # Entfernen des Faches) und die Übersichts-Links wären tot.
+        status, meldung, umzug = org.verschiebe_fach_ordner(alt_dir, neu_dir)
+        if status == "verschoben":
+            ordner_verschoben = (alt_dir.name, neu_dir.name)
+            mitgezogen = umzug.besitz_verschoben
+            links_umgehaengt = umzug.links_umgehaengt
+        elif status == "belegt":
+            print(f"[!] Der Ordner „{neu_dir.name}“ existiert schon - "
+                  f"der alte Ordner „{alt_dir.name}“ bleibt deshalb, wo er "
+                  f"ist, und wird nicht verschoben.")
+            print(f"[!] {meldung}")
+        elif status == "fehler":
+            # Nicht umbenennen, wenn der Ordner nicht mitkam: sonst zeigte
+            # die App wieder auf einen anderen (leeren) Pfad als der, in dem
+            # die Dateien liegen.
+            print(f"[!] Ordner konnte nicht verschoben werden ({meldung})")
+            print(f"[!] '{alter_name}' behält seinen Namen, damit die Dateien "
+                  f"unter „{alt_dir.name}“ erreichbar bleiben.")
+            return
 
     f["name"] = neuer_name
     # 'ziel'-Pfade enthalten den alten Namen; ohne sie landeten Unterordner

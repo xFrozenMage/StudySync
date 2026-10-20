@@ -615,6 +615,16 @@
   "status": "DONE",
   "modified_tests": []
  },
+ "[124]": {
+  "title": "Umbenennen lässt bei eigenem Zielordner den Fachordner zurück – der Dateien-Tab bleibt leer",
+  "status": "DONE",
+  "modified_tests": [
+   {
+    "datei": "tests/test_run_helpers.py",
+    "aenderung": "Neue Regressionstests für Umbenennen mit gesetztem `pfad`: Ordner wandert mit, Besitzstand zieht mit, Altbestand (pfad = Fachordner) bleibt, Fehler beim Verschieben stoppt das Umbenennen. Zwei bestehende Tests präzisiert."
+   }
+  ]
+ },
  "modified_tests": [
   {
    "bug": "[69]",
