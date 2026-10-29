@@ -26,6 +26,25 @@ PDF_SUFFIX = ".pdf"
 
 _HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\']', re.IGNORECASE)
 
+# Auskommentierte Zeilen sind keine Links. Ein Regex über den Roh-HTML-Text
+# sieht sie aber trotzdem – auf Vorlesungsseiten ist das der Normalfall:
+# Blätter, die noch nicht existieren, werden als `<!-- <a href="Blatt3.pdf"> -->`
+# vorbereitet. Ohne dieses Entfernen meldet der Sync sie als 404-Fehler.
+# Ein nicht geschlossener Kommentar läuft laut HTML-Spezifikation bis zum Ende.
+_KOMMENTAR_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+
+# Nur Leerzeichen und Steuerzeichen: Sie sind in einem href ungültig und
+# lassen `urllib.request` mit `InvalidURL: URL can't contain control
+# characters` scheitern, bevor überhaupt ein Request rausgeht. Alles andere
+# bleibt unangetastet, damit bereits kodierte URLs (`%20`) nicht doppelt
+# kodiert werden.
+_UNGUELTIG_RE = re.compile(r"[\x00-\x20\x7f]")
+
+
+def _kodiere_url(url: str) -> str:
+    """Kodiert Leerzeichen/Steuerzeichen, lässt den Rest der URL unverändert."""
+    return _UNGUELTIG_RE.sub(lambda m: urllib.parse.quote(m.group(0)), url)
+
 QUELLE = {
     "quelle": "html",
     "label": "Website",
@@ -62,9 +81,10 @@ def _page_html(link: str, timeout: float = 60.0) -> str:
 def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
     """Alle Download-Links im HTML als (ordner, dateiname, url), dedupliziert und sortiert."""
     gefunden: dict[str, tuple[str, str, str]] = {}
+    html = _KOMMENTAR_RE.sub("", html)
     for m in _HREF_RE.finditer(html):
         href = m.group(1).strip()
-        target = urllib.parse.urljoin(base, href)
+        target = _kodiere_url(urllib.parse.urljoin(base, href))
         t = urllib.parse.urlparse(target)
         if t.scheme not in ("http", "https"):
             continue

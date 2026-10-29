@@ -69,6 +69,42 @@ class HtmlpageTest(unittest.TestCase):
         self.assertIsNone(htmlpage._direct_pdf_entry("https://x.y/kursseite"))
         self.assertIsNone(htmlpage._direct_pdf_entry("relative/pfad.pdf"))
 
+    def test_parse_ignoriert_html_kommentare(self):
+        # Vorlesungsseiten legen kommende Blätter als auskommentierte Zeilen an
+        # (z.B. home.mathematik.uni-freiburg.de/klemm/WS26/Logik.html). Diese
+        # Links existieren noch nicht und dürfen keine 404-Fehler erzeugen.
+        html = """
+        <html><body>
+          <a href="Blatt0.pdf">Blatt 0</a>
+          <!-- <a href="Blatt2.pdf">Blatt 2</a>
+               <a href="Blatt3.pdf">Blatt 3</a> -->
+          <a href="Skript.pdf">Skript</a>
+          <!-- <a href="Blatt 1.pdf">Blatt 1</a> -->
+        </body></html>
+        """
+        result = htmlpage.parse_pdf_links(html, "https://ex.org/kurs/")
+        self.assertEqual({n for _, n, _ in result}, {"Blatt0.pdf", "Skript.pdf"})
+
+    def test_parse_nicht_geschlossener_kommentar(self):
+        html = '<a href="ok.pdf">ok</a><!-- <a href="weg.pdf">weg</a>'
+        result = htmlpage.parse_pdf_links(html, "https://ex.org/kurs/")
+        self.assertEqual([n for _, n, _ in result], ["ok.pdf"])
+
+    def test_parse_kodiert_leerzeichen(self):
+        # "Blatt 1.pdf" ist als href ungültig und ließ urllib mit InvalidURL
+        # scheitern, bevor ein Request rausging.
+        html = '<a href="Blatt 1.pdf">Blatt 1</a>'
+        result = htmlpage.parse_pdf_links(html, "https://ex.org/kurs/")
+        self.assertEqual(
+            result,
+            [("kurs", "Blatt 1.pdf", "https://ex.org/kurs/Blatt%201.pdf")],
+        )
+
+    def test_parse_kodiert_nicht_doppelt(self):
+        html = '<a href="Blatt%201.pdf">Blatt 1</a>'
+        result = htmlpage.parse_pdf_links(html, "https://ex.org/kurs/")
+        self.assertEqual(result[0][2], "https://ex.org/kurs/Blatt%201.pdf")
+
 
 class TlsFetchRetryTest(unittest.TestCase):
     """tls.fetch wiederholt transiente Fehler (503/Timeout) mit Backoff."""
