@@ -53,6 +53,13 @@ def _abstand_aus_umgebung() -> float:
 DEFAULT_MIN_ABSTAND_S = _abstand_aus_umgebung()
 _JITTER_S = 0.2
 
+#: Höchstens so lange auf die Dateisperre eines Hosts warten (Sekunden).
+#: Sie wird nur für den kurzen Abstand plus den Zeitstempel gehalten, nicht
+#: während der Anfrage. Ein fremder Prozess, der sie länger hält, ist hängen
+#: geblieben (verwaister Sync, eingefrorener LaunchAgent) – dann läuft dieser
+#: Lauf ohne Dateisperre weiter, statt ohne jede Ausgabe zu blockieren.
+_SPERRE_MAX_WARTE_S = 60.0
+
 
 def _host_aus(ziel) -> str:
     """Host aus einer URL oder direkt aus einem Hostnamen; "" wenn keiner.
@@ -88,8 +95,11 @@ class HostLimiter:
         also keinen Sperr-Pfadd, wenn eine App abstürzt.
     ``_letzte[host]``
         Der Zeitpunkt des letzten Durchlaufs; daraus kommt die Restzeit.
-        `time.monotonic` statt `time.time`, damit eine Systemuhr-Korrektur
-        keinen zusätzlichen Ansturm auslöst.
+        Wanduhr (`time.time`), weil derselbe Wert in der Sperrdatei steht und
+        damit einen Neustart überleben muss. `time.monotonic` beginnt bei
+        jedem Boot wieder bei null (und zählt den Ruhezustand nicht mit) –
+        ein gespeicherter Wert aus der vorigen Sitzung läge dann in der
+        Zukunft und ergäbe eine Wartezeit von Tagen.
     """
 
     def __init__(self, min_abstand: float | None = None,
@@ -155,14 +165,30 @@ class HostLimiter:
                 # Host also gemeinsam. Der Zeitstempel liegt dafür in der
                 # Sperrdatei und wird beim Durchlauf aktualisiert, damit
                 # der Nachfolger die Wartezeit des Vorgängers sieht.
-                jetzt = time.monotonic()
+                # Wanduhr statt `time.monotonic`: Der Zeitstempel steht in
+                # einer Datei und überlebt damit einen Neustart. `monotonic`
+                # beginnt bei jedem Boot wieder bei null (und zählt den
+                # Ruhezustand nicht mit), ein Wert aus der vorigen Sitzung
+                # läge also in der Zukunft – `abstand - verstrichen` würde
+                # nicht Sekunden, sondern Tage ergeben. Genau das ließ einen
+                # Sync nach einem Neustart stundenlang in `time.sleep` hängen.
+                jetzt = time.time()
                 letzte = max(self._letzte.get(host, 0.0),
                              self._zeitstempel_aus_datei(sperrdatei))
                 verstrichen = jetzt - letzte
+                if verstrichen < 0:
+                    # Zeitstempel aus einer anderen Zeitbasis (Neustart, Uhr
+                    # zurückgestellt) ist unbrauchbar. Lieber den vollen
+                    # Abstand warten als eine Phantasiezeit.
+                    verstrichen = 0.0
                 warte = max(0.0, abstand - verstrichen) + random.uniform(0.0, _JITTER_S)
+                # Obergrenze: Mehr als ein Abstand (+ Jitter) darf diese
+                # Klasse nie anordnen – ein kaputter Zeitstempel soll den
+                # Sync bremsen, nicht blockieren.
+                warte = min(warte, abstand + _JITTER_S)
                 if warte > 0:
                     time.sleep(warte)
-                self._letzte[host] = time.monotonic()
+                self._letzte[host] = time.time()
                 self._zeitstempel_schreiben(sperrdatei, self._letzte[host])
         return max(0.0, time.monotonic() - gesamt_start)
 
@@ -220,17 +246,35 @@ class HostLimiter:
         # herum würde bei jeder Exception aus dem with-Block ein zweites Mal
         # yielden – und damit "generator didn't stop" statt des eigentlichen
         # Fehlers produzieren.
+        # Begrenzt warten statt unbegrenzt: Ein fremder, hängender Prozess
+        # (verwaister Sync, eingefrorener LaunchAgent) darf diesen Lauf nicht
+        # ohne Ausgabe blockieren. Nach `_SPERRE_MAX_WARTE_S` geht es ohne
+        # Dateisperre weiter – der Prozess-Schutz oben gilt trotzdem, und
+        # langsamer sein ist besser als gar nicht laufen.
+        erworben = False
+        ende = time.monotonic() + _SPERRE_MAX_WARTE_S
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    erworben = True
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= ende:
+                        break
+                    time.sleep(0.05)
+                except Exception:
+                    break
         except Exception:
             pass
         try:
             yield pfad
         finally:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            except Exception:
-                pass
+            if erworben:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except Exception:
+                    pass
             try:
                 os.close(fd)
             except Exception:

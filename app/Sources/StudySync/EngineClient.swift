@@ -79,7 +79,11 @@ struct EngineClient {
              timeout: TimeInterval = 7200) throws -> String {
         let proc = Process()
         proc.executableURL = python
-        proc.arguments = [runPy.path] + arguments
+        // `-u`: ungepufferte Ausgabe. Wird run.py nach dem Timeout beendet
+        // (SIGTERM/SIGKILL), geht der Inhalt des stdio-Puffers sonst verloren –
+        // die Fehlermeldung in der App endete dann nach dem Doppelpunkt, ohne
+        // zu sagen, wie weit der Sync gekommen war.
+        proc.arguments = ["-u", runPy.path] + arguments
         proc.currentDirectoryURL = projectDir
         // Engine-Regler aus den Einstellungen als Umgebungsvariablen übergeben.
         // run.py reicht die Umgebung an seine Kindprozesse (Chromium) weiter.

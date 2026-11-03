@@ -105,3 +105,76 @@ def test_abstand_aus_umgebung(monkeypatch):
     assert hl._abstand_aus_umgebung() == 0.0
     monkeypatch.delenv("STUDYSYNC_LIMITER_ABSTAND_S")
     assert hl._abstand_aus_umgebung() == 0.5
+
+
+def test_zeitstempel_ist_wanduhr(tmp_path):
+    """Die Sperrdatei speichert Wanduhrzeit, nicht `time.monotonic`.
+
+    Nur so ist der Wert nach einem Neustart noch mit der aktuellen Zeit
+    vergleichbar (siehe `test_zeitstempel_aus_anderer_zeitbasis_blockiert_nicht`).
+    """
+    l = hl.HostLimiter(min_abstand=0.01, sperrverzeichnis=tmp_path)
+    l.wartez("https://ilias.example.org/a")
+    wert = float((tmp_path / "ilias.example.org.lock").read_text().strip())
+    assert abs(wert - time.time()) < 5, f"kein Wanduhr-Zeitstempel: {wert}"
+
+
+def test_zeitstempel_aus_anderer_zeitbasis_blockiert_nicht(tmp_path):
+    """Ein Zeitstempel in der Zukunft darf keine tagelange Pause erzeugen.
+
+    Nach einem Neustart beginnt `time.monotonic` wieder bei null. Der in der
+    Sperrdatei gespeicherte Wert der vorigen Sitzung liegt dann in der
+    Zukunft; `abstand - verstrichen` ergab daraus zuvor mehrere Tage
+    Schlaf – der Sync kehrte nie zurück und lief in den App-Timeout.
+    """
+    l = hl.HostLimiter(min_abstand=0.2, sperrverzeichnis=tmp_path)
+    l.wartez("https://ilias.example.org/a")
+    (tmp_path / "ilias.example.org.lock").write_text(
+        f"{time.time() + 4 * 86400}\n", encoding="utf-8")
+
+    l2 = hl.HostLimiter(min_abstand=0.2, sperrverzeichnis=tmp_path)
+    start = time.monotonic()
+    dauer = l2.wartez("https://ilias.example.org/b")
+    assert time.monotonic() - start < 2.0, "Wartezeit nicht auf den Abstand begrenzt"
+    assert dauer < 2.0
+
+
+def test_alte_monotonic_sperrdatei_verursacht_keine_pause(tmp_path):
+    """Bestehende Sperrdateien mit `monotonic`-Werten heilen sich selbst.
+
+    Ein solcher Wert ist gegenüber der Wanduhr winzig; er muss als „längst
+    verstrichen" gelten, nicht als Wartezeit.
+    """
+    (tmp_path / "ilias.example.org.lock").write_text("435274.245\n", encoding="utf-8")
+    l = hl.HostLimiter(min_abstand=0.2, sperrverzeichnis=tmp_path)
+    start = time.monotonic()
+    l.wartez("https://ilias.example.org/a")
+    assert time.monotonic() - start < 1.0
+
+
+def test_haengende_fremdsperre_blockiert_nicht(tmp_path, monkeypatch):
+    """Ein fremder Prozess, der die Dateisperre hält, darf nicht ewig aufhalten.
+
+    Verwaiste Sync-Prozesse können eine Sperre stundenlang halten. Ohne Deckel
+    würde der nächste Lauf ohne Ausgabe und ohne Rückkehr warten – dasselbe
+    Symptom wie der Zeitstempel-Fehler, nur über `flock` statt `sleep`.
+    """
+    monkeypatch.setattr(hl, "_SPERRE_MAX_WARTE_S", 0.2)
+    l = hl.HostLimiter(min_abstand=0.01, sperrverzeichnis=tmp_path)
+    gehalten = threading.Event()
+    freigeben = threading.Event()
+
+    def halter():
+        with l._host_datei_sperre("ilias.example.org"):
+            gehalten.set()
+            freigeben.wait(5)
+
+    t = threading.Thread(target=halter)
+    t.start()
+    assert gehalten.wait(2.0), "die Sperre kam nie zustande"
+    start = time.monotonic()
+    with l._host_datei_sperre("ilias.example.org"):
+        dauer = time.monotonic() - start
+    freigeben.set()
+    t.join()
+    assert dauer < 2.0, f"Dateisperre blockierte {dauer:.2f}s statt abzubrechen"
