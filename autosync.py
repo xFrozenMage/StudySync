@@ -296,20 +296,34 @@ def _erledigt_key(occ: datetime) -> str:
 
 
 def offener_slot(fach: dict, state: dict, now: datetime) -> datetime | None:
-    """Erster Plan-Slot des Faches, der erreicht und noch nicht erledigt ist.
+    """Jüngster Plan-Slot des Faches, wenn er noch nicht erledigt ist.
 
     Der Vergleich läuft auf den Slot-Zeitpunkt (nicht auf "heute"), sodass ein
     am Termintag verschlafener Sync beim nächsten Lauf nachgeholt wird.
+
+    Der State merkt sich nur den zuletzt erledigten Slot. Alles davor gilt als
+    abgedeckt, weil ein späterer Sync den früheren Inhalt mitgeladen hat. Ohne
+    diese Regel würden sich bei mehreren Terminen pro Woche/Tag die Slots nach
+    jedem Erfolg gegenseitig wieder als offen markieren – in der App würde der
+    30-s-Timer dann endlos abwechselnd synchronisieren.
     """
     fid = fach.get("id")
     if fid is None:
         # Ohne id ist nichts markierbar – der Fächer-Eintrag kann nicht
         # verfolgt werden. Kein KeyError, sondern still übersprungen.
         return None
-    for occ in _alle_slots(fach, now):
-        if state.get(str(fid)) != _erledigt_key(occ):
-            return occ
-    return None
+    slots = _alle_slots(fach, now)
+    if not slots:
+        return None
+    neuester = max(slots)
+    erledigt = state.get(str(fid))
+    if not erledigt:
+        return neuester
+    try:
+        erledigt_datum = datetime.fromisoformat(erledigt)
+    except (TypeError, ValueError):
+        return neuester
+    return neuester if neuester > erledigt_datum else None
 
 
 def setze_erledigt(state: dict, fach_id: int, occ: datetime) -> None:

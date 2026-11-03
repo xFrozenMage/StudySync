@@ -782,7 +782,7 @@ struct FachDetailView: View {
             HStack(spacing: 6) {
                 // Das Icon behält seine 14px, damit der Button beim Sync nicht
                 // breiter wird und die Leiste springen lässt.
-                if model.syncRunning {
+                if model.synct(fachId: fach.id) {
                     ProgressView()
                         .controlSize(.small)
                         .tint(.white)
@@ -802,7 +802,9 @@ struct FachDetailView: View {
         }
         .buttonStyle(.plain)
         .disabled(model.syncRunning)
-        .help("Fach synchronisieren und neu sortieren")
+        .help(model.syncRunning && !model.synct(fachId: fach.id)
+              ? "Es läuft bereits ein Sync für ein anderes Fach."
+              : "Fach synchronisieren und neu sortieren")
     }
 
     /// Zulässige Browserseite des Faches (Daphne/Website/ILIAS) – Quelle des
@@ -1151,12 +1153,12 @@ struct FachDetailView: View {
     }
 
     private var statusPunkt: Color {
-        if model.syncRunning { return D.akzent }
+        if model.synct(fachId: fach.id) { return D.akzent }
         return syncZaehler.fehler > 0 ? D.statusRot : D.statusGruen
     }
 
     private var statusText: String {
-        if model.syncRunning { return "Synchronisiert …" }
+        if model.synct(fachId: fach.id) { return "Synchronisiert …" }
         return syncZaehler.fehler > 0 ? "Fehler" : "Bereit"
     }
 
@@ -1635,6 +1637,10 @@ struct FachDetailView: View {
             args += ["--\(tag)", (edit.plan[tag] ?? []).joined(separator: ", ")]
         }
         let zaehlerBeimStart = edit.editZaehler
+        // Vor dem CLI-Aufruf markieren, damit der Timer dazwischen keinen Sync startet.
+        if edit.plan != fach.plan {
+            model.markiereAutoSyncSlotsErledigt(fachId: fach.id, plan: edit.plan)
+        }
         model.runFach(args) {
             if edit.editZaehler == zaehlerBeimStart {
                 edit.ungespeichert = false

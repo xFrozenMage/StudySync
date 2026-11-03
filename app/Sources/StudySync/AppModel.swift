@@ -17,6 +17,10 @@ final class AppModel: ObservableObject {
     /// Satz und führt ihn mit einem Knopf zu den Anmeldungen.
     @Published var einstellungsDialog: EinstellungsDialog?
     @Published var syncRunning = false
+    /// Fach, das gerade synchronisiert wird. `nil` bedeutet „alle Fächer“ oder
+    /// „kein Sync“. Die Oberfläche hängt den Spinner daran, damit beim Wechsel
+    /// auf ein anderes Fach nicht fälschlich „Synchronisiert …“ erscheint.
+    @Published private(set) var syncingFachId: Int?
     @Published var kurseLaeuft = false
     /// Warum der letzte „Kurse aktualisieren"-Lauf gescheitert ist.
     ///
@@ -1325,6 +1329,7 @@ final class AppModel: ObservableObject {
             return
         }
         syncRunning = true
+        syncingFachId = nil
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
@@ -1341,6 +1346,7 @@ final class AppModel: ObservableObject {
                 errorMessage = fehler
             }
             syncRunning = false
+            syncingFachId = nil
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
             NotificationCenter.default.post(name: .abgabenCacheAktualisiert, object: nil)
             completion()
@@ -1359,6 +1365,17 @@ final class AppModel: ObservableObject {
 
     func syncAlle() {
         syncAlle(onLine: { _ in }, completion: {})
+    }
+
+    /// Läuft gerade ein Sync, der dieses Fach einschließt?
+    ///
+    /// „Alle Fächer“ (`syncingFachId == nil`) schließt jedes Fach ein; ein
+    /// Einzel-Sync nur das gestartete. So zeigt die Detailansicht den Spinner
+    /// nur am tatsächlich laufenden Fach.
+    func synct(fachId: Int) -> Bool {
+        guard syncRunning else { return false }
+        guard let laufend = syncingFachId else { return true }
+        return laufend == fachId
     }
 
     func syncFach(id: Int) {
@@ -1413,6 +1430,7 @@ final class AppModel: ObservableObject {
             return
         }
         syncRunning = true
+        syncingFachId = id
         // Der erste Sync eines Faches ermittelt dessen Endungen mit – der
         // Kursbaum wird dabei sowieso durchlaufen. Ohne diese Sperre läge der
         // Knopf „Neu ermitteln" im Regel-Fenster aktiv da, während ILIAS für
@@ -1435,6 +1453,7 @@ final class AppModel: ObservableObject {
                 errorMessage = fehler
             }
             syncRunning = false
+            syncingFachId = nil
             ermittlungLaeuft.remove("\(id)")
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
             NotificationCenter.default.post(name: .abgabenCacheAktualisiert, object: nil)
@@ -1788,12 +1807,12 @@ final class AppModel: ObservableObject {
     /// Plan-Slots des Faches: für jeden Plan-Tag der jüngste erreichte Slot
     /// (≤ jetzt). Ist der heutige Slot noch nicht erreicht, ist es der der
     /// Vorwoche. So bleiben verpasste Termine offen und werden nachgeholt.
-    private func erreichteSlots(_ fach: Fach) -> [Date] {
+    private func erreichteSlots(plan: [String: [String]]) -> [Date] {
         let cal = Calendar.current
         let jetzt = Date()
         let nowIdx = (cal.component(.weekday, from: jetzt) - 1 + 7) % 7
         var treffer: [Date] = []
-        for (tag, zeiten) in fach.plan {
+        for (tag, zeiten) in plan {
             for zeit in zeiten where !zeit.isEmpty {
                 guard let tagIdx = tage.firstIndex(of: tag) else { continue }
                 let parts = zeit.split(separator: ":")
@@ -1813,6 +1832,33 @@ final class AppModel: ObservableObject {
         return treffer
     }
 
+    /// Jüngster bereits erreichter Plan-Slot, wenn er noch nicht erledigt ist.
+    ///
+    /// Der State merkt sich nur den zuletzt erledigten Slot. Alles davor gilt
+    /// als abgedeckt, weil ein späterer Sync den früheren Inhalt mitgeladen hat.
+    /// Ohne diese Regel würden sich bei mehreren Terminen pro Woche/Tag die
+    /// Slots nach jedem Erfolg gegenseitig wieder als offen markieren – der
+    /// 30-s-Timer würde dann endlos abwechselnd synchronisieren.
+    private func offenerSlot(_ fach: Fach) -> Date? {
+        guard let neuester = erreichteSlots(plan: fach.plan).max() else { return nil }
+        guard let roh = autoState[String(fach.id)], let erledigt = Self.slotDatum(roh) else {
+            return neuester
+        }
+        return neuester > erledigt ? neuester : nil
+    }
+
+    /// Nach einer Plan-Änderung gelten die bereits erreichten Slots als erledigt.
+    ///
+    /// Sonst zählt ein neu hinzugekommener Slot, der vor „jetzt“ liegt (ohne
+    /// State-Eintrag also sofort als verpasst), und der 30-s-Timer startet einen
+    /// Sync, obwohl nur der Zeitplan geändert wurde.
+    func markiereAutoSyncSlotsErledigt(fachId: Int, plan: [String: [String]]) {
+        guard let neuester = erreichteSlots(plan: plan).max() else { return }
+        aktualisiereAutoState { state in
+            state[String(fachId)] = erledigtKey(neuester)
+        }
+    }
+
     /// Stabiler Marker für einen Termin-Slot (z. B. "2026-09-08T21:57"). Format
     /// identisch zu autosync.py/_erledigt_key, damit CLI-Aufrufe einer One-Shot-
     /// Variante (run.py autosync run) denselben State mitlesen können.
@@ -1824,6 +1870,15 @@ final class AppModel: ObservableObject {
         f.timeZone = TimeZone.current
         f.dateFormat = "yyyy-MM-dd'T'HH:mm"
         return f.string(from: datum)
+    }
+
+    /// Parst einen Slot-Marker im Format von `erledigtKey`.
+    private static func slotDatum(_ raw: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone.current
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return f.date(from: raw)
     }
 
     // MARK: - Backoff nach fehlgeschlagenem Auto-Sync
@@ -1925,21 +1980,16 @@ final class AppModel: ObservableObject {
             // keinen (fehlschlagenden) Auto-Sync anstoßen. Der Hinweis auf der
             // Übersicht weist den Nutzer auf die fehlende Anmeldung hin.
             if fachBrauchtFehlendeAnmeldung(fach) { return nil }
-            for occ in erreichteSlots(fach) {
-                let id = String(fach.id)
-                // Verpasste Termine verfallen nicht: Der Vergleich läuft auf den
-                // Plan-Slot, nicht auf "heute" – war der Laptop am Termintag zu,
-                // wird der Sync beim nächsten Timer-Durchlauf nachgeholt.
-                if autoState[id] != erledigtKey(occ) {
-                    // Backoff: Nach einem Fehlschlag nicht im Minutentakt erneut
-                    // versuchen (der Plan-Slot bleibt trotzdem offen).
-                    if let bis = leseBackoff(fach.id, jetzt: jetzt, state: autoState).bis, jetzt < bis {
-                        return nil
-                    }
-                    return Kandidat(fach: fach, occ: occ)
-                }
+            // Verpasste Termine verfallen nicht: Der Vergleich läuft auf den
+            // Plan-Slot, nicht auf "heute" – war der Laptop am Termintag zu,
+            // wird der Sync beim nächsten Timer-Durchlauf nachgeholt.
+            guard let occ = offenerSlot(fach) else { return nil }
+            // Backoff: Nach einem Fehlschlag nicht im Minutentakt erneut
+            // versuchen (der Plan-Slot bleibt trotzdem offen).
+            if let bis = leseBackoff(fach.id, jetzt: jetzt, state: autoState).bis, jetzt < bis {
+                return nil
             }
-            return nil
+            return Kandidat(fach: fach, occ: occ)
         }
         guard let kandidat = kandidaten.first else { return }
         // In-Prozess-Sperre: parallele Syncs unmöglich (manuell + automatisch

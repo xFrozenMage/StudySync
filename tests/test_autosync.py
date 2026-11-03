@@ -50,12 +50,40 @@ class OffenerSlotTest(unittest.TestCase):
         state = {"1": _erledigt_key(datetime(2026, 9, 6, 9, 0))}
         self.assertIsNone(offener_slot(plan(sonntag="09:00"), state, now))
 
-    def test_mehrere_tage_nur_offener_slot(self):
-        # Do 2026-09-10: Mi-Slot (09.09.) erledigt, Mo-Slot (07.09.) offen
+    def test_mehrere_tage_neuester_erledigt_ist_ruhe(self):
+        # Do 2026-09-10: Mi-Slot (09.09.) ist der jüngste erreichte und erledigt.
+        # Der ältere Mo-Slot (07.09.) gilt als mit abgedeckt – sonst würde die
+        # App nach jedem Erfolg den anderen Slot erneut syncen (Endlosschleife).
         state = {"1": _erledigt_key(datetime(2026, 9, 9, 8, 0))}
         now = datetime(2026, 9, 10, 9, 0)
+        self.assertIsNone(offener_slot(plan(montag="08:00", mittwoch="08:00"), state, now))
+
+    def test_mehrere_tage_aelterer_erledigt_neuerer_offen(self):
+        # Nur der Mo-Slot ist erledigt → der jüngere Mi-Slot ist offen.
+        state = {"1": _erledigt_key(datetime(2026, 9, 7, 8, 0))}
+        now = datetime(2026, 9, 10, 9, 0)
         occ = offener_slot(plan(montag="08:00", mittwoch="08:00"), state, now)
-        self.assertEqual(occ, datetime(2026, 9, 7, 8, 0))
+        self.assertEqual(occ, datetime(2026, 9, 9, 8, 0))
+
+    def test_mehrere_zeiten_pro_tag_neueste_erledigt_ist_ruhe(self):
+        # Freitag 07:00 + 18:00: Ist der spätere Slot erledigt, ist der frühere
+        # mit abgedeckt. Vorher hätten sich beide endlos abwechselnd gemeldet.
+        state = {"1": _erledigt_key(datetime(2026, 10, 23, 18, 0))}
+        now = datetime(2026, 10, 24, 9, 0)
+        self.assertIsNone(offener_slot(plan(freitag=["07:00", "18:00"]), state, now))
+
+    def test_mehrere_zeiten_pro_tag_neueste_offen(self):
+        state = {"1": _erledigt_key(datetime(2026, 10, 23, 7, 0))}
+        now = datetime(2026, 10, 24, 9, 0)
+        occ = offener_slot(plan(freitag=["07:00", "18:00"]), state, now)
+        self.assertEqual(occ, datetime(2026, 10, 23, 18, 0))
+
+    def test_lange_auszeit_ein_nachhol_sync(self):
+        # Drei Wochen aus: nur der jüngste Slot ist offen, nicht jeder verpasste.
+        state = {"1": _erledigt_key(datetime(2026, 9, 18, 7, 0))}
+        now = datetime(2026, 10, 9, 9, 0)
+        occ = offener_slot(plan(freitag="07:00"), state, now)
+        self.assertEqual(occ, datetime(2026, 10, 9, 7, 0))
 
     def test_setze_erledigt_wieder_zerstoert(self):
         now = datetime(2026, 9, 7, 9, 0)
@@ -66,16 +94,17 @@ class OffenerSlotTest(unittest.TestCase):
         self.assertIsNone(offener_slot(plan(sonntag="09:00"), state, now))
 
     def test_mehrere_zeiten_pro_tag(self):
-        # Donnerstag 09:00: beide Freitags-Slots der Vorwoche (04.09.) offen.
+        # Donnerstag 09:00: beide Freitags-Slots der Vorwoche (04.09.) erreicht.
         now = datetime(2026, 9, 10, 9, 0)  # Donnerstag
         occs = _alle_slots(plan(freitag=["08:00", "18:00"]), now)
         self.assertEqual(
             occs,
             [datetime(2026, 9, 4, 8, 0), datetime(2026, 9, 4, 18, 0)],
         )
-        # Erster offener Slot ohne Erledigungs-Marker
+        # Ohne Erledigungs-Marker ist der jüngste Slot fällig (ein Sync deckt
+        # den älteren mit ab).
         self.assertEqual(offener_slot(plan(freitag=["08:00", "18:00"]), {}, now),
-                         occs[0])
+                         occs[-1])
 
     def test_listen_zeiten_pro_tag(self):
         # Listenformat wie von config.set_plan erzeugt

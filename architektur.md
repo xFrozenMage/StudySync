@@ -625,8 +625,8 @@ AppModel.init
         └─ jeder Tick → pruefeAutomatik()
              ├─ Wächter: AppEinstellungen.autoSyncAktiv && !syncRunning && !autoLaeuft
              ├─ leseAutoState()   ← .autosync_ausgefuehrt.json
-             ├─ je Fach: erreichteSlots(fach)
-             │    └─ offener Slot?  autoState["<id>"] != "yyyy-MM-ddTHH:mm"
+             ├─ je Fach: offenerSlot(fach)
+             │    └─ jüngster erreichter Slot > autoState["<id>"] ?
              │         └─ Backoff bis?  → Fach überspringen (Slot bleibt offen)
              ├─ kandidaten.first  → nur EIN Fach pro Durchlauf
              └─ Task: netzErreichbarFuer?(NWConnection :443, 5 s)
@@ -641,6 +641,13 @@ AppModel.init
 verstrichenen** Slot; ist der heutige Termin noch nicht erreicht, wird der der
 Vorwoche genommen. Ein am Termintag verschlafener Sync bleibt damit offen und
 wird beim nächsten 30-s-Tick nachgeholt.
+
+Verglichen wird der **jüngste** erreichte Slot mit dem zuletzt erledigten
+(`AppModel.offenerSlot`, `autosync.offener_slot`). Alles davor gilt als
+abgedeckt, weil ein späterer Sync den früheren Inhalt mitgeladen hat. Ohne diese
+Regel würden sich bei mehreren Terminen pro Woche/Tag die Slots nach jedem
+Erfolg gegenseitig wieder als offen markieren – die App würde endlos
+abwechselnd synchronisieren.
 
 **Geteilter Zustand.** `.autosync_ausgefuehrt.json` im Projektordner wird von
 beiden Seiten gelesen und geschrieben, mit identischem Format:

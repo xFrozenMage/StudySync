@@ -741,11 +741,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private func aktualisiereUpdateMenue() {
         guard let updateMenuItem else { return }
         let appUpdate = AppUpdate.shared
+        if appUpdate.keinGitRepo {
+            updateMenuItem.isHidden = false
+            updateMenuItem.isEnabled = false
+            updateMenuItem.attributedTitle = NSAttributedString(
+                string: "Auto-Update nicht möglich: kein Git-Repo (setup-git.sh ausführen)",
+                attributes: [.foregroundColor: NSColor.systemOrange]
+            )
+            return
+        }
         guard appUpdate.verfuegbar, let meldung = appUpdate.meldung, !meldung.isEmpty else {
             updateMenuItem.isHidden = true
             return
         }
         updateMenuItem.isHidden = false
+        updateMenuItem.isEnabled = true
         let commits = appUpdate.anzahlNeueCommits
         let text = "Update verfügbar: „\(meldung)“ (\(commits) \(commits == 1 ? "Commit" : "Commits"))"
         let attr = NSMutableAttributedString(string: text)

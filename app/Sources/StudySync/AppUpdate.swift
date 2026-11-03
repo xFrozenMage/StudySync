@@ -17,6 +17,8 @@ final class AppUpdate {
     private(set) var anzahlNeueCommits = 0
     /// Betreff der letzten Commit-Meldung („git message“) auf origin/main.
     private(set) var meldung: String?
+    /// true, wenn der Projektordner kein .git hat (z. B. ZIP-Download von GitHub).
+    private(set) var keinGitRepo = false
 
     private var letztePruefung: Date?
     private let mindestAbstand: TimeInterval = 5 * 60
@@ -41,7 +43,14 @@ final class AppUpdate {
     /// bisherige Zustand bewusst NICHT angetastet – sonst verschwände ein
     /// erkanntes Update einfach, nur weil gerade kein Netz da ist.
     private func verarbeitet(info: GitUpdateInfo) {
-        guard info.ok else { return }
+        guard info.ok else {
+            if info.keinGitRepo {
+                keinGitRepo = true
+                NotificationCenter.default.post(name: .updateStatusGeaendert, object: nil)
+            }
+            return
+        }
+        keinGitRepo = false
         anzahlNeueCommits = info.anzahl
         meldung = info.meldung
         verfuegbar = info.anzahl > 0 && !(info.meldung ?? "").isEmpty
@@ -237,9 +246,15 @@ struct GitUpdateInfo {
     var ok = false
     var anzahl = 0
     var meldung: String?
+    /// true, wenn im Projektordner kein .git-Verzeichnis liegt.
+    var keinGitRepo = false
 
     static func pruefe(repo: String) -> GitUpdateInfo {
         var info = GitUpdateInfo()
+        guard FileManager.default.fileExists(atPath: repo + "/.git") else {
+            info.keinGitRepo = true
+            return info
+        }
         // Ohne erfolgreichen fetch nichts vergleichen (offline → ok=false).
         guard git(repo, "fetch", "--quiet", "origin") != nil else { return info }
         guard let lokal = git(repo, "rev-parse", "HEAD"),
