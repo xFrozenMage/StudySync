@@ -24,6 +24,9 @@ logs/
 .datei_hashes.json
 .datei_hashes.json.lock
 
+# Erstes Hinzufügen der Timeline-Dateien
+.timeline_erstellt.json
+
 # Ermittelte Dateiendungen je Quellen-Bindung
 .endungen_cache.json
 
@@ -45,3 +48,10 @@ AppIcon.icns
 .build/
 *.o
 build.log
+
+# Verifizierte ILIAS-Ordnerlisten für die schnelle Navigation
+.navigation_cache/
+
+# Lokale Sperrdateien für Sync-Status und HTTP-Metadaten
+.autosync_ausgefuehrt.json.lock
+.http_meta.json.lock

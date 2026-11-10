@@ -154,3 +154,8 @@ def pytest_configure(config):
         "markers",
         "touch_real_state: Test darf .datei_hashes.json und .endungen_cache.json wirklich schreiben (nur für Handläufe)",
     )
+
+
+@pytest.fixture(autouse=True)
+def echter_navigation_cache_nicht_beschmutzen(monkeypatch, tmp_path):
+    monkeypatch.setenv("STUDYSYNC_NAVIGATION_CACHE_DIR", str(tmp_path / "navigation"))

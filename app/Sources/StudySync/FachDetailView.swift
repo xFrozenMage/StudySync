@@ -385,6 +385,7 @@ struct FachDetailView: View {
                                    "freitag", "samstag", "sonntag"]
 
     @StateObject private var edit = FachEditiertState()
+    @EnvironmentObject private var faecherStore: KartenFaecherStore
     @State private var ausgewaehlterTab: FachTab = .uebersicht
     @State private var syncEintraege: [SyncEintrag] = []
     /// Räumt den Sync-Verlauf nach dem Abschluss von selbst ab (siehe
@@ -957,6 +958,9 @@ struct FachDetailView: View {
         let anzahlOffen = tab == .abgaben ? offeneAbgaben.count : 0
         return Button {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                if ausgewaehlterTab != tab, faecherStore.istOffen {
+                    faecherStore.schliesse()
+                }
                 ausgewaehlterTab = tab
             }
         } label: {

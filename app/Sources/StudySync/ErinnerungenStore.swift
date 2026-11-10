@@ -50,18 +50,26 @@ final class ErinnerungenStore {
             .sorted { $0.titel.localizedCaseInsensitiveCompare($1.titel) == .orderedAscending }
     }
 
-    func bestaetige(termin: Abgabetermin, fachName: String, hinweisDatum: String) {
+    /// `aktiviereApp`: Beim Klick auf eine Benachrichtigung muss die App nach
+    /// vorn, damit der Berechtigungsdialog sichtbar wird. Beim automatischen
+    /// Anlegen nach einem Sync darf sie das NICHT – der Scan läuft im
+    /// Hintergrund und würde den Nutzer sonst aus seiner Arbeit holen.
+    /// `fertig` meldet, ob die Erinnerung wirklich gespeichert wurde (für die
+    /// Rückmeldung im automatischen Modus).
+    func bestaetige(termin: Abgabetermin, fachName: String, hinweisDatum: String,
+                    aktiviereApp: Bool = true, fertig: ((Bool) -> Void)? = nil) {
         let status = EKEventStore.authorizationStatus(for: .reminder)
         Benachrichtigung.logg("Erinnerung anlegen: authStatus=\(status.rawValue) termin=\(termin.titel)")
         // App in den Vordergrund bringen, damit der Berechtigungsdialog erscheint
         // (App läuft bei einer Notification-Aktion sonst im Hintergrund).
-        NSApp.activate(ignoringOtherApps: true)
+        if aktiviereApp { NSApp.activate(ignoringOtherApps: true) }
         store.requestFullAccessToReminders { [weak self] granted, err in
             DispatchQueue.main.async {
                 guard let self else { return }
                 Benachrichtigung.logg("erinnerungen-Zugriff granted=\(granted) err=\(err?.localizedDescription ?? "nil")")
                 guard granted else {
                     Benachrichtigung.logg("Erinnerungen-Zugriff verweigert")
+                    fertig?(false)
                     return
                 }
                 let er = EKReminder(eventStore: self.store)
@@ -89,8 +97,10 @@ final class ErinnerungenStore {
                 do {
                     try self.store.save(er, commit: true)
                     Benachrichtigung.logg("Erinnerung gespeichert: „\(er.title)“, Kalender „\(er.calendar?.title ?? "?")“")
+                    fertig?(true)
                 } catch {
                     Benachrichtigung.logg("Erinnerung konnte nicht gespeichert werden: \(error)")
+                    fertig?(false)
                 }
             }
         }

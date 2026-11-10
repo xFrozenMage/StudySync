@@ -48,6 +48,7 @@ Aufgaben sein, keine Bestandsaufnahme.
 | Dialog **„Fach hinzufügen“** | §9.4 | `FachHinzufuegenView.swift`, Zustand in `AppModel.addFach`. |
 | **Termin-Erkennung** (Abgabedatum aus PDF) | §8 | `TerminExtraktor.swift`, optional `KiTerminExtraktor.swift`. Reine Swift-Logik, kein Python. |
 | **Sync-Verhalten** (was geladen wird) | §1.3, §7 | `run.py: cmd_sync` → `iliascore/quellen/`. |
+| **ILIAS-Navigation beschleunigen** | `iliascore/navigationcache.py`, `run.py: _sammle_eintraege`. Endgültige Ordner-URL nach ILIAS-Weiterleitung merken. Pro Ordner frisch per HTTP prüfen; bei identischer, zuvor gegen das Browser-DOM verifizierter Liste Seitenaufbau sparen. Änderungen, leere/dynamische Listen und Fehler fallen auf Browsernavigation zurück. Nach 30 Tagen neu verifizieren (auch wöchentliche Syncs profitieren). Cache atomar pro URL in `.navigation_cache/`, überschreibbar mit `STUDYSYNC_NAVIGATION_CACHE_DIR`; keine Cookies/Passwörter. Server-Drosselung/Retry-After gilt auch für den Schnellweg. |
 | **Ordnerstruktur / Ablage** ändern | §3.2, §13 | `iliascore/organize.py` – **Achtung `ist_fachordner`**, siehe §4.1. |
 | **Klassifizierung** (Folie/Übung/Sonstiges) | §3.1 | `iliascore/classify.py`, `weekdetect.py`. Reihenfolge: Ausschluss schlägt immer. |
 | **Auto-Sync** (Zeitplan, Backoff, Login-Item) | §7 | `AppModel.swift` (`startAutoTimer`, `pruefeAutomatik`). `autosync.py` ist die CLI-Variante. |
@@ -620,19 +621,26 @@ alten Versionen.
 
 ```
 AppModel.init
-   └─ startAutoTimer()
-        Timer(timeInterval: 30, repeats: true) → RunLoop.main, Mode .common
-        └─ jeder Tick → pruefeAutomatik()
-             ├─ Wächter: AppEinstellungen.autoSyncAktiv && !syncRunning && !autoLaeuft
-             ├─ leseAutoState()   ← .autosync_ausgefuehrt.json
-             ├─ je Fach: offenerSlot(fach)
-             │    └─ jüngster erreichter Slot > autoState["<id>"] ?
-             │         └─ Backoff bis?  → Fach überspringen (Slot bleibt offen)
-             ├─ kandidaten.first  → nur EIN Fach pro Durchlauf
-             └─ Task: netzErreichbarFuer?(NWConnection :443, 5 s)
-                  └─ syncFach(id:) → EngineClient "sync --faechtner --fach-id N"
-                       ├─ Erfolg: Slot markieren, Backoff löschen, pruefeAutomatik()
-                       └─ Fehler: Backoff fortschreiben, Slot offen lassen
+   ├─ startAutoTimer()
+   │    Timer(timeInterval: 30, repeats: true) → RunLoop.main, Mode .common
+   │    └─ jeder Tick → pruefeAutomatik()
+   │         ├─ Wächter: AppEinstellungen.autoSyncAktiv && !syncRunning && !autoLaeuft
+   │         ├─ leseAutoState()   ← .autosync_ausgefuehrt.json
+   │         ├─ je Fach: offenerSlot(fach)
+   │         │    └─ jüngster erreichter Slot > autoState["<id>"] ?
+   │         │         └─ Backoff bis?  → Fach überspringen (Slot bleibt offen)
+   │         ├─ kandidaten der Reihe nach → erster erreichbarer Host
+   │         │    (nur EIN Fach pro Durchlauf; toter Host blockiert nicht)
+   │         └─ Task: netzErreichbarFuer?(NWPathMonitor, sonst NWConnection :443, 5 s)
+   │              ├─ nicht erreichbar → überspringen, KEIN Backoff
+   │              └─ syncFach(id:) → EngineClient "sync --faechtner --fach-id N"
+   │                   ├─ Erfolg: Slot markieren, Backoff löschen, pruefeAutomatik()
+   │                   └─ Fehler: Backoff fortschreiben, Slot offen lassen
+   │                        (außer die App beendet sich gerade → kein Backoff)
+   ├─ starteNetzMonitor()
+   │    NWPathMonitor: Übergang „kein Netz → Netz" → pruefeAutomatik()
+   └─ NSWorkspace.didWakeNotification (AppDelegate)
+        → pruefeAutomatikNachAufwachen()
 ```
 
 **Slot statt „heute".** Beide Implementierungen vergleichen auf den
@@ -666,7 +674,17 @@ beiden Seiten gelesen und geschrieben, mit identischem Format:
 wird **ausschließlich bei Erfolg** markiert, sonst wird der Slot beim nächsten
 Lauf erneut versucht.
 
-**Netz-Precheck.** Swift prüft per `NWConnection` auf Port 443 mit 5 s Timeout
+**Kein Backoff ohne Versuch.** Ein nicht erreichbarer Host (Laptop zugeklappt,
+kein Internet) ist kein Fehlschlag: `pruefeAutomatik` überspringt das Fach,
+ohne den Zähler hochzuzählen (`autosync.py` ebenso). Sonst wartete die App nach
+der Rückkehr des Netzes bis zu einer Stunde. Ebenso zählt ein Abbruch durch das
+Beenden der App nicht als Fehlschlag (`AppModel.markiereAppBeendet`). Nach dem
+Aufwachen (`NSWorkspace.didWakeNotification`) und beim Übergang „kein Netz →
+Netz" (`NWPathMonitor`) wird sofort geprüft, statt bis zum nächsten 30-s-Tick zu
+warten.
+
+**Netz-Precheck.** Swift prüft per `NWPathMonitor` (billig) und danach per
+`NWConnection` auf Port 443 mit 5 s Timeout
 (`AppModel.hostErreichbar`); der Host kommt aus `fach.link`, wenn die Quelle ein
 Link-Feld hat, sonst ist es der feste ILIAS-Host (`hostFuer`). Python hat
 dieselbe Prüfung als Kopie (`autosync._host_erreichbar`). Der Host-Check ist
@@ -736,7 +754,11 @@ löst die Regex exakt auf; ein KI-Raten darf diese sichere Auflösung nicht
 ```
 Abgabetermin ─► AppModel.stelleNeueVorschlaegeZu(fach:termine:speicher:)
                     └─ speicher.ausstehende(fachId:termine)  filtert nach Quelle
-                    └─ speicher.markiereVorgeschlagen(...)  → genau einmal
+                    ├─ "Erinnerungen automatisch anlegen" (Standard an, Einstellungen)
+                    │      speicher.markiereBestaetigt(...)
+                    │      ErinnerungenStore.bestaetige(aktiviereApp: false)
+                    │      → Benachrichtigung.senden (nur Rückmeldung: angelegt / nicht angelegt)
+                    └─ sonst: speicher.markiereVorgeschlagen(...)  → genau einmal
                     └─ Benachrichtigung.sendeAbgabenVorschlag (Kategorie "ABGABEN")
                          ├─ "Hinzufügen"  → hinzufuegenReminder
                          │      extrahiereUebungen(nurDatei:) erneut →
@@ -757,8 +779,11 @@ Abgabetermin ─► AppModel.stelleNeueVorschlaegeZu(fach:termine:speicher:)
   den MainActor blockiert. Ausnahme: die Reaktion auf eine Benachrichtigung läuft
   in einem `Task` **auf dem MainActor** – dort wird genau ein Blatt neu
   ausgewertet, der Ordner aber nie komplett.
+- Kannt das Blatt nur die Stunde („Abgabe 02.11.2026 um 14 Uhr"), nimmt
+  `uhrzeitNach` 14:00 an. Ohne diesen Zweig blieb `hour` nil und die Erinnerung
+  hieß fälschlich „ganztags“, obwohl eine Frist auf der Uhr steht.
 - Fehlt ein Datum, bleibt der Termin ohne Dashboard-Eintrag, wird aber trotzdem
-  vorgeschlagen.
+  vorgeschlagen (und im automatischen Modus nicht eingetragen).
 - Jede KI-Extraktion landet in `.abgaben_log.txt` – ohne Rotation.
 - Die Aktionen der Benachrichtigung („Hinzufügen"/„Bearbeiten"/„Löschen"/
   „Vorschau") stehen in `Benachrichtigung.registriereKategorien`, die Handler

@@ -100,6 +100,7 @@ struct EinstellungenView: View {
 
     // Benachrichtigungen
     @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
+    @State private var abgabeAutomatischErinnerung = AppEinstellungen.abgabeAutomatischErinnerung
     @State private var abgabeVorwarnzeitTage = AppEinstellungen.abgabeVorwarnzeitTage
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
     @State private var benachrichtigeSyncAbgeschlossen = AppEinstellungen.benachrichtigeSyncAbgeschlossen
@@ -138,6 +139,7 @@ struct EinstellungenView: View {
             .init(titel: "Abgabe-Bestätigung", stichworte: "ilias upload sicherheitsabfrage dialog", reiter: 3, symbol: "checkmark.shield"),
             .init(titel: "Abgabe-Cache", stichworte: "ilias übungsblätter erneuern abfragen", reiter: 3, symbol: "tray.full"),
             .init(titel: "Abgabetermine vorschlagen", stichworte: "fristen erkennung benachrichtigung", reiter: 4, symbol: "bell.badge"),
+            .init(titel: "Erinnerungen automatisch anlegen", stichworte: "erinnerung automatisch bestätigen reminders neu blatt", reiter: 4, symbol: "checklist"),
             .init(titel: "Vorwarnzeit", stichworte: "erinnerung tage vorher frist aufgabe", reiter: 4, symbol: "calendar.badge.clock"),
             .init(titel: "Ton bei Hinweisen", stichworte: "sound systemton benachrichtigung", reiter: 4, symbol: "speaker.wave.2"),
             .init(titel: "Sync abgeschlossen", stichworte: "erfolg meldung notification", reiter: 4, symbol: "checkmark.circle"),
@@ -453,6 +455,10 @@ struct EinstellungenView: View {
                     .einstellungsHilfe("Findet die App in einer neuen PDF ein Abgabedatum, schlägt sie dir per Benachrichtigung vor, den Termin mit einem Klick in deine Aufgabenliste zu übernehmen.", zustand: hilfe)
 
                 if abgabenVorschlaege {
+                    Toggle("Erinnerungen automatisch anlegen", isOn: $abgabeAutomatischErinnerung)
+                        .onChange(of: abgabeAutomatischErinnerung) { _, neu in AppEinstellungen.abgabeAutomatischErinnerung = neu }
+                        .einstellungsHilfe("Legt für jedes neu erkannte Übungsblatt sofort eine Erinnerung in Apples Erinnerungen-App an – ohne dass du in der Benachrichtigung noch „Hinzufügen“ klicken musst. Aus: Du entscheidest selbst über „Hinzufügen“ in der Benachrichtigung.", zustand: hilfe)
+
                     Picker("Vorwarnzeit", selection: $abgabeVorwarnzeitTage) {
                         Text("Am Vortag").tag(1)
                         Text("2 Tage vorher").tag(2)

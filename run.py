@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from iliascore import downloadlimit, filetypes, gueltigkeit, hostlimiter, manifest, tls, versions
+from iliascore import downloadlimit, filetypes, gueltigkeit, hostlimiter, manifest, navigationcache, tls, versions
 from iliascore.config import atomic_write_text, ConfigUnlesbarFehler
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -608,7 +608,10 @@ def _retry_after_sekunden(response) -> float:
     Obergrenze wie in :mod:`iliascore.tls`.
     """
     try:
-        roh = (response.header_value("Retry-After") or "").strip()
+        if hasattr(response, "header_value"):
+            roh = (response.header_value("Retry-After") or "").strip()
+        else:
+            roh = (response.headers.get("retry-after") or "").strip()
     except Exception:
         return 0.0
     if not roh:
@@ -633,7 +636,7 @@ def _retry_after_sekunden(response) -> float:
         return 0.0
 
 
-def goto_with_retry(page, url: str, retries: int = 4) -> bool:
+def goto_with_retry(page, url: str, retries: int = 4, *, antworten: list | None = None) -> bool:
     """Navigiert mit zentraler Drosselung und respektiert 429/503.
 
     ``page.goto`` wirft bei einem HTTP-Fehlerstatus keine Exception – ohne
@@ -664,6 +667,8 @@ def goto_with_retry(page, url: str, retries: int = 4) -> bool:
             warte = _retry_after_sekunden(response)
             time.sleep(warte if warte > 0 else 2 + attempt * 2)
             continue
+        if antworten is not None and response is not None:
+            antworten.append(response)
         return True
     return False
 
@@ -1143,55 +1148,12 @@ def _sammle_eintraege(page, url: str, visited: set, depth: int = 0) -> list[dict
     visited.add(url)
     if depth > 20:
         return None
-    # Die Drosselung sitzt jetzt in `goto_with_retry` selbst – dort gilt sie
-    # auch für die Wiederholungsversuche und für jeden anderen Aufrufer, nicht
-    # nur für die beiden Schleifen, die den Kursbaum ablaufen.
-    if not goto_with_retry(page, url):
+    raw = navigationcache.sammle(page, url, goto_with_retry, wait_for_container_items,
+                                 _retry_after_sekunden)
+    if raw is None:
         print(f"  [fehler] Seite nicht ladbar: {url}")
         return None
-    wait_for_container_items(page)
 
-    # Alle Kopfzeilen in EINEM DOM-Pass einsammeln (viel schneller als viele Locator-Aufrufe)
-    raw = page.eval_on_selector_all(
-        ".il_ContainerItemTitle",
-        """nodes => nodes.map(n => {
-            const a = n.querySelector('a[href*="ilias.php"], a[href*="goto.php"], a[href*="_file_"], a[href*="_fold_"]');
-            // Der echte Dateiname steht in dieser ILIAS-Version weder im Titel
-            // noch im Link: Der Titel ist der Dateiname OHNE Endung
-            // („Vorlesungsfolien-2026-04-20"), der Link ein `cmd=sendfile` ohne
-            // Namen. Er steht im aria-label des Aktions-Knopfes der Zeile.
-            const zeile = n.closest('.il_ContainerListItem') || n.parentElement;
-            let datei = '';
-            const knopf = zeile && zeile.querySelector('button[aria-label*=" für "]');
-            if (knopf) {
-                // Das Label kann maschinelles HTML enthalten – der Seitenkopf
-                // trägt „Aktionen für <span class="hidden-xs">Aktionen</span>“.
-                // Erst die Tags entfernen und die Entitäten lesbar machen, sonst
-                // landet der Markup-Text im Dateinamen.
-                const roh = (knopf.getAttribute('aria-label') || '')
-                    .replace(/<[^>]*>/g, ' ')
-                    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-                    .replace(/&quot;/g, '"').replace(/&amp;/g, '&')
-                    .replace(/&#(\\d+);/g, (_, n) => String.fromCharCode(+n))
-                    .replace(/\\s+/g, ' ').trim();
-                // Der Dateiname steht hinter „für“. Greedy bis zum Ende, nicht
-                // lazy: ein Dateiname darf selbst „für“ enthalten
-                // („Skript für Klausur.pdf“), das gehört zum Namen.
-                const m = roh.match(/\\ für\\s+(.+)$/);
-                if (m) { datei = m[1].trim(); }
-            }
-            // Andere Oberflächen: der Typ steht als erstes `il_ItemProperty`
-            // („pdf“ statt „.pdf“). Nur als Ersatz – er ist geraten, nicht belegt.
-            let typ = '';
-            const prop = zeile && zeile.querySelector('.il_ItemProperties .il_ItemProperty');
-            if (prop) { typ = (prop.textContent || '').trim(); }
-            return {
-                href: a ? a.getAttribute('href') : '',
-                text: (n.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 120),
-                datei: datei, typ: typ
-            };
-        })""",
-    )
     entries = []
     seen = set()
     for r in raw:
@@ -1533,12 +1495,16 @@ def download_course_sorted(page, course: dict, fach: dict, cfg: dict,
     cleanup_part_files(sorter.cdir)
     print(f"\n=== Fach: {course['name']} ===")
     gesehen: set[str] = set()
+    cache_vorher = navigationcache.TREFFER
     download_item_recursive(
         page, course["url"], sorter.cdir, visited=set(), depth=0,
         sorter=sorter, folder_context="",
         fach_regeln=fach.get("dateiregeln") or None,
         endungen_gesehen=gesehen,
     )
+    cache_treffer = navigationcache.TREFFER - cache_vorher
+    if cache_treffer:
+        print(f"[i] Navigation: {cache_treffer} unveränderte Ordner ohne Browser-Seitenaufbau geprüft.")
     # Der Kursbaum ist eben vollständig gelaufen. Was dabei an Endungen
     # aufgetaucht ist, kommt jetzt in den Endungen-Cache – ohne den Kurs ein
     # zweites Mal zu betreten. Genau das ist der Punkt: die Datei-Regeln der

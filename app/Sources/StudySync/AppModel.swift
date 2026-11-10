@@ -51,6 +51,19 @@ final class AppModel: ObservableObject {
     private var autoTimer: Timer?
     private var autoLaeuft = false
     private var autoState: [String: String] = [:]
+    /// Meldet, sobald macOS wieder eine Netzwerkverbindung hat. Ohne ihn würde
+    /// nach einem WLAN-Abbruch erst der 30-s-Timer greifen – der Nutzer wartet
+    /// also bis zu eine halbe Minute, obwohl der Sync längst möglich wäre.
+    private let netzMonitor = NWPathMonitor()
+    private let netzQueue = DispatchQueue(label: "de.studysync.netz")
+    /// Letzter vom Monitor gemeldeter Zustand (true = Verbindung vorhanden).
+    /// Startwert `true`: Beim Programmstart wird einmal normal geprüft.
+    private var netzPfadErreichbar = true
+    /// Wird beim Beenden gesetzt: Ein dann abgebrochener Sync ist kein
+    /// Fehlschlag und darf keinen Backoff hinterlassen.
+    private var beendeGerade = false
+    /// Damit „kein Internet" den Log nicht alle 30 s flutet.
+    private var netzWarnungZuletzt: Date?
     /// Serialisiert alle runFach-Python-Prozesse: Jeder Aufruf lädt und
     /// schreibt die komplette config.json – parallele Prozesse würden sich
     /// sonst gegenseitig überschreiben (Lost Update, z.B. Plan vs. Regeln).
@@ -119,6 +132,7 @@ final class AppModel: ObservableObject {
         AppEinstellungen.stellSicherLoginItem()
         leseAutoState()
         startAutoTimer()
+        starteNetzMonitor()
         aktualisiereAutoInfo()
         Benachrichtigung.actionHandler = { [weak self] response in
             Task { @MainActor in
@@ -185,10 +199,47 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Anzeigetext der Abgabefrist für Erinnerungs-Titel – einheitlich für den
+    /// automatischen und den bestätigten Weg: „02.11.2026, 14:00 Uhr“ bzw.
+    /// „02.11.2026, ganztags“ (wenn das Blatt keine Uhrzeit nennt).
+    nonisolated static func abgabeZeitText(_ termin: Abgabetermin) -> String {
+        "\(termin.datumKurz), \(termin.zeitKurz.isEmpty ? "ganztags" : termin.zeitKurz + " Uhr")"
+    }
+
     /// Benachrichtigt für jede noch nicht erledigte Abgabe genau einmal.
     /// (wird vom Start-Scan und nach jedem Sync aufgerufen)
+    ///
+    /// Mit „Erinnerungen automatisch anlegen“ (Standard) wird der Termin direkt
+    /// in Apples Erinnerungen-App eingetragen – ohne Bestätigung über die
+    /// Benachrichtigung. Die Benachrichtigung meldet dann nur noch das Ergebnis.
     nonisolated static func stelleNeueVorschlaegeZu(fach: Fach, termine: [Abgabetermin], speicher: AbgabenSpeicher) {
+        let automatisch = AppEinstellungen.abgabenVorschlaege && AppEinstellungen.abgabeAutomatischErinnerung
         for termin in speicher.ausstehende(fachId: fach.id, termine: termine) {
+            // Ohne Datum gibt es nichts einzutragen – dann bleibt es beim Vorschlag.
+            if automatisch, termin.datum != nil {
+                speicher.markiereBestaetigt(fachId: fach.id, quelle: termin.quelle)
+                let fachName = fach.name
+                let hinweis = abgabeZeitText(termin)
+                let titel = termin.titel
+                Task { @MainActor in
+                    ErinnerungenStore.shared.bestaetige(
+                        termin: termin,
+                        fachName: fachName,
+                        hinweisDatum: hinweis,
+                        aktiviereApp: false
+                    ) { gespeichert in
+                        Benachrichtigung.senden(
+                            titel: gespeichert
+                                ? "Erinnerung angelegt: \(fachName)"
+                                : "Erinnerung nicht angelegt: \(fachName)",
+                            body: gespeichert
+                                ? titel
+                                : "\(titel)\nKein Zugriff auf Apple Erinnerungen – bitte in den Systemeinstellungen unter Datenschutz & Sicherheit → Erinnerungen erlauben."
+                        )
+                    }
+                }
+                continue
+            }
             guard speicher.markiereVorgeschlagen(fachId: fach.id, quelle: termin.quelle) else { continue }
             Benachrichtigung.sendeAbgabenVorschlag(fach: fach, termin: termin)
         }
@@ -1661,6 +1712,38 @@ final class AppModel: ObservableObject {
         autoTimer = t
     }
 
+    /// Sofort prüfen, wenn das Netz zurückkommt – statt bis zum nächsten
+    /// 30-s-Tick zu warten.
+    private func starteNetzMonitor() {
+        netzMonitor.pathUpdateHandler = { [weak self] pfad in
+            let erreichbar = pfad.status == .satisfied
+            Task { @MainActor in
+                guard let self else { return }
+                let vorher = self.netzPfadErreichbar
+                self.netzPfadErreichbar = erreichbar
+                // Nur der Übergang „kein Netz → Netz“ löst aus. Ein Wechsel
+                // zwischen WLAN und LAN ist kein neuer Anlass.
+                if erreichbar && !vorher {
+                    self.pruefeAutomatik()
+                }
+            }
+        }
+        netzMonitor.start(queue: netzQueue)
+    }
+
+    /// Nach dem Aufwachen sofort prüfen, statt bis zu 30 s auf den Timer zu
+    /// warten. Ein im Schlaf unterbrochener Sync holt den offenen Slot damit
+    /// direkt nach.
+    func pruefeAutomatikNachAufwachen() {
+        pruefeAutomatik()
+    }
+
+    /// Die App wird gleich beendet: Ein laufender Sync wird abgebrochen und
+    /// darf nicht als Fehlschlag im Backoff landen.
+    func markiereAppBeendet() {
+        beendeGerade = true
+    }
+
     /// Ist für diese Quellen-Kennung ein Passwort hinterlegt?
     private func hatPasswortFuer(_ kennung: String) -> Bool {
         AnmeldeSpeicher.shared.hatAnmeldung(kennung)
@@ -1934,6 +2017,9 @@ final class AppModel: ObservableObject {
 
     private func netzErreichbarFuer(_ fach: Fach) async -> Bool {
         guard let host = hostFuer(fach) else { return true }
+        // Der Monitor weiß es billiger als ein TCP-Versuch mit 5-s-Timeout:
+        // Ohne Verbindung würde jeder Tick 5 s auf die Sonde warten.
+        if !netzPfadErreichbar { return false }
         return await Self.hostErreichbar(host)
     }
 
@@ -1970,6 +2056,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Meldet übersprungene Fächer höchstens alle 10 Minuten. Bei längerem
+    /// Ausfall liefe der 30-s-Tick sonst mit 120 Zeilen pro Stunde ins Log.
+    private func loggeNetzWarnung(_ namen: [String]) {
+        guard !namen.isEmpty else { return }
+        if let zuletzt = netzWarnungZuletzt, Date().timeIntervalSince(zuletzt) < 600 {
+            return
+        }
+        netzWarnungZuletzt = Date()
+        Benachrichtigung.logg("Auto-Sync übersprungen (Host nicht erreichbar): \(namen.joined(separator: ", "))")
+    }
+
     private func pruefeAutomatik() {
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         leseAutoState()
@@ -1991,29 +2088,57 @@ final class AppModel: ObservableObject {
             }
             return Kandidat(fach: fach, occ: occ)
         }
-        guard let kandidat = kandidaten.first else { return }
+        guard !kandidaten.isEmpty else { return }
         // In-Prozess-Sperre: parallele Syncs unmöglich (manuell + automatisch
         // konkurrieren über dieselbe syncRunning-Flag). Die State-Markierung
         // passiert NUR bei Erfolg – stirbt die App während des Syncs, bleibt
         // der Slot offen und wird beim nächsten Tick erneut versucht.
+        //
+        // Die Sperre steht VOR dem Netz-Check: Sonst könnten der 30-s-Tick,
+        // das Aufwachen und die Netzrückkehr gleichzeitig hier hineinlaufen,
+        // während der erste Aufruf noch auf die Netz-Sonde wartet (bis zu 5 s
+        // pro Host).
         aktualisiereAutoInfo()
+        autoLaeuft = true
         Task { [weak self] in
             guard let self else { return }
             // Netz-Check: Den teuren Python-Sync nur bei erreichbarem Host starten.
-            guard await self.netzErreichbarFuer(kandidat.fach) else {
-                Benachrichtigung.logg("Auto-Sync übersprungen (Host nicht erreichbar): \(kandidat.fach.name)")
-                // Bug 79: selbst bei frühem Abbruch muss der Auto-State aktualisiert
-                // werden (neue Termine können sonst nie wieder angestupst werden).
-                // Bug 107: atomar unter der Dateisperre statt lese/schreibe getrennt.
-                self.aktualisiereAutoState { state in
-                    self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date(), state: &state)
+            // Der Reihe nach, bis einer erreichbar ist: Ist der Host des ersten
+            // Faches tot (alter Link, DNS-Fehler), darf er die anderen Fächer
+            // nicht dauerhaft blockieren. Pro Host wird nur einmal geprüft.
+            var erreichbar: Kandidat?
+            var geprueft: [String: Bool] = [:]
+            var uebersprungen: [String] = []
+            for k in kandidaten {
+                let host = self.hostFuer(k.fach) ?? ""
+                let ok: Bool
+                if let zwischen = geprueft[host] {
+                    ok = zwischen
+                } else {
+                    ok = await self.netzErreichbarFuer(k.fach)
+                    geprueft[host] = ok
                 }
+                if ok {
+                    erreichbar = k
+                    break
+                }
+                uebersprungen.append(k.fach.name)
+            }
+            guard let kandidat = erreichbar else {
+                // Kein Fehlschlag: „Laptop zugeklappt“ oder „kein Internet“ ist
+                // kein gescheiterter Versuch. Würde das den Backoff hochzählen,
+                // wartete die App nach der Rückkehr des Netzes bis zu einer
+                // Stunde, obwohl längst wieder gesynct werden könnte. Der Slot
+                // bleibt offen; der nächste Tick (oder die Netz-/Aufwach-
+                // Meldung) versucht es sofort erneut.
+                self.loggeNetzWarnung(uebersprungen)
+                self.autoLaeuft = false
                 return
             }
-            // Bug 79: Auto-Lock setzen, bevor der teure Netz-/CLI-Teil läuft –
-            // sonst ist autoLaeuft noch false, wenn ein zweiter Timer-Tick
-            // parallel startet und zwei Syncs gleichzeitig ablaufen.
-            self.autoLaeuft = true
+            // Wieder online: Die nächste Störung soll sofort im Log stehen.
+            self.netzWarnungZuletzt = nil
+            // Bug 79: Auto-Lock ist bereits gesetzt (siehe oben) – der teure
+            // Netz-/CLI-Teil darf keinen zweiten Sync parallel starten.
             self.syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in
                 guard let self else { return }
                 self.autoLaeuft = false
@@ -2021,6 +2146,9 @@ final class AppModel: ObservableObject {
                     // Sync fehlgeschlagen (Netz, Session, Crash): Der Slot bleibt
                     // offen und wird nach Ablauf des Backoff-Fensters erneut
                     // versucht (verhindert Minutentakt bei anhaltendem Ausfall).
+                    // Wird die App gerade beendet, ist der Abbruch aber kein
+                    // Fehlschlag – sonst startete der nächste Lauf mit Backoff.
+                    guard !self.beendeGerade else { return }
                     self.aktualisiereAutoState { state in
                         self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date(), state: &state)
                     }

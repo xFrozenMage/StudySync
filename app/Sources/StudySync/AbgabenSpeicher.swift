@@ -65,8 +65,8 @@ struct AbgabenSpeicher {
         synchron { Set(laden()?.verworfen[String(fachId)] ?? []) }
     }
 
-    /// Termine, die noch nicht vorgeschlagen, bestätigt oder verworfen wurden.
-    func ausstehende(fachId: Int, termine: [Abgabetermin]) -> [Abgabetermin] {
+    /// Noch offene Termine, die nicht vorgeschlagen, bestätigt oder verworfen wurden.
+    func ausstehende(fachId: Int, termine: [Abgabetermin], jetzt: Date = Date()) -> [Abgabetermin] {
         synchron {
             // Bug 103: Einmal laden und wiederverwenden – bisher wurde die
             // Marker-Datei hier dreimal gelesen und dekodiert.
@@ -75,7 +75,8 @@ struct AbgabenSpeicher {
             let vorgeschlagen = Set(inhalt?.vorgeschlagen[String(fachId)] ?? [])
             let verworfen = Set(inhalt?.verworfen[String(fachId)] ?? [])
             return termine.filter {
-                !bestaetigt.contains($0.quelle)
+                !$0.istAbgelaufen(am: jetzt)
+                    && !bestaetigt.contains($0.quelle)
                     && !vorgeschlagen.contains($0.quelle)
                     && !verworfen.contains($0.quelle)
             }

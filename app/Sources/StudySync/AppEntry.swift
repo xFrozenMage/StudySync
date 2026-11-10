@@ -111,6 +111,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 self?.markiereSystemBeendet(setztMarker: false)
             }
         }
+        // Aufwachen: sofort prüfen, statt bis zu 30 s auf den Auto-Timer zu
+        // warten. Der Slot bleibt im Schlaf offen, also wird ein fälliger oder
+        // unterbrochener Sync direkt nachgeholt.
+        wsZentrale.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.model.pruefeAutomatikNachAufwachen()
+            }
+        }
         NotificationCenter.default.addObserver(forName: .seitenleistenBreiteGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.wendeSeitenleistenBreiteAn()
@@ -363,6 +371,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         // Chromium) einzusammeln, damit sie nicht als Waisen zurückbleiben und
         // beim Herunterfahren noch Dateien/Sockets offen halten. Das Warten
         // fällt bewusst aus: der Shutdown soll nicht zusätzlich hängen.
+        //
+        // Vorher melden, dass wir selbst beenden: Der dadurch abgebrochene
+        // Sync ist kein Fehlschlag und soll keinen Backoff hinterlassen.
+        model.markiereAppBeendet()
         LaufendeProzesse.shared.beendeAlle()
         // Erinnerungen in der Apple-Reminders-App bestehen unabhängig weiter.
     }

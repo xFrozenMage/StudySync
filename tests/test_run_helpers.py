@@ -1928,3 +1928,131 @@ class AbgabeScanTtlTest(unittest.TestCase):
         quelle = inspect.getsource(ilias_quelle.sync_alle)
         self.assertIn("abgabe_max_age=abgabe_max_age", quelle)
         self.assertIn('get("abgabe_max_age")', quelle)
+
+
+class NavigationCacheTest(unittest.TestCase):
+    URL = "https://ilias.uni-freiburg.de/ilias.php?ref_id=42"
+    RAW = [{"href": "/goto.php?target=file_1", "text": "Blatt", "datei": "Blatt.pdf", "typ": "pdf"}]
+
+    def setUp(self):
+        from iliascore import navigationcache
+        self.cache = navigationcache
+        self.page = mock.Mock()
+        self.page.eval_on_selector_all.return_value = self.RAW
+        self.page.evaluate.return_value = self.RAW
+        self.response = mock.Mock(status=200, url=self.URL,
+                                  headers={"content-type": "text/html"})
+        self.response.text.return_value = "<html>Liste</html>"
+        self.page.request.get.return_value = self.response
+        self.navigiere = mock.Mock(side_effect=self._navigiere)
+        self.warte = mock.Mock()
+
+    def _navigiere(self, page, url, *, antworten):
+        antworten.append(self.response)
+        return True
+
+    def sammle(self):
+        return self.cache.sammle(self.page, self.URL, self.navigiere,
+                                 self.warte, run._retry_after_sekunden)
+
+    def test_zweiter_lauf_prueft_frisch_ohne_navigation(self):
+        self.assertEqual(self.sammle(), self.RAW)
+        self.page.request.get.assert_not_called()
+        self.assertTrue(self.cache._pfad(self.URL).exists())
+        self.assertEqual(self.sammle(), self.RAW)
+        self.assertEqual(self.navigiere.call_count, 1)
+        self.page.request.get.assert_called_once_with(self.URL, timeout=45000, max_redirects=0)
+        self.response.dispose.assert_called_once()
+
+    def test_neuer_unterordner_laesst_browser_neu_pruefen(self):
+        self.sammle()
+        erweitert = self.RAW + [{"href": "/goto.php?target=fold_2", "text": "Woche 2", "datei": "", "typ": ""}]
+        self.page.evaluate.return_value = erweitert
+        self.page.eval_on_selector_all.return_value = erweitert
+        self.assertEqual(self.sammle(), erweitert)
+        self.assertEqual(self.navigiere.call_count, 2)
+        self.assertEqual(self.cache._laden(self.URL)["raw"], erweitert)
+
+    def test_entfernte_datei_wird_nicht_aus_altem_cache_geliefert(self):
+        self.sammle()
+        self.page.evaluate.return_value = []
+        self.page.eval_on_selector_all.return_value = []
+        self.assertEqual(self.sammle(), [])
+        self.assertEqual(self.navigiere.call_count, 2)
+        self.assertIsNone(self.cache._laden(self.URL))
+
+    def test_dynamische_liste_wird_nicht_gecached(self):
+        self.page.evaluate.return_value = []
+        self.sammle()
+        self.sammle()
+        self.assertEqual(self.navigiere.call_count, 2)
+        self.page.request.get.assert_not_called()
+
+    def test_nach_dreissig_tagen_neue_browser_pruefung(self):
+        with mock.patch.object(self.cache.time, "time", return_value=100):
+            self.sammle()
+        with mock.patch.object(self.cache.time, "time", return_value=100 + self.cache.TTL):
+            self.sammle()
+        self.assertEqual(self.navigiere.call_count, 2)
+        self.page.request.get.assert_not_called()
+
+    def test_beschaedigter_cache_und_getrennte_kurse(self):
+        self.cache._pfad(self.URL).parent.mkdir(parents=True, exist_ok=True)
+        self.cache._pfad(self.URL).write_text('{"version":')
+        self.sammle()
+        self.assertIsNotNone(self.cache._laden(self.URL))
+        self.assertIsNone(self.cache._laden(self.URL + "0"))
+
+    def test_login_redirect_ist_kein_cache_treffer(self):
+        self.sammle()
+        self.page.request.get.return_value = mock.Mock(status=302)
+        self.page.evaluate.return_value = []
+        self.page.eval_on_selector_all.return_value = []
+        self.assertEqual(self.sammle(), [])
+        self.assertEqual(self.navigiere.call_count, 2)
+        self.assertIsNone(self.cache._laden(self.URL))
+
+    def test_netzfehler_verwendet_keinen_alten_inhalt(self):
+        self.sammle()
+        self.page.request.get.side_effect = RuntimeError("offline")
+        self.navigiere.side_effect = None
+        self.navigiere.return_value = False
+        self.assertIsNone(self.sammle())
+        self.assertIsNone(self.cache._laden(self.URL))
+
+    def test_429_wartet_und_wiederholt_ohne_browser(self):
+        self.sammle()
+        ueberlast = mock.Mock(status=429, headers={"retry-after": "7"}, spec=["status", "headers", "dispose"])
+        self.page.request.get.side_effect = [ueberlast, self.response]
+        with mock.patch.object(self.cache.time, "sleep") as sleep:
+            self.assertEqual(self.sammle(), self.RAW)
+        sleep.assert_called_once_with(7.0)
+        self.assertEqual(self.navigiere.call_count, 1)
+        ueberlast.dispose.assert_called_once()
+
+    def test_anhaltender_503_verwendet_keinen_alten_inhalt(self):
+        self.sammle()
+        self.page.request.get.return_value = mock.Mock(status=503, headers={}, spec=["status", "headers", "dispose"])
+        with mock.patch.object(self.cache.time, "sleep"):
+            self.assertIsNone(self.sammle())
+        self.assertEqual(self.page.request.get.call_count, 4)
+        self.assertEqual(self.navigiere.call_count, 1)
+
+    def test_fehler_beim_speichern_verhindert_den_sync_nicht(self):
+        with mock.patch.object(self.cache, "atomic_write_text", side_effect=OSError("voll")):
+            self.assertEqual(self.sammle(), self.RAW)
+
+
+    def test_ilias_sprunglink_lernt_die_endgueltige_ordneradresse(self):
+        direkt = "https://ilias.uni-freiburg.de/ilias.php?ref_id=42&baseClass=ilRepositoryGUI"
+        self.response.url = direkt
+        self.sammle()
+        self.assertEqual(self.cache._laden(self.URL)["direkt_url"], direkt)
+        self.assertEqual(self.sammle(), self.RAW)
+        self.page.request.get.assert_called_once_with(direkt, timeout=45000, max_redirects=0)
+        self.assertEqual(self.navigiere.call_count, 1)
+
+    def test_fremde_redirect_domain_wird_nicht_gecached(self):
+        self.response.url = "https://anmeldung.example/login"
+        self.sammle()
+        self.assertIsNone(self.cache._laden(self.URL))

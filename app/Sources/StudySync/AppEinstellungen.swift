@@ -197,6 +197,17 @@ enum AppEinstellungen {
         }
     }
 
+    /// Neue Übungsblätter ohne Rückfrage in Apples Erinnerungen-App eintragen.
+    ///
+    /// Aus (bisheriges Verhalten): Die Benachrichtigung bietet „Hinzufügen“ an,
+    /// der Termin wird erst nach dem Klick angelegt. An (Standard): Der Termin
+    /// landet direkt in der Erinnerungs-Liste, die Benachrichtigung meldet nur
+    /// noch, dass die Erinnerung angelegt wurde.
+    static var abgabeAutomatischErinnerung: Bool {
+        get { defaults.object(forKey: "abgabeAutomatischErinnerung") == nil ? true : defaults.bool(forKey: "abgabeAutomatischErinnerung") }
+        set { defaults.set(newValue, forKey: "abgabeAutomatischErinnerung") }
+    }
+
     /// Vorwarnzeit für Abgabe-Erinnerungen in Tagen (1 = Vortag, 2 = 2 Tage vorher, 3 = 3 Tage vorher).
     static var abgabeVorwarnzeitTage: Int {
         get { defaults.object(forKey: "abgabeVorwarnzeitTage") == nil ? 1 : defaults.integer(forKey: "abgabeVorwarnzeitTage") }

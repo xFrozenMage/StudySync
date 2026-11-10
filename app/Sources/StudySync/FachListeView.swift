@@ -57,6 +57,11 @@ struct FachListeView: View {
         .preferredColorScheme(.dark)
         .dHintergrund()
         .environmentObject(faecherStore)
+        .onChange(of: selection) { _, _ in
+            if faecherStore.istOffen {
+                faecherStore.schliesse()
+            }
+        }
         .coordinateSpace(name: TimelineKoordinaten.fenster)
         .sheet(isPresented: $showHinzufuegen) {
             FachHinzufuegenView()

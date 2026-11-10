@@ -8,6 +8,10 @@ let package = Package(
         .executableTarget(
             name: "StudySync",
             path: "Sources/StudySync"
+        ),
+        .testTarget(
+            name: "StudySyncTests",
+            dependencies: ["StudySync"]
         )
     ]
 )

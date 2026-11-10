@@ -18,6 +18,16 @@ struct Abgabetermin: Identifiable, Equatable {
         return Calendar.autoupdatingCurrent.date(from: dc)
     }
 
+    /// Ohne Uhrzeit bleibt eine Abgabe bis zum Ende ihres Kalendertags offen.
+    func istAbgelaufen(am jetzt: Date = Date()) -> Bool {
+        guard let datum else { return false }
+        if datumKomponenten?.hour != nil { return datum <= jetzt }
+        let kalender = Calendar.autoupdatingCurrent
+        guard let morgen = kalender.date(byAdding: .day, value: 1,
+                                        to: kalender.startOfDay(for: datum)) else { return false }
+        return morgen <= jetzt
+    }
+
     var datumKurz: String {
         guard let d = datum else { return "unbekanntes Datum" }
         let f = DateFormatter()
@@ -76,8 +86,11 @@ enum TerminExtraktor {
         // "Abgabe: Nächsten Freitag, 1600" löst `parseRelativerTermin` exakt aus dem Blattkopf;
         // ein KI-Raten darf diese sichere Auflösung nicht überstimmen.
         var offeneBlätter: [(url: URL, rel: String)] = []
+        let wurzel = ordner.resolvingSymlinksInPath().path + "/"
         for url in allePdf(in: ordner) {
-            let rel = url.path.replacingOccurrences(of: ordner.path + "/", with: "")
+            let pfad = url.resolvingSymlinksInPath().path
+            guard pfad.hasPrefix(wurzel) else { continue }
+            let rel = String(pfad.dropFirst(wurzel.count))
             if let nurDatei, rel != nurDatei { continue }
             guard istUebungsBlatt(rel) else { continue }
             guard let text = pdfText(url) else { continue }
@@ -236,6 +249,9 @@ enum TerminExtraktor {
         guard let ents = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
         var out: [URL] = []
         for e in ents {
+            // Alte PDF-Versionen sind keine neuen Übungsblätter. Ihr anderer
+            // Dateipfad würde sonst die bereits gespeicherte Bestätigung umgehen.
+            if ["archive", "archiv"].contains(e.lastPathComponent.lowercased()) { continue }
             var isDir: ObjCBool = false
             fm.fileExists(atPath: e.path, isDirectory: &isDir)
             if isDir.boolValue {
@@ -456,7 +472,8 @@ enum TerminExtraktor {
     }
 
     /// Optional direkt hinter einer Datumsangabe stehende Uhrzeit. Formate:
-    /// "16:00", "16.00", "1600" (vierstellig, Konvention Technische Informatik),
+    /// "16:00", "16.00", "1600" (vierstellig, Konvention Technische Informatik)
+    /// und "14 Uhr" (nur die Stunde – z. B. Logik: „Abgabe 02.11.2026 um 14 Uhr"),
     /// jeweils optional "Uhr" danach; davor wahlweise ", ", "um", "bis" oder
     /// "bis um".
     /// Der Ausschnitt ist bewusst kurz (16 Zeichen), damit keine weiter entfernte
@@ -464,7 +481,7 @@ enum TerminExtraktor {
     private static func uhrzeitNach(_ text: String, ab range: NSRange) -> (hour: Int, minute: Int)? {
         let rest = (text as NSString).substring(from: range.location + range.length)
         let probe = String(rest.prefix(16))
-        let re = #"^\s*(?:,\s+)?(?:um\s+|bis(?:\s*um)?\s+)?(?:(\d{1,2}):(\d{2})|(\d{1,2})\.(\d{2})|(\d{1,2})(\d{2}))(?:\s*Uhr)?"#
+        let re = #"^\s*(?:,\s+)?(?:um\s+|bis(?:\s*um)?\s+)?(?:(\d{1,2}):(\d{2})|(\d{1,2})\.(\d{2})|(\d{1,2})(\d{2})|(\d{1,2})\s*Uhr)(?:\s*Uhr)?"#
         guard let rx = try? NSRegularExpression(pattern: re),
               let m = rx.firstMatch(in: probe, range: NSRange(location: 0, length: (probe as NSString).length)) else { return nil }
         let ns = probe as NSString
@@ -487,6 +504,14 @@ enum TerminExtraktor {
            let mi = Int(ns.substring(with: m.range(at: 6))),
            (0...23).contains(h), (0...59).contains(mi) {
             return (h, mi)
+        }
+        // Stunde ohne Minutenangabe („… um 14 Uhr“). Ohne das blieb der Termin
+        // ohne Uhrzeit und wurde in der Erinnerung als „ganztags“ angezeigt,
+        // obwohl die Frist im Blatt auf eine Uhrzeit fällt.
+        if m.range(at: 7).location != NSNotFound,
+           let h = Int(ns.substring(with: m.range(at: 7))),
+           (0...23).contains(h) {
+            return (h, 0)
         }
         return nil
     }
@@ -765,11 +790,20 @@ enum TerminExtraktor {
         return nil
     }
 
-    /// Ein einzelner Treffer aus einem Regex (ohne Fehlgeschrei).
+    /// Ein einzelner Treffer aus einem Regex (ohne Fehlgeschrei). Groß-/Klein-
+    /// schreibung und Umlaute sind egal: Der Dateiname auf der Platte lautet
+    /// „Blatt1.pdf“ oder „Übungsblatt 3.pdf“, die Muster oben aber „blatt“ bzw.
+    /// „uebungsblatt“. Ohne diese Normalisierung blieb `blattAus` nil und der
+    /// Titel hieß „Übung · Abgabe …“ statt „Blatt 1 · Abgabe …“.
     private static func eineFee(_ pattern: String, in s: String) -> String? {
-        guard let rx = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let ns = s as NSString
-        guard let m = rx.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let text = s.lowercased()
+            .replacingOccurrences(of: "ä", with: "ae")
+            .replacingOccurrences(of: "ö", with: "oe")
+            .replacingOccurrences(of: "ü", with: "ue")
+            .replacingOccurrences(of: "ß", with: "ss")
+        guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        guard let m = rx.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
         return ns.substring(with: m.range(at: 1))
     }
 }

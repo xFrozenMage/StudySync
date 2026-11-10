@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import PDFKit
 import QuickLook
+import CryptoKit
 
 /// Eine Datei im Semester-Verlauf: einsortiert in eine der drei Kategorien.
 struct TimelineDatei: Identifiable {
@@ -154,14 +155,34 @@ enum TimelineScanner {
     /// Scannt den Zielordner eines Faches und gruppiert alle einsortierten
     /// Dateien nach ISO-Kalenderwochen. Leere Wochen werden automatisch übersprungen.
     static func scan(fach: Fach, engine: EngineClient) -> [TimelineWoche] {
-        let root = fachOrdner(fach: fach, engine: engine)
+        scan(root: fachOrdner(fach: fach, engine: engine),
+             ordner: [.uebung: ordnerName(fach, .uebung), .folie: ordnerName(fach, .folie),
+                      .sonstiges: ordnerName(fach, .sonstiges)],
+             datumSpeicher: engine.projectDir.appendingPathComponent(".timeline_erstellt.json"))
+    }
+
+    /// Auch Altbestand wird beim ersten Scan aus den vorhandenen Dateidaten übernommen.
+    static func scan(root: URL, ordner: [TimelineKategorie: String] = [:],
+                     datumSpeicher: URL? = nil) -> [TimelineWoche] {
         let kategorien: [TimelineKategorie] = [.uebung, .folie, .sonstiges]
 
         var dateien: [TimelineDatei] = []
         for kategorie in kategorien {
-            let ordner = root.appendingPathComponent(ordnerName(fach, kategorie))
-            dateien += scanneOrdner(ordner, kategorie: kategorie)
+            let verzeichnis = root.appendingPathComponent(ordner[kategorie] ?? kategorie.ordnerName)
+            dateien += scanneOrdner(verzeichnis, kategorie: kategorie)
         }
+        if let datumSpeicher {
+            dateien = TimelineDatumsSpeicher.zuordnen(dateien, speicher: datumSpeicher)
+        }
+        // Dieselbe Datei in mehreren Wochenordnern zählt nur beim ersten Auftauchen.
+        // Andere Inhalte mit gleichem Namen bleiben eigenständige Dateien.
+        var gesehen = Set<String>()
+        dateien = dateien.sorted { $0.datum < $1.datum || ($0.datum == $1.datum && $0.url.path < $1.url.path) }
+            .filter { datei in
+                guard let hash = inhaltsHash(datei.url) else { return true }
+                let schluessel = "\(datei.kategorie.ordnerName)/\(datei.name)/\(hash)"
+                return gesehen.insert(schluessel).inserted
+            }
 
         let kalender = Calendar(identifier: .iso8601)
         var buckete: [Int: (montag: Date, dateien: [TimelineDatei])] = [:]
@@ -221,18 +242,24 @@ enum TimelineScanner {
         guard fm.fileExists(atPath: ordner.path, isDirectory: &isDir), isDir.boolValue else { return [] }
 
         var gefunden: [URL] = []
-        var backupsByStem: [String: [URL]] = [:]
+        var backupsByOriginal: [URL: [URL]] = [:]
         guard let enumerator = fm.enumerator(
             at: ordner,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else { return [] }
         for case let url as URL in enumerator {
-            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let werte = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
             let name = url.lastPathComponent
+            if werte?.isDirectory == true {
+                if ["archive", "archiv"].contains(name.lowercased()) { enumerator.skipDescendants() }
+                continue
+            }
+            guard werte?.isRegularFile == true else { continue }
             if istBackupDatei(name) {
-                if let stem = originalName(name) {
-                    backupsByStem[stem, default: []].append(url)
+                if let original = originalName(name) {
+                    let ziel = url.deletingLastPathComponent().appendingPathComponent(original)
+                    backupsByOriginal[ziel, default: []].append(url)
                 }
                 continue
             }
@@ -244,15 +271,19 @@ enum TimelineScanner {
             let name = url.lastPathComponent
             if name.isEmpty { return nil }
             if name == ".DS_Store" { return nil }
-            let stem = (name as NSString).deletingPathExtension
-            let backups = (backupsByStem[stem] ?? [])
+            let backups = (backupsByOriginal[url] ?? [])
                 .sorted { versionNummer($0.lastPathComponent) > versionNummer($1.lastPathComponent) }
             return TimelineDatei(
                 id: url,
                 name: name,
                 url: url,
                 kategorie: kategorie,
-                datum: dateiDatum(url),
+                datum: ([dateiDatum(url)] + backups.map { backup in
+                    // copy2 erhält das Änderungsdatum des Vorgängers, aber nicht
+                    // dessen Erstellungsdatum. Damit lässt sich Altbestand zuordnen.
+                    let aenderung = try? backup.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    return min(dateiDatum(backup), aenderung ?? .distantFuture)
+                }).min() ?? dateiDatum(url),
                 backups: backups
             )
         }
@@ -264,7 +295,19 @@ enum TimelineScanner {
 
     private static func originalName(_ name: String) -> String? {
         guard let treffer = name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) else { return nil }
-        return String(name[..<treffer.lowerBound])
+        return String(name[..<treffer.lowerBound]) + "." + (name as NSString).pathExtension
+    }
+
+    private static func inhaltsHash(_ url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hash = SHA256()
+        do {
+            while let block = try handle.read(upToCount: 1_048_576), !block.isEmpty {
+                hash.update(data: block)
+            }
+            return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        } catch { return nil }
     }
 
     private static func versionNummer(_ name: String) -> Int {
@@ -379,7 +422,7 @@ struct TimelinePanel: View {
                         Text("Wochenübersicht")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
                             .foregroundStyle(D.text)
-                        Text("· Links: öffnen · Rechts: Menü")
+                        Text("· Neuzugänge pro Woche · Links: öffnen · Rechts: Menü")
                             .font(.system(size: 11, design: .rounded))
                             .foregroundStyle(D.text2)
                     }
@@ -403,7 +446,7 @@ struct TimelinePanel: View {
 
                 // Scrollable Timeline tree starting directly at top
                 ScrollView {
-                    TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText)
+                    TimelineBaum(wochen: gefilterteWochen, sucheText: sucheText, gesamtWochen: wochen)
                         .padding(.top, 4)
                 }
                 .scrollClipDisabled()
@@ -492,6 +535,7 @@ private struct TimelineAst: Shape {
 /// Kopfbereich: Wurzel → Äste → Beschriftung → kurzer Anschluss-Stummel.
 /// Die Äste enden ÜBER den Beschriftungen, damit keine Linie durch Text läuft.
 private struct TimelineKopfBereich: View {
+    let wochen: [TimelineWoche]
     private let kategorien: [TimelineKategorie] = [.uebung, .folie, .sonstiges]
 
     var body: some View {
@@ -528,7 +572,8 @@ private struct TimelineKopfBereich: View {
             HStack(spacing: 0) {
                 Spacer().frame(width: TimelineLayout.labelBreite)
                 ForEach(kategorien, id: \.self) { kategorie in
-                    TimelineKopf(kategorie: kategorie).frame(maxWidth: .infinity)
+                    TimelineKopf(kategorie: kategorie, anzahl: wochen.reduce(0) { $0 + $1.dateien(kategorie).count })
+                        .frame(maxWidth: .infinity)
                 }
             }
             .padding(.vertical, 5)
@@ -549,6 +594,7 @@ private struct TimelineKopfBereich: View {
 struct TimelineBaum: View {
     let wochen: [TimelineWoche]
     let sucheText: String
+    var gesamtWochen: [TimelineWoche]? = nil
     @EnvironmentObject private var store: KartenFaecherStore
 
     /// Cache für PDF-Volltexte (URL-Pfad -> kleingeschriebener Text), damit die
@@ -557,7 +603,7 @@ struct TimelineBaum: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            TimelineKopfBereich()
+            TimelineKopfBereich(wochen: gesamtWochen ?? wochen)
 
             if wochen.isEmpty {
                 Text("Noch keine heruntergeladenen Dateien vorhanden.")
@@ -655,12 +701,13 @@ struct TimelineBaum: View {
 
 private struct TimelineKopf: View {
     let kategorie: TimelineKategorie
+    let anzahl: Int
 
     var body: some View {
-        Text(kategorie.titel)
+        Text("\(kategorie.titel) · \(anzahl)")
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.secondary)
-            .help(kategorie.ordnerName + "/")
+            .help("\(anzahl) Dateien insgesamt in \(kategorie.titel)")
     }
 }
 
@@ -768,8 +815,8 @@ private struct TimelineKnoten: View {
                     .shadow(color: nodeColor.opacity(isHovered ? 0.8 : 0.4), radius: isHovered ? 6 : 3)
                     .scaleEffect(isHovered ? 1.25 : 1.0)
                     .overlay(alignment: .topTrailing) {
-                        if dateien.count > 1 {
-                            Text("\(dateien.count)")
+                        if !dateien.isEmpty {
+                            Text("+\(dateien.count)")
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
@@ -823,6 +870,7 @@ private struct TimelineKnoten: View {
                     }
             }
         }
+        .help(dateien.isEmpty ? "Keine neuen Dateien in dieser Woche" : "\(dateien.count) neue Dateien in dieser Woche")
         .zIndex((isHovered || isOffen) ? 100 : 0)
     }
 }
