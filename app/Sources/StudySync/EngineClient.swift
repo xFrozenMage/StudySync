@@ -20,17 +20,9 @@ struct EngineClient {
 
     /// Startet run.py und liefert Zeile für Zeile den Output.
     ///
-    /// `onLine` kommt **nach** Prozess-Ende garantiert vollständig an: Die
-    /// Ausgabe wird hierzu synchron gesammelt und erst danach auf den
-    /// Main-Thread gespiegelt.
-    ///
-    /// Das war vorher anders und hat echte Fehler erzeugt: onLine wurde per
-    /// `DispatchQueue.main.async` weitergereicht, während die Fortsetzung sofort
-    /// auf dem Hintergrund-Thread weiterlief. Ein schneller Aufruf – und genau
-    /// das ist `endungen --refresh` – hatte dann seine Antwort schon im Rohr,
-    /// aber noch nicht im Puffer des Aufrufers: der sah „nichts zurück" und
-    /// meldete einen Aufrufsfehler, den es nicht gab.
-    func runAsync(_ arguments: [String], stdinText: String? = nil,
+    /// Zustellung auf dem Main-Thread während des Laufs. Die Fortsetzung wird
+    /// hinter der letzten Zeile eingereiht: Bei Rückkehr sind alle Zeilen da.
+    func runAsync(_ arguments: [String], stdinText: String? = nil, abbruch: EngineAbbruch? = nil,
                   onLine: @escaping (String) -> Void) async throws {
         // Bug 74: Früher wurde erst die komplette Ausgabe abgewartet und dann
         // alles auf einmal weitergegeben. `run` liefert die Zeilen aber ohnehin
@@ -39,12 +31,14 @@ struct EngineClient {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             DispatchQueue.global().async {
                 do {
-                    _ = try run(arguments, stdinText: stdinText) { line in
-                        Task { @MainActor in onLine(line) }
-                    }
-                    cont.resume()
+                    _ = try run(arguments, stdinText: stdinText, onLine: { line in
+                        DispatchQueue.main.async { onLine(line) }
+                    }, abbruch: abbruch)
+                    // Hinter allen zuvor eingereihten Zeilen zustellen, damit
+                    // der Abschluss keine Fortschritts-/Dateimeldung überholt.
+                    DispatchQueue.main.async { cont.resume() }
                 } catch {
-                    cont.resume(throwing: error)
+                    DispatchQueue.main.async { cont.resume(throwing: error) }
                 }
             }
         }
@@ -76,7 +70,69 @@ struct EngineClient {
     /// Liefert die vollständige Ausgabe zurück – siehe `runAsyncSammleAusgabe`.
     @discardableResult
     func run(_ arguments: [String], stdinText: String? = nil, onLine: ((String) -> Void)? = nil,
-             timeout: TimeInterval = 7200) throws -> String {
+             timeout: TimeInterval = 7200, abbruch: EngineAbbruch? = nil) throws -> String {
+        try Self.mitStartWiederholung {
+            try abbruch?.pruefe()
+            // Tatsächlich öffnen statt fileExists/isReadableFile: Nur so prüft
+            // macOS den Dokumente-Zugriff im Kontext der nativen App, bevor
+            // der Interpreter schon beim Einlesen von pyvenv.cfg abstürzt.
+            for datei in [projectDir.appendingPathComponent("venv/pyvenv.cfg"), runPy] {
+                do {
+                    let handle = try FileHandle(forReadingFrom: datei)
+                    defer { try? handle.close() }
+                    _ = try handle.read(upToCount: 1)
+                } catch {
+                    guard Self.istZugriffsfehler(error) else { throw error }
+                    throw EngineError.projektZugriff(datei.path)
+                }
+            }
+            return try runEinmal(arguments, stdinText: stdinText, onLine: onLine, timeout: timeout, abbruch: abbruch)
+        }
+    }
+
+    /// Ausschließlich Fehler VOR Ausführung von run.py wiederholen. Ein Sync
+    /// oder Upload, der bereits angefangen hat, darf nie doppelt laufen.
+    static func mitStartWiederholung<T>(warte: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
+                                        aktion: () throws -> T) throws -> T {
+        for versuch in 0...3 {
+            do { return try aktion() }
+            catch {
+                let wiederholen: Bool
+                switch error {
+                case EngineError.projektZugriff: wiederholen = true
+                case EngineError.nonZero(let ausgabe):
+                    wiederholen = istPythonStartZugriffsfehler(ausgabe)
+                default: wiederholen = false
+                }
+                guard wiederholen else { throw error }
+                guard versuch < 3 else {
+                    if case EngineError.nonZero = error {
+                        throw EngineError.projektZugriff("venv/pyvenv.cfg")
+                    }
+                    throw error
+                }
+                warte([0.5, 1.0, 2.0][versuch])
+            }
+        }
+        preconditionFailure("Alle Versuche liefern einen Wert oder werfen einen Fehler")
+    }
+
+    static func istPythonStartZugriffsfehler(_ ausgabe: String) -> Bool {
+        ausgabe.hasPrefix("Fatal Python error: init_import_site: Failed to import the site module")
+            && ausgabe.contains("PermissionError: [Errno 1] Operation not permitted:")
+            && ausgabe.contains("/venv/pyvenv.cfg'")
+    }
+
+    private static func istZugriffsfehler(_ error: Error) -> Bool {
+        let e = error as NSError
+        if e.domain == NSPOSIXErrorDomain { return e.code == Int(EPERM) || e.code == Int(EACCES) }
+        if e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoPermissionError { return true }
+        if let ursache = e.userInfo[NSUnderlyingErrorKey] as? Error { return istZugriffsfehler(ursache) }
+        return false
+    }
+
+    private func runEinmal(_ arguments: [String], stdinText: String?, onLine: ((String) -> Void)?,
+                          timeout: TimeInterval, abbruch: EngineAbbruch?) throws -> String {
         let proc = Process()
         proc.executableURL = python
         // `-u`: ungepufferte Ausgabe. Wird run.py nach dem Timeout beendet
@@ -101,6 +157,7 @@ struct EngineClient {
         let inPipe = Pipe()
         proc.standardInput = inPipe
 
+        try abbruch?.pruefe()
         try proc.run()
         // Fürs Beenden vormerken: wenn die App gerade beendet wird, sammelt
         // `LaufendeProzesse` diesen Prozess samt Chromium-Kindern ein.
@@ -173,6 +230,17 @@ struct EngineClient {
         let deadline = Date().addingTimeInterval(timeout)
         var abgelaufen = false
         while proc.isRunning {
+            if abbruch?.istAbgebrochen == true {
+                // Nur diesen Sync samt Browser-Treiber beenden; andere
+                // Engine-Aufrufe (insbesondere Uploads) bleiben unberührt.
+                LaufendeProzesse.shared.beendeKinder(prozessID: proc.processIdentifier, erzwingen: true)
+                if proc.isRunning { proc.interrupt() }
+                if !warteAufEnde(proc, sekunden: 2) { proc.terminate() }
+                if !warteAufEnde(proc, sekunden: 2) {
+                    kill(proc.processIdentifier, SIGKILL)
+                }
+                break
+            }
             if Date() > deadline {
                 abgelaufen = true
                 proc.interrupt()
@@ -221,6 +289,7 @@ struct EngineClient {
             onLine?(rest)
         }
 
+        try abbruch?.pruefe()
         if abgelaufen {
             throw EngineError.timeout(gesamtAusgabe)
         }
@@ -862,6 +931,7 @@ struct EngineClient {
 enum EngineError: LocalizedError {
     case nonZero(String)
     case timeout(String)
+    case projektZugriff(String)
     /// config.json ist kaputt – eigener Fall, damit die App den Grund nennen
     /// und eine Handlung anbieten kann, statt „is missing“ durchzureichen.
     ///
@@ -874,6 +944,11 @@ enum EngineError: LocalizedError {
         switch self {
         case .nonZero(let out): return "run.py beendete mit Fehler:\n\(out)"
         case .timeout(let out): return "run.py brach nach Timeout ab (Sync zu lange ohne Rückkehr):\n\(out)"
+        case .projektZugriff(let pfad):
+            return "macOS verweigert StudySync den Zugriff auf die Projektdatei „\(pfad)“. "
+                + "Starte StudySync nach einem App-Update vollständig neu und versuche es erneut. "
+                + "Prüfe bei erneutem Fehler unter Systemeinstellungen → Datenschutz & Sicherheit "
+                + "den Zugriff auf Dokumente unter Dateien und Ordner oder die Freigabe unter Festplattenvollzugriff."
         case .configBeschädigt(let grund, let ursache):
             guard let ursache, !ursache.isEmpty else { return grund }
             return "\(grund)\n\(ursache)"

@@ -50,6 +50,9 @@ final class AppModel: ObservableObject {
 
     private var autoTimer: Timer?
     private var autoLaeuft = false
+    private var autoSyncBereitAb = Date.distantPast
+    private var aufwachTask: Task<Void, Never>?
+    private let syncWiederaufnahme = SyncWiederaufnahme()
     private var autoState: [String: String] = [:]
     /// Meldet, sobald macOS wieder eine Netzwerkverbindung hat. Ohne ihn würde
     /// nach einem WLAN-Abbruch erst der 30-s-Timer greifen – der Nutzer wartet
@@ -1374,6 +1377,24 @@ final class AppModel: ObservableObject {
             || t.contains("anmeldung fehlgeschlagen")
     }
 
+    private func syncMitWiederaufnahme(fachId: Int? = nil,
+                                      onLine: @escaping (String) -> Void) async throws {
+        try await syncWiederaufnahme.ausfuehren(onWarten: {
+            self.letzterSyncInfo = "Sync wartet auf Aufwachen oder Netzwerk …"
+            self.letzteFehlerZeileZuruecksetzen()
+            onLine("[i] Sync pausiert. Wird nach dem Aufwachen mit Netzwerk automatisch nachgeholt.")
+        }) { abbruch in
+            self.letzterSyncInfo = "Synchronisierung läuft …"
+            try await self.engine.runAsync(self.syncArgumente(fachId: fachId),
+                                           stdinText: self.stdinZugangsdaten(), abbruch: abbruch) { zeile in
+                // Bereits eingeplante UI-Zeilen des alten Versuchs können erst
+                // nach dem Aufwachen zugestellt werden. Dann verwerfen.
+                guard !abbruch.istAbgebrochen else { return }
+                onLine(zeile)
+            }
+        }
+    }
+
     func syncAlle(onLine: @escaping (String) -> Void, completion: @escaping () -> Void) {
         guard !syncRunning else {
             errorMessage = "Sync läuft bereits."
@@ -1391,7 +1412,7 @@ final class AppModel: ObservableObject {
         Task {
             var fehler: String?
             do {
-                try await engine.runAsync(syncArgumente(), stdinText: stdinZugangsdaten(), onLine: onZeile)
+                try await syncMitWiederaufnahme(onLine: onZeile)
             } catch {
                 fehler = error.localizedDescription
                 errorMessage = fehler
@@ -1498,7 +1519,7 @@ final class AppModel: ObservableObject {
         Task {
             var fehler: String?
             do {
-                try await engine.runAsync(syncArgumente(fachId: id), stdinText: stdinZugangsdaten(), onLine: onZeile)
+                try await syncMitWiederaufnahme(fachId: id, onLine: onZeile)
             } catch {
                 fehler = error.localizedDescription
                 errorMessage = fehler
@@ -1721,6 +1742,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 let vorher = self.netzPfadErreichbar
                 self.netzPfadErreichbar = erreichbar
+                self.syncWiederaufnahme.netzGeaendert(erreichbar: erreichbar)
                 // Nur der Übergang „kein Netz → Netz“ löst aus. Ein Wechsel
                 // zwischen WLAN und LAN ist kein neuer Anlass.
                 if erreichbar && !vorher {
@@ -1731,17 +1753,31 @@ final class AppModel: ObservableObject {
         netzMonitor.start(queue: netzQueue)
     }
 
-    /// Nach dem Aufwachen sofort prüfen, statt bis zu 30 s auf den Timer zu
-    /// warten. Ein im Schlaf unterbrochener Sync holt den offenen Slot damit
-    /// direkt nach.
+    func pausiereAutomatikFuerRuhezustand() {
+        syncWiederaufnahme.einschlafen()
+        aufwachTask?.cancel()
+        autoSyncBereitAb = .distantFuture
+    }
+
+    /// Dateizugriff und Netzwerk brauchen nach dem Aufwachen etwas Zeit.
+    /// Die Sperre gilt auch für Timer- und Netzwerk-Callbacks.
     func pruefeAutomatikNachAufwachen() {
-        pruefeAutomatik()
+        syncWiederaufnahme.aufwachen()
+        aufwachTask?.cancel()
+        autoSyncBereitAb = Date().addingTimeInterval(5)
+        aufwachTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 5_000_000_000) }
+            catch { return }
+            self?.pruefeAutomatik()
+        }
     }
 
     /// Die App wird gleich beendet: Ein laufender Sync wird abgebrochen und
     /// darf nicht als Fehlschlag im Backoff landen.
     func markiereAppBeendet() {
         beendeGerade = true
+        aufwachTask?.cancel()
+        syncWiederaufnahme.beenden()
     }
 
     /// Ist für diese Quellen-Kennung ein Passwort hinterlegt?
@@ -2068,6 +2104,7 @@ final class AppModel: ObservableObject {
     }
 
     private func pruefeAutomatik() {
+        guard Date() >= autoSyncBereitAb, !beendeGerade else { return }
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         leseAutoState()
         let jetzt = Date()
@@ -2137,6 +2174,11 @@ final class AppModel: ObservableObject {
             }
             // Wieder online: Die nächste Störung soll sofort im Log stehen.
             self.netzWarnungZuletzt = nil
+            // Während der Netz-Sonde kann der Laptop erneut zugeklappt werden.
+            guard Date() >= self.autoSyncBereitAb, !self.beendeGerade else {
+                self.autoLaeuft = false
+                return
+            }
             // Bug 79: Auto-Lock ist bereits gesetzt (siehe oben) – der teure
             // Netz-/CLI-Teil darf keinen zweiten Sync parallel starten.
             self.syncFach(id: kandidat.fach.id, onLine: { _ in }, completion: { [weak self] fehler in

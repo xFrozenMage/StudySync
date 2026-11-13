@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     // ob es ⌘Q oder das System war.
     private var systemBeendet = false
     private var terminateWarteTask: Task<Void, Never>?
+    private var terminateSignal: DispatchSourceSignal?
 
     /// Test-Schalter: Verhält sich beim Beenden wie beim Herunterfahren, ohne
     /// dass der Rechner wirklich ausgeschaltet werden muss. Nur für die
@@ -49,6 +50,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Der Installer beendet die alte Instanz vor dem Bundle-Austausch.
+        // Auch über SIGTERM die laufenden Sync-Prozesse sauber einsammeln.
+        signal(SIGTERM, SIG_IGN)
+        let signalQuelle = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        signalQuelle.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.model.markiereAppBeendet()
+            AppQuit.erlaubt = true
+            NSApp.terminate(nil)
+        }
+        terminateSignal = signalQuelle
+        signalQuelle.resume()
         Benachrichtigung.anfragen()
         Benachrichtigung.registriereKategorien()
         UNUserNotificationCenter.current().delegate = self
@@ -111,9 +124,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 self?.markiereSystemBeendet(setztMarker: false)
             }
         }
-        // Aufwachen: sofort prüfen, statt bis zu 30 s auf den Auto-Timer zu
-        // warten. Der Slot bleibt im Schlaf offen, also wird ein fälliger oder
-        // unterbrochener Sync direkt nachgeholt.
+        wsZentrale.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.model.pausiereAutomatikFuerRuhezustand()
+            }
+        }
+        // Nach dem Aufwachen mit kurzer Anlaufzeit nachholen.
         wsZentrale.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.model.pruefeAutomatikNachAufwachen()

@@ -62,7 +62,7 @@ final class AppUpdate {
     /// den Vorgang nicht mit abwürgt.
     ///
     /// Ablauf: config.json sichern → `git pull --ff-only` → Build
-    /// (build_app.sh) → pkill (alte App) → Neustart → Health-Check. JEDER
+    /// (build_app.sh beendet die alte App vor dem Austausch) → Neustart → Health-Check. JEDER
     /// Fehlschlag stellt das Repo auf den vorherigen Commit zurück (Rollback);
     /// schlägt der Self-Health-Check nach dem Neustart fehl, wird ebenso
     /// zurückgesetzt, neu gebaut und neu gestartet. Das Endergebnis landet als
@@ -83,6 +83,7 @@ final class AppUpdate {
         umgebung["SHUTDOWN"] = shutdownPfad
         let script = """
         # REPO/STATUS/SHUTDOWN kommen aus der Umgebung (Bug 78).
+        export STUDYSYNC_INSTALL_RESTART=0
         LOG="/tmp/studysync-update.log"
         {
           mkdir -p "$(dirname "$STATUS")"
@@ -103,8 +104,9 @@ final class AppUpdate {
             ROLLBACK=1
           fi
           if [ "$ROLLBACK" = 0 ]; then
+            ALT_PIDS="$(pgrep -x StudySync | tr '\n' ' ')"
             if bash "$REPO/app/build_app.sh"; then
-              echo "== $(date +%H:%M:%S) Build ok, alte App beenden …"
+              echo "== $(date +%H:%M:%S) Build ok, alte App vor Installation beendet"
               # Läuft der Mac gerade herunter oder startet neu? Dann die App
               # weder beenden noch wieder aufstarten – sonst steht sie mitten
               # im Shutdown nochmal auf. Der neue Stand ist installiert und
@@ -113,21 +115,6 @@ final class AppUpdate {
                 echo "== $(date +%H:%M:%S) HERUNTERFAHREN läuft – kein App-Neustart =="
                 printf '{"status":"ok","zeit":"%s","meldung":"Update installiert, aber nicht neu gestartet – der Mac fuhr gerade herunter. StudySync startet beim nächsten Anmelden mit dem neuen Stand."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
                 exit 0
-              fi
-              # Bug 86: Erst die Alt-Instanz erfassen, dann beenden und auf
-              # ihr tatsächliches Ende warten – sonst meldet der Health-Check
-              # weiter unten einen Prozess, der nur das Beiben verzögert.
-              ALT_PIDS="$(pgrep -x StudySync | tr '\n' ' ')"
-              pkill -x StudySync || true
-              echo "== $(date +%H:%M:%S) pkill exit=$? (Alt: $ALT_PIDS) =="
-              for _ in $(seq 1 20); do
-                pgrep -x StudySync >/dev/null || break
-                sleep 0.5
-              done
-              if pgrep -x StudySync >/dev/null; then
-                echo "== $(date +%H:%M:%S) Alt-Instanz hängt noch – pkill -9 =="
-                pkill -9 -x StudySync || true
-                sleep 1
               fi
               open "$ZIEL"
               echo "== $(date +%H:%M:%S) Neustart angestoßen ($ZIEL) =="

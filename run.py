@@ -42,7 +42,7 @@ from playwright.sync_api import sync_playwright
 BASE_URL = "https://ilias.uni-freiburg.de"
 LOGIN_URL = f"{BASE_URL}/login.php?client_id=unifreiburg&cmd=force_login"
 MEIN_BEREICH_URL = (
-    f"{BASE_URL}/ilias.php?baseClass=ilPersonalDesktopGUI&cmd=jumpToSelectedItems"
+    f"{BASE_URL}/ilias.php?baseClass=ilMembershipOverviewGUI"
 )
 
 HERE = Path(__file__).resolve().parent
@@ -392,7 +392,9 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
     return browser, context, page
 
 
-COURSE_LINK_RE = re.compile(r"(?:goto\.php|goto_)/?(?:crs|grp)/?(\d+)")
+COURSE_LINK_RE = re.compile(
+    r"(?:goto\.php/(?:crs|grp)/|goto_(?:crs|grp)_|[?&]target=_?(?:crs|grp)_|_(?:crs|grp)_)(\d+)"
+)
 REF_LINK_RE = re.compile(r"ref_id=(\d+)")
 CONTAINER_INDICATORS = ["_crs_", "cmd=view"]
 
@@ -420,39 +422,52 @@ def absolutize_link(href: str) -> str:
 
 
 def get_courses(page) -> list[dict]:
-    """Findet Kurse über die 'Mein Bereich'-Seite (ILIAS 7+/9).
+    """Liest Kurs-/Gruppen-Boxen ohne Wartezeiten pro fehlendem Titel.
 
-    Bevorzugt die Mitgliedschafts-Übersicht (ilMembershipOverviewGUI), die Kurse
-    und Gruppen als `.il-item`-Boxen mit `goto.php/crs/<id>`/`goto.php/grp/<id>`
-    Links darstellt.
+    Die Titelvarianten werden gemeinsam im vorhandenen DOM geprüft. Einzelne
+    Locator-Aufrufe mit Timeout kosteten auf der aktuellen Übersicht 3 s pro
+    Kurs, weil erst die dritte Titelvariante (h4) vorhanden war.
     """
-    # Nur navigieren, wenn wir nicht schon auf der Mitgliederübersicht sind
-    # (ein erneutes goto auf dieselbe URL kann in einer Redirect-Schleife hängen).
-    # Messen gegen den SCRIPT-Namen (ilias.php) geht nicht – der taucht auf nahezu
-    # jeder ILIAS-Unterseite auf. Stattdessen auf den Navigations-Parameter prüfen.
     on_overview = (
-        "jumpToSelectedItems" in page.url
-        or "ilMembershipOverviewGUI" in page.url
+        "baseclass=ilmembershipoverviewgui" in page.url.lower()
         or page.locator(".il-item").count() > 0
     )
     if not on_overview:
+        if not goto_with_retry(page, MEIN_BEREICH_URL):
+            return []
+
+    # Nur einmal auf den Listenaufbau warten, falls die Übersicht dynamisch
+    # erscheint. Bereits vorhandene Listen brauchen überhaupt keine Pause.
+    klassische_links = "a[href*='_crs_'], a[href*='_grp_'], a[href*='target=crs_'], a[href*='target=grp_']"
+    listen_selector = f".il-item, {klassische_links}"
+    if page.locator(listen_selector).count() == 0:
         try:
-            page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_timeout(1500)
+            page.wait_for_selector(listen_selector, timeout=1500)
         except PlaywrightTimeoutError:
             pass
-    courses = []
-    seen = set()
 
-    # a) ILIAS-Mitgliederübersicht: .il-item Boxen
-    items = page.locator(".il-item")
-    icnt = items.count()
-    for i in range(icnt):
-        try:
-            item = items.nth(i)
-            # Kurs-/Gruppen-Link innerhalb der Box
-            link = item.locator("a[href*='goto.'], a[href*='goto_'], a[href*='goto.php']").first
-            href = link.get_attribute("href") or ""
+    raw = page.eval_on_selector_all(
+        ".il-item",
+        """items => items.map(item => {
+            const link = item.querySelector("a[href*='goto.'], a[href*='goto_'], a[href*='goto.php']");
+            if (!link) return null;
+            let name = '';
+            for (const selector of ['.il-mobile-info-heading', 'h3', 'h4', '.il-item-title', '.il-item__title', 'strong', 'b']) {
+                const el = item.querySelector(selector);
+                if (el && el.innerText.trim()) {
+                    name = el.innerText.trim();
+                    break;
+                }
+            }
+            return {href: link.getAttribute('href') || '', name: name || link.innerText.trim()};
+        }).filter(Boolean)""",
+    )
+
+    def kurse_aus(eintraege: list[dict]) -> list[dict]:
+        courses = []
+        seen = set()
+        for item in eintraege:
+            href = item.get("href") or ""
             m = COURSE_LINK_RE.search(href)
             if not m:
                 continue
@@ -460,46 +475,22 @@ def get_courses(page) -> list[dict]:
             if cid in seen:
                 continue
             seen.add(cid)
-            # Titel aus Überschrift nehmen
-            name = ""
-            for sel in [".il-mobile-info-heading", "h3", "h4", ".il-item-title", ".il-item__title", "strong", "b"]:
-                el = item.locator(sel).first
-                try:
-                    t = el.inner_text(timeout=1500).strip()
-                    if t:
-                        name = t
-                        break
-                except Exception:
-                    continue
-            if not name:
-                name = link.inner_text().strip() or str(cid)
-            courses.append({"id": cid, "name": name, "url": absolutize_link(href)})
-        except Exception:
-            continue
+            courses.append({"id": cid, "name": (item.get("name") or "").strip() or str(cid),
+                            "url": absolutize_link(href)})
+        return courses
 
+    courses = kurse_aus(raw)
     if courses:
         return courses
 
-    # b) Fallback: klassische goto-..._crs_-Links
-    links = page.locator("a[href*='_crs_']")
-    cnt = links.count()
-    for i in range(cnt):
-        try:
-            link = links.nth(i)
-            href = link.get_attribute("href") or ""
-            m = COURSE_LINK_RE.search(href)
-            if not m:
-                continue
-            cid = int(m.group(1))
-            if cid in seen:
-                continue
-            seen.add(cid)
-            name = link.inner_text().strip() or str(cid)
-            courses.append({"id": cid, "name": name, "url": absolutize_link(href)})
-        except Exception:
-            continue
-
-    return courses
+    # Ältere ILIAS-Oberflächen bieten statt Boxen klassische Sprunglinks.
+    raw = page.eval_on_selector_all(
+        klassische_links,
+        """links => links.map(link => ({
+            href: link.getAttribute('href') || '', name: link.innerText.trim()
+        }))""",
+    )
+    return kurse_aus(raw)
 
 
 def select_courses_interactively(courses: list[dict]) -> list[dict]:

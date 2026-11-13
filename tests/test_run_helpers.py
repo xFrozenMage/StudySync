@@ -2056,3 +2056,82 @@ class NavigationCacheTest(unittest.TestCase):
         self.response.url = "https://anmeldung.example/login"
         self.sammle()
         self.assertIsNone(self.cache._laden(self.URL))
+
+
+class KursUebersichtTest(unittest.TestCase):
+    def setUp(self):
+        self.page = mock.Mock()
+        self.page.url = 'https://ilias.uni-freiburg.de/ilias.php?baseClass=ilmembershipoverviewgui'
+        self.page.locator.return_value.count.return_value = 1
+
+    def test_kurse_gruppen_relative_links_und_duplikate(self):
+        self.page.eval_on_selector_all.return_value = [
+            {'href': '/goto.php/crs/42', 'name': 'Datenbanken'},
+            {'href': '/goto.php/crs/43', 'name': 'Betriebssysteme'},
+            {'href': '/goto.php/crs/42', 'name': 'Doppelter Link'},
+            {'href': '//ilias.uni-freiburg.de/goto.php/grp/44', 'name': 'Tutorat'},
+            {'href': '/goto.php/file/45', 'name': 'Keine Veranstaltung'},
+            {'href': '', 'name': 'Kein Link'},
+        ]
+        self.assertEqual(run.get_courses(self.page), [
+            {'id': 42, 'name': 'Datenbanken', 'url': 'https://ilias.uni-freiburg.de/goto.php/crs/42'},
+            {'id': 43, 'name': 'Betriebssysteme', 'url': 'https://ilias.uni-freiburg.de/goto.php/crs/43'},
+            {'id': 44, 'name': 'Tutorat', 'url': 'https://ilias.uni-freiburg.de/goto.php/grp/44'},
+        ])
+        self.page.eval_on_selector_all.assert_called_once()
+        self.page.wait_for_selector.assert_not_called()
+        self.page.goto.assert_not_called()
+
+    def test_klassische_kurs_und_gruppenlinks(self):
+        self.page.eval_on_selector_all.side_effect = [[], [
+            {'href': '/goto.php?target=crs_12', 'name': 'Kurs A'},
+            {'href': '/goto.php?target=_crs_13', 'name': 'Kurs B'},
+            {'href': '/goto_crs_14.html', 'name': 'Kurs C'},
+            {'href': '/goto_grp_15.html', 'name': 'Gruppe'},
+        ]]
+        self.assertEqual([c['id'] for c in run.get_courses(self.page)], [12, 13, 14, 15])
+
+    def test_unbenannter_kurs_verwendet_id(self):
+        self.page.eval_on_selector_all.return_value = [{'href': '/goto.php/crs/42', 'name': ' '}]
+        self.assertEqual(run.get_courses(self.page)[0]['name'], '42')
+
+    def test_veraltete_uebersicht_navigiert_zum_aktuellen_ziel(self):
+        self.page.url = 'https://ilias.uni-freiburg.de/ilias.php?baseClass=ilPersonalDesktopGUI&cmd=jumpToSelectedItems'
+        self.page.locator.return_value.count.return_value = 0
+        self.page.eval_on_selector_all.side_effect = [[], []]
+        with mock.patch.object(run, 'goto_with_retry', return_value=True) as goto:
+            self.assertEqual(run.get_courses(self.page), [])
+        goto.assert_called_once_with(self.page, run.MEIN_BEREICH_URL)
+        self.assertIn('baseClass=ilMembershipOverviewGUI', run.MEIN_BEREICH_URL)
+        self.page.wait_for_timeout.assert_not_called()
+        self.page.wait_for_selector.assert_called_once()
+
+    def test_navigation_scheitert_liefert_keine_alte_kursliste(self):
+        self.page.url = 'https://ilias.uni-freiburg.de/anderes'
+        self.page.locator.return_value.count.return_value = 0
+        with mock.patch.object(run, 'goto_with_retry', return_value=False):
+            self.assertEqual(run.get_courses(self.page), [])
+        self.page.eval_on_selector_all.assert_not_called()
+
+    def test_leere_liste_nach_einmaligem_timeout(self):
+        self.page.locator.return_value.count.return_value = 0
+        self.page.wait_for_selector.side_effect = run.PlaywrightTimeoutError('keine Kurse')
+        self.page.eval_on_selector_all.side_effect = [[], []]
+        self.assertEqual(run.get_courses(self.page), [])
+        self.page.wait_for_selector.assert_called_once()
+
+    def test_gueltige_sitzung_nutzt_neue_uebersicht_ohne_erneuten_login(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = Path(directory) / 'session.json'
+            session.write_text('{"cookies": []}')
+            browser, context = mock.Mock(), mock.Mock()
+            context.new_page.return_value = self.page
+            with mock.patch.object(run, 'get_browser_context', return_value=(browser, context)), \
+                 mock.patch.object(run, 'is_logged_in', return_value=True), \
+                 mock.patch.object(run, 'try_auto_login') as login:
+                result = run.ensure_logged_in(None, storage_state_path=session,
+                                              auto_login=True, no_browser_fallback=True)
+            self.assertEqual(result, (browser, context, self.page))
+            self.page.goto.assert_called_once_with(run.MEIN_BEREICH_URL,
+                                                   wait_until='domcontentloaded', timeout=45000)
+            login.assert_not_called()

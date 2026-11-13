@@ -59,6 +59,7 @@ cat > "$CONTENT/Info.plist" <<EOF
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSDocumentsFolderUsageDescription</key><string>StudySync benötigt Zugriff auf den Projektordner in Dokumente, um die Synchronisierung zu starten und deine Einstellungen zu speichern.</string>
     <key>NSRemindersFullAccessUsageDescription</key><string>StudySync legt deine bestätigten Abgabetermine als Erinnerung an.</string>
     <key>NSCalendarsFullAccessUsageDescription</key><string>Für die Anlage von Abgabeterminen als Erinnerung.</string>
     <key>NSAppleEventsUsageDescription</key><string>Zum Öffnen der Erinnerungen-App.</string>
@@ -78,45 +79,69 @@ elif [ -d "$HOME/Applications" ]; then
 else
     mkdir -p "$HOME/Applications" && TARGET="$ALT_INSTALL"
 fi
-# Atomarer Tausch statt rm+cp: Das frisch gebaute Bundle landet erst auf
-# "<TARGET>.new", dann wird per mv getauscht. So gibt es nie ein Zeitfenster,
-# in dem /Applications/StudySync.app fehlt – stirbt der Prozess mittendrin,
-# liegt höchstens ein altes ".old"-Bundle herum (manuell reaktivierbar).
-# Bug 118: Reste eines vorherigen Laufs (z. B. nach einem Abbruch) dürfen
-# nicht in das neue Bundle verschachtelt werden – also vorher bereinigen.
-rm -rf "$TARGET.new" 2>/dev/null || true
-cp -R "$BUNDLE" "$TARGET.new"
-rm -rf "$TARGET.old" 2>/dev/null || true
-mv "$TARGET" "$TARGET.old" 2>/dev/null || true
-mv "$TARGET.new" "$TARGET"
-rm -rf "$TARGET.old"
+# Erst vollständig vorbereiten und signieren. Bei einem Build-/Signaturfehler
+# bleiben die installierte App und ihr laufender Prozess verfügbar.
+STAGING="$TARGET.new"
+rm -rf "$STAGING"
+cp -R "$BUNDLE" "$STAGING"
 # Cleanup vor dem Signieren: xattr/resource-forks und .DS_Store verhindern sonst
 # die Codesignierung ("resource fork ... not allowed").
-xattr -cr "$TARGET" >/dev/null 2>&1 || true
-find "$TARGET" -name ".DS_Store" -delete 2>/dev/null || true
+xattr -cr "$STAGING" >/dev/null 2>&1 || true
+find "$STAGING" -name ".DS_Store" -delete 2>/dev/null || true
 # Ohne gültige Signatur verweigert das Benachrichtigungs- und Berechtigungs-
 # system die Zustellung (UN- und EventKit/TCC-Anfragen). Bevorzugt ein
 # vorhandenes Apple-Development-Zertifikat, sonst ad-hoc.
 DEV_ZERT="$(security find-identity -v -p codesigning 2>/dev/null | grep -o '"[^"]*Apple Development[^"]*"' | head -1 | tr -d '"')"
 if [ -n "$DEV_ZERT" ]; then
-    if codesign --force --deep --sign "$DEV_ZERT" "$TARGET" >/dev/null 2>&1 && codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1; then
+    if codesign --force --deep --sign "$DEV_ZERT" "$STAGING" >/dev/null 2>&1 && codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1; then
         echo "   signiert mit Developer-Zertifikat"
     else
         # Bug 106: Fehler nicht mit || true verschlucken – die Signatur wird
         # danach verifiziert und ein Scheitern bricht den Build ab.
         echo "   Signatur mit Zertifikat fehlgeschlagen => ad-hoc"
-        codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1
-        codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1
+        codesign --force --deep --sign - "$STAGING" >/dev/null 2>&1
+        codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1
         echo "   ad-hoc signiert und verifiziert"
     fi
 else
-    codesign --force --deep --sign - "$TARGET" >/dev/null 2>&1
-    codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1
+    codesign --force --deep --sign - "$STAGING" >/dev/null 2>&1
+    codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1
     echo "   kein Zertifikat => ad-hoc signiert und verifiziert"
 fi
+# Eine laufende Instanz darf ihr Bundle nicht unter den Füßen verlieren:
+# macOS kann ihr danach trotz bestehender Freigabe Dateizugriffe verweigern.
+WAR_AKTIV=0
+if pgrep -x -u "$(id -u)" StudySync >/dev/null; then
+    WAR_AKTIV=1
+    pkill -TERM -x -u "$(id -u)" StudySync || true
+    for _ in {1..20}; do
+        pgrep -x -u "$(id -u)" StudySync >/dev/null || break
+        sleep 0.5
+    done
+    if pgrep -x -u "$(id -u)" StudySync >/dev/null; then
+        echo "StudySync konnte nicht beendet werden. Installation abgebrochen."
+        exit 1
+    fi
+fi
+rm -rf "$TARGET.old"
+if [ -e "$TARGET" ]; then
+    mv "$TARGET" "$TARGET.old"
+fi
+if ! mv "$STAGING" "$TARGET"; then
+    if [ -e "$TARGET.old" ]; then
+        mv "$TARGET.old" "$TARGET"
+    fi
+    exit 1
+fi
+rm -rf "$TARGET.old"
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 "$lsregister" -u "$TARGET" >/dev/null 2>&1 || true
 "$lsregister" -f "$TARGET" >/dev/null 2>&1 || true
+
+# Das Selbstupdate übernimmt Neustart und Health-Check selbst.
+if [ "$WAR_AKTIV" = 1 ] && [ "${STUDYSYNC_INSTALL_RESTART:-1}" = 1 ]; then
+    open "$TARGET"
+fi
 
 echo "[3/3] Fertig: $BUNDLE"
 echo "Installed: $TARGET"

@@ -46,10 +46,19 @@ final class LaufendeProzesse: @unchecked Sendable {
         }
     }
 
-    private func beendeKinder(prozessID pid: pid_t) {
+    func beendeKinder(prozessID pid: pid_t, erzwingen: Bool = false) {
+        if erzwingen, let kinder = kindProzessIDs(von: pid) {
+            // Vor dem Beenden des Elternprozesses erfassen, sonst werden die
+            // Browser-Kinder umgehängt und sind nicht mehr zuordenbar. Nur
+            // Nachkommen genau dieses Versuchs anfassen, nie andere Syncs.
+            for kind in kinder.reversed() { kill(kind, SIGTERM) }
+            if !kinder.isEmpty { usleep(150_000) }
+            for kind in kinder.reversed() { kill(kind, SIGKILL) }
+            return
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        p.arguments = ["-TERM", "-P", String(pid)]
+        p.arguments = [erzwingen ? "-KILL" : "-TERM", "-P", String(pid)]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try? p.run()
@@ -64,5 +73,44 @@ final class LaufendeProzesse: @unchecked Sendable {
         if p.isRunning {
             p.terminate()
         }
+    }
+
+    private func kindProzessIDs(von wurzel: pid_t) -> [pid_t]? {
+        // Eine temporäre Datei statt Pipe verhindert, dass eine große
+        // Prozesstabelle den ps-Prozess beim Schreiben blockiert.
+        let datei = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        guard FileManager.default.createFile(atPath: datei.path, contents: nil) else { return nil }
+        defer { try? FileManager.default.removeItem(at: datei) }
+        guard let ausgabe = try? FileHandle(forWritingTo: datei) else { return nil }
+        defer { try? ausgabe.close() }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/ps")
+        p.arguments = ["-axo", "pid=,ppid="]
+        p.standardOutput = ausgabe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let ende = Date().addingTimeInterval(2)
+        while p.isRunning && Date() < ende { usleep(20_000) }
+        if p.isRunning {
+            kill(p.processIdentifier, SIGKILL)
+            p.waitUntilExit()
+            return nil
+        }
+        guard p.terminationStatus == 0, let text = try? String(contentsOf: datei, encoding: .utf8) else { return nil }
+        var tabelle: [pid_t: [pid_t]] = [:]
+        for zeile in text.split(separator: "\n") {
+            let zahlen = zeile.split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
+            if zahlen.count == 2 { tabelle[zahlen[1], default: []].append(zahlen[0]) }
+        }
+        var ergebnis: [pid_t] = []
+        var offen = [wurzel]
+        var gesehen: Set<pid_t> = [wurzel]
+        while let eltern = offen.popLast() {
+            for kind in tabelle[eltern] ?? [] where gesehen.insert(kind).inserted {
+                ergebnis.append(kind)
+                offen.append(kind)
+            }
+        }
+        return ergebnis
     }
 }
