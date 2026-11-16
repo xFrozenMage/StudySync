@@ -446,6 +446,19 @@ def parallel_pfad(dest: Path) -> Path:
         n += 1
 
 
+def sync_ziel(dest: Path) -> Path:
+    """Bereits verwaltete Parallelfassung wiederfinden, sonst Original prüfen.
+
+    Ein freier (N)-Pfad wird erst nach dem Inhaltsvergleich vergeben. So
+    führt ein verlorener Besitzstand bei identischen Dateien nicht zu Kopien.
+    """
+    if dest.is_file() and not ist_sync_eigentum(dest):
+        kandidat = parallel_pfad(dest)
+        if kandidat.is_file() and ist_sync_eigentum(kandidat):
+            return kandidat
+    return dest
+
+
 def ersetze_mit_version(tmp: Path, dest: Path) -> tuple[str, Path]:
     """Ersetzt dest atomar durch tmp mit Silent-Update-Erkennung.
 
@@ -467,6 +480,11 @@ def ersetze_mit_version(tmp: Path, dest: Path) -> tuple[str, Path]:
                        bei späteren Läufen aktualisiert statt dupliziert wird).
     """
     if dest.is_file() and not ist_sync_eigentum(dest):
+        if dest.stat().st_size == tmp.stat().st_size and datei_sha256(dest) == datei_sha256(tmp):
+            # Gleicher Inhalt beweist keine Herkunft. Nutzerdatei weder
+            # überschreiben noch als löschbares Sync-Eigentum registrieren.
+            tmp.unlink()
+            return "unveraendert", dest
         ziel = parallel_pfad(dest)
         if ist_sync_eigentum(ziel):
             return _ersetze_sync_eigentum(tmp, ziel), ziel

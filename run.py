@@ -96,6 +96,8 @@ from iliascore.quellen import _support as support
 LOGGED_IN_INDICATORS = [
     "a[href*='cmd=logout']",
     "a[href*='logout']",
+    # ILIAS 10 bietet „Abmelden“ als Menüaktion mit Icon statt als Link.
+    ".glyphicon-logout",
     "a[href*='cmd=jumpToSelectedItems']",
 ]
 
@@ -161,7 +163,9 @@ def is_logged_in(page) -> bool:
     if still_on_login_screen(page):
         return False
     try:
-        page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=2500)
+        # Das Abmelden-Menü ist eingeklappt: vorhanden genügt, sichtbar ist es
+        # erst nach Öffnen des Benutzermenüs.
+        page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), state="attached", timeout=2500)
         return True
     except PlaywrightTimeoutError:
         pass
@@ -281,7 +285,7 @@ def try_auto_login(pw, creds=None):
 
         # Erfolg = zurück auf ILIAS mit Login-Indikatoren.
         try:
-            page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=15000)
+            page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), state="attached", timeout=15000)
         except PlaywrightTimeoutError:
             pass
         if is_logged_in(page) and not still_on_login_screen(page):
@@ -361,7 +365,7 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
     logged_in = False
     while time.time() < deadline:
         try:
-            page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=2500)
+            page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), state="attached", timeout=2500)
         except PlaywrightTimeoutError:
             pass
         except Exception as e:
@@ -941,9 +945,7 @@ def _sync_ziel(dest: Path) -> Path:
     diesen Griff würden alle Vorprüfungen auf der Fremddatei landen und jede
     Folgeladung den Kopf der echten Sync-Datei nie wieder lesen.
     """
-    if dest.is_file() and not versions.ist_sync_eigentum(dest):
-        return versions.parallel_pfad(dest)
-    return dest
+    return versions.sync_ziel(dest)
 
 
 def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool = False,
@@ -1097,7 +1099,8 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         # Die Validatoren des HEAD gehören zu genau diesem Inhalt; zusammen
         # mit dem Prüfzeitpunkt ist der nächste Lauf damit ohne Netz möglich.
         gueltigkeit.merke(versions.hash_schluessel(ziel), href,
-                          etag=etag, last_modified=lm, size=len(body))
+                          etag=etag, last_modified=lm, size=len(body),
+                          inhalt_sha256=versions.bytes_sha256(body))
     except SessionAbgelaufenFehler:
         raise
     except Exception as ex:
@@ -1787,6 +1790,12 @@ def _host_erreichbar(host: str, port: int = 443, timeout: float = 5.0) -> bool:
         return False
 
 
+def _registriere_quellendatei(name: str, status: str, pfad: Path) -> None:
+    """Nur wirklich geschriebene Quelldateien als Sync-Bestand erfassen."""
+    if status in {"neu", "version"}:
+        versions.registriere_bestand(Path(pfad))
+
+
 def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None = None,
              auto_login: bool = False, no_browser_fallback: bool = False,
              abgabe_max_age: float | None = None) -> int:
@@ -1855,11 +1864,8 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
                 # Quelle bekommt ihr eigenes Passwort – nicht das der Nachbarn.
                 "creds": get_stdin_credentials(quelle) if auto_login else ("", ""),
                 "pw": None,
-                # Jede Datei, die eine Quelle in einen Fachordner legt, wird hier
-                # in den Besitzstand geschrieben – sonst wüsste das Manifest
-                # nichts von Nextcloud/Daphne/Website und deren Dateien blieben
-                # beim Entfernen des Faches liegen.
-                "on_file": lambda name, status, pfad: versions.registriere_bestand(Path(pfad)),
+                # Übersprungene Nutzerdateien bleiben außerhalb des Besitzstands.
+                "on_file": _registriere_quellendatei,
                 "no_browser": no_browser_fallback,
                 # Wie oft der Abgabe-Scan je Kurs laufen darf (Sekunden, 0 =
                 # immer). Die App spielt hier ihre Einstellung ein; ohne

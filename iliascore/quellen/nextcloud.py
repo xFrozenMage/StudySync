@@ -268,8 +268,9 @@ class WebSession:
         self._throttle(0.8)
         rel_path = rel_path.split("?")[0]
         url = self.download_url(rel_path)
+        dest = versions.sync_ziel(dest)
         schl = versions.hash_schluessel(dest)
-        extra = gueltigkeit.konditions_headers(schl, url) if dest.is_file() else {}
+        extra = gueltigkeit.konditions_headers(schl, url) if gueltigkeit.lokal_bestaetigt(schl, dest) else {}
         status, data, headers = _http(
             self.host,
             self._download_pfad(rel_path),
@@ -278,7 +279,7 @@ class WebSession:
             max_bytes=downloadlimit.grenze(),
         )
         if status == 304:
-            if dest.is_file() and versions.ist_sync_eigentum(dest):
+            if dest.is_file() and gueltigkeit.lokal_bestaetigt(schl, dest):
                 gueltigkeit.merke(schl, url,
                                   etag=gueltigkeit.header(headers, "ETag"),
                                   last_modified=gueltigkeit.header(headers, "Last-Modified"))
@@ -305,7 +306,7 @@ class WebSession:
         gueltigkeit.merke(versions.hash_schluessel(ziel), url,
                           etag=gueltigkeit.header(headers, "ETag"),
                           last_modified=gueltigkeit.header(headers, "Last-Modified"),
-                          size=len(data))
+                          size=len(data), inhalt_sha256=versions.bytes_sha256(data))
         return ergebnis
 
 
@@ -530,6 +531,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
         # eigentliche Zweck des Listings – der Server schickt die ETags
         # ohnehin mit, wir haben sie nur nie ausgewertet.
         eintrag = metas.get(rel) or {}
+        dest = versions.sync_ziel(dest)
         schl = versions.hash_schluessel(dest)
         if gueltigkeit.gleicht(schl, dest,
                                url=session.download_url(rel),

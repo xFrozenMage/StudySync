@@ -274,7 +274,7 @@ class DaphneSession:
         komplett geladen, obwohl der Server die Entscheidung längst selbst
         treffen konnte.
         """
-        dest = Path(dest)
+        dest = versions.sync_ziel(Path(dest))
         schl = versions.hash_schluessel(dest)
         if gueltigkeit.schnell_unveraendert(schl, dest, url):
             return "unveraendert", dest
@@ -287,7 +287,7 @@ class DaphneSession:
 
         alt = gueltigkeit.holen().hole(schl)
         bedingt = (bool(alt) and dest.is_file()
-                   and versions.ist_sync_eigentum(dest))
+                   and gueltigkeit.lokal_bestaetigt(schl, dest))
         extra = gueltigkeit.konditions_headers(schl, url) if bedingt else {}
 
         def anfrage(bedingt: bool):
@@ -306,7 +306,7 @@ class DaphneSession:
         status, data, headers = anfrage(bedingt)
 
         if status == 304:
-            if dest.is_file() and versions.ist_sync_eigentum(dest):
+            if dest.is_file() and gueltigkeit.lokal_bestaetigt(schl, dest):
                 gueltigkeit.merke(
                     schl, url,
                     etag=gueltigkeit.header(headers, "ETag"),
@@ -337,7 +337,7 @@ class DaphneSession:
             versions.hash_schluessel(ziel), url,
             etag=gueltigkeit.header(headers, "ETag"),
             last_modified=gueltigkeit.header(headers, "Last-Modified"),
-            size=len(data),
+            size=len(data), inhalt_sha256=versions.bytes_sha256(data),
         )
         return ergebnis
 

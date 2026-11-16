@@ -107,7 +107,7 @@ class MetaCache:
 
     def merke(self, schluessel: str, url: str | None = None, *,
               etag: str | None = None, last_modified: str | None = None,
-              size: int | None = None) -> None:
+              size: int | None = None, inhalt_sha256: str | None = None) -> None:
         """Trägt die Validatoren der gerade gelesenen Antwort ein.
 
         Nur nicht-leere Werte überschreiben: Ein HEAD, der heute keinen ETag
@@ -125,6 +125,8 @@ class MetaCache:
                 neu["last_modified"] = last_modified.strip()
             if size is not None and int(size) > 0:
                 neu["size"] = int(size)
+            if inhalt_sha256:
+                neu["inhalt_sha256"] = inhalt_sha256
             neu["geprueft"] = time.time()
             self._merk(schluessel, neu)
             self._schreibe()
@@ -243,7 +245,7 @@ def schnell_unveraendert(schluessel: str, ziel: Path, url: str | None = None) ->
     """
     if not ziel.is_file():
         return False
-    if not versions.ist_sync_eigentum(ziel):
+    if not lokal_bestaetigt(schluessel, ziel):
         return False
     eintrag = holen().hole(schluessel)
     if not eintrag:
@@ -257,6 +259,25 @@ def schnell_unveraendert(schluessel: str, ziel: Path, url: str | None = None) ->
     if pruefzeit <= 0:
         return False
     return (time.time() - pruefzeit) < MIN_PRUEFABSTAND_S
+
+
+def lokal_bestaetigt(schluessel: str, ziel: Path) -> bool:
+    """Downloadbestand oder inhaltlich bestätigte Nutzerdatei, ohne Besitznahme.
+
+    Bei Nutzerdateien den tatsächlichen Inhalt prüfen: Eigene Änderungen
+    dürfen auch bei noch gültigem ETag niemals als Serverfassung gelten.
+    """
+    if not ziel.is_file():
+        return False
+    if versions.ist_sync_eigentum(ziel):
+        return True
+    erwartet = (holen().hole(schluessel) or {}).get("inhalt_sha256")
+    if not erwartet:
+        return False
+    try:
+        return versions.datei_sha256(ziel) == erwartet
+    except OSError:
+        return False
 
 
 def gleicht(schluessel: str, ziel: Path, *, url: str | None = None,
@@ -274,7 +295,7 @@ def gleicht(schluessel: str, ziel: Path, *, url: str | None = None,
     mitgeschrieben, nie als alleiniger Beweis gewertet. Für Server ohne
     Validator ist :func:`schnell_unveraendert` der Hebel.
     """
-    if not ziel.is_file() or not versions.ist_sync_eigentum(ziel):
+    if not lokal_bestaetigt(schluessel, ziel):
         return False
     eintrag = holen().hole(schluessel)
     if not eintrag:

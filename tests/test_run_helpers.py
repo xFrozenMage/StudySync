@@ -1823,6 +1823,30 @@ class BedingterGetTest(unittest.TestCase):
         self.assertEqual((self.heads, self.gets), (1, 1))
         self.assertIn("vorhanden", ausgabe)
 
+    def test_wiederhergestellte_identische_datei_bleibt_ohne_besitznahme(self):
+        self.ziel_dir.mkdir()
+        ziel = self.ziel_dir / 'Blatt03.pdf'
+        ziel.write_bytes(b'%PDF-1.4 test')
+        vorher = ziel.stat().st_mtime_ns
+        self._lauf()
+        ausgabe, _ = self._lauf()
+        self.assertEqual((self.heads, self.gets), (1, 1))
+        self.assertIn('überspringen', ausgabe)
+        self.assertEqual(ziel.stat().st_mtime_ns, vorher)
+        self.assertFalse(versions.ist_sync_eigentum(ziel))
+        self.assertFalse(ziel.with_name('Blatt03 (1).pdf').exists())
+
+    def test_eigene_datei_nutzt_beim_zweiten_sync_die_parallelfassung(self):
+        self.ziel_dir.mkdir()
+        ziel = self.ziel_dir / 'Blatt03.pdf'
+        ziel.write_bytes(b'%PDF-eigene Notizen')
+        self._lauf()
+        self._lauf()
+        self.assertEqual((self.heads, self.gets), (1, 1))
+        self.assertEqual(ziel.read_bytes(), b'%PDF-eigene Notizen')
+        self.assertEqual(ziel.with_name('Blatt03 (1).pdf').read_bytes(), b'%PDF-1.4 test')
+        self.assertFalse(ziel.with_name('Blatt03 (2).pdf').exists())
+
     def test_identischer_etag_verhindert_den_get(self):
         """Der stille Fall: Übungsblatt wird geprüft, aber nicht übertragen."""
         from iliascore import gueltigkeit
@@ -2083,6 +2107,20 @@ class LoginErkennungTest(unittest.TestCase):
         page = mock.Mock()
         page.url = run.MEIN_BEREICH_URL
         page.locator.return_value.count.return_value = 0
+        self.assertTrue(run.is_logged_in(page))
+
+    def test_ilias10_versteckte_abmelden_aktion_erkennt_login(self):
+        page = mock.Mock()
+        page.url = run.MEIN_BEREICH_URL
+        page.locator.return_value.count.return_value = 0
+
+        def warte(selector, **kwargs):
+            if '.glyphicon-logout' in selector and kwargs.get('state') == 'attached':
+                return
+            raise run.PlaywrightTimeoutError('Abmelden ist im eingeklappten Menü')
+
+        page.wait_for_selector.side_effect = warte
+        page.content.return_value = '<button><span class="glyphicon glyphicon-logout"></span>Abmelden</button>'
         self.assertTrue(run.is_logged_in(page))
 
 

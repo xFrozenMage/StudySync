@@ -149,6 +149,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     2. ``If-None-Match``/``If-Modified-Since`` – der Server antwortet mit
        ``304`` und schickt nichts; der Körper wird nie übertragen.
     """
+    dest = versions.sync_ziel(dest)
     schl = versions.hash_schluessel(dest)
     if gueltigkeit.schnell_unveraendert(schl, dest, url):
         return "unveraendert", dest
@@ -161,7 +162,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
 
     alt = gueltigkeit.holen().hole(schl)
     konditional = (_bedingt and bool(alt) and dest.is_file()
-                   and versions.ist_sync_eigentum(dest))
+                   and gueltigkeit.lokal_bestaetigt(schl, dest))
 
     req = urllib.request.Request(url, method="GET")
     req.add_header("User-Agent", "StudySync/0.1")
@@ -174,7 +175,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     status, data, headers = tls.fetch(req, timeout=timeout, versuche=versuche,
                                       max_bytes=downloadlimit.grenze())
     if status == 304:
-        if dest.is_file():
+        if gueltigkeit.lokal_bestaetigt(schl, dest):
             # Der Server hat bestätigt: nichts geändert. Nur die Prüfzeit
             # auffrischen – nichts laden, nichts schreiben.
             gueltigkeit.merke(schl, url,
@@ -203,7 +204,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     gueltigkeit.merke(versions.hash_schluessel(ziel), url,
                       etag=gueltigkeit.header(headers, "ETag"),
                       last_modified=gueltigkeit.header(headers, "Last-Modified"),
-                      size=len(data))
+                      size=len(data), inhalt_sha256=versions.bytes_sha256(data))
     return ergebnis
 
 
