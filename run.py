@@ -96,12 +96,7 @@ from iliascore.quellen import _support as support
 LOGGED_IN_INDICATORS = [
     "a[href*='cmd=logout']",
     "a[href*='logout']",
-    ".ilMainMenu",
-    ".ilTopBar",
-    "#il_top_nav",
     "a[href*='cmd=jumpToSelectedItems']",
-    ".ilMainHeader",
-    ".ilHeader",
 ]
 
 
@@ -161,6 +156,10 @@ def _valid_session(path) -> bool:
 
 
 def is_logged_in(page) -> bool:
+    # Auch Gäste sehen die Kursübersicht samt .ilHeader. Nur Merkmale einer
+    # angemeldeten Sitzung zählen; Loginseiten können dieselbe Navigation haben.
+    if still_on_login_screen(page):
+        return False
     try:
         page.wait_for_selector(", ".join(LOGGED_IN_INDICATORS), timeout=2500)
         return True

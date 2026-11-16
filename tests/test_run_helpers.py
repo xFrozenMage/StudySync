@@ -2058,6 +2058,34 @@ class NavigationCacheTest(unittest.TestCase):
         self.assertIsNone(self.cache._laden(self.URL))
 
 
+class LoginErkennungTest(unittest.TestCase):
+    def test_gastuebersicht_mit_allgemeinem_header_ist_nicht_angemeldet(self):
+        page = mock.Mock()
+        page.url = run.MEIN_BEREICH_URL
+        page.locator.return_value.count.return_value = 0
+        page.content.return_value = '<div class="ilHeader">Meine Kurse</div>'
+
+        def warte(selector, **kwargs):
+            if '.ilHeader' in selector:
+                return
+            raise run.PlaywrightTimeoutError('Kein Anmeldemerkmal')
+
+        page.wait_for_selector.side_effect = warte
+        self.assertFalse(run.is_logged_in(page))
+
+    def test_loginseite_gilt_auch_mit_navigation_nicht_als_angemeldet(self):
+        page = mock.Mock()
+        page.url = run.LOGIN_URL
+        self.assertFalse(run.is_logged_in(page))
+        page.wait_for_selector.assert_not_called()
+
+    def test_angemeldete_sitzung_mit_logout_link(self):
+        page = mock.Mock()
+        page.url = run.MEIN_BEREICH_URL
+        page.locator.return_value.count.return_value = 0
+        self.assertTrue(run.is_logged_in(page))
+
+
 class KursUebersichtTest(unittest.TestCase):
     def setUp(self):
         self.page = mock.Mock()
