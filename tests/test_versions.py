@@ -182,3 +182,63 @@ class ErsetzeMitVersionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_lokale_aenderung_bleibt_neben_neuer_datei(tmp_path):
+    ziel = tmp_path / "Blatt.pdf"
+    ziel.write_bytes(b"%PDF-download")
+    versions.registriere_bestand(ziel)
+    ziel.write_bytes(b"%PDF-mit-Notizen")
+    neu = tmp_path / "neu.part"
+    neu.write_bytes(b"%PDF-download")
+
+    status, kopie = versions.ersetze_mit_version(neu, ziel)
+
+    assert status == "parallel"
+    assert kopie != ziel
+    assert kopie.read_bytes() == b"%PDF-download"
+    assert ziel.read_bytes() == b"%PDF-mit-Notizen"
+    assert not versions.ist_sync_eigentum(ziel)
+
+
+def test_fehlgeschlagene_sicherung_laesst_original_stehen(tmp_path, monkeypatch):
+    import pytest
+
+    ziel = tmp_path / "Blatt.pdf"
+    ziel.write_bytes(b"%PDF-alt")
+    versions.registriere_bestand(ziel)
+    neu = tmp_path / "neu.part"
+    neu.write_bytes(b"%PDF-neu")
+
+    def kein_platz(*args):
+        raise OSError("Kein Platz für die Sicherung")
+
+    monkeypatch.setattr(versions.shutil, "copy2", kein_platz)
+    with pytest.raises(OSError, match="Kein Platz"):
+        versions.ersetze_mit_version(neu, ziel)
+    assert ziel.read_bytes() == b"%PDF-alt"
+
+
+def test_gleichnamige_quellen_erhalten_stabile_getrennte_ziele(tmp_path):
+    datei = tmp_path / "Einführung.pdf"
+    erste = versions.dokument_ziel(datei, "web:a")
+    zweite = versions.dokument_ziel(datei, "web:b")
+    assert erste != zweite
+    assert versions.dokument_ziel(datei, "web:b") == zweite
+    assert versions.dokument_ziel(datei, "web:a") == erste
+
+
+def test_parallelfassung_reserviert_den_tatsaechlichen_pfad(tmp_path):
+    basis = tmp_path / "Blatt.pdf"
+    basis.write_bytes(b"Privat")
+    erster_pfad = versions.dokument_ziel(basis, "web:erstes-blatt")
+    neu = tmp_path / "neu.part"
+    neu.write_bytes(b"%PDF-erstes")
+
+    _, parallel = versions.ersetze_mit_version(neu, erster_pfad)
+
+    neu.write_bytes(b"%PDF-erstes")
+    assert versions.ersetze_mit_version(neu, erster_pfad) == ("unveraendert", parallel)
+    assert versions.dokument_ziel(basis, "web:erstes-blatt") == parallel
+    assert versions.dokument_ziel(parallel, "web:zweites-blatt") != parallel
+    assert parallel.read_bytes() == b"%PDF-erstes"
+    assert basis.read_bytes() == b"Privat"

@@ -95,14 +95,15 @@ def cache_laden(pfad: Path | str | None = None) -> dict:
 def cache_speichern(eintraege: dict, pfad: Path | str | None = None) -> None:
     """Atomar schreiben, damit ein Abbruch mitten im Sync nichts zerstört."""
     from .config import atomic_write_text
+    from .versions import _datei_sperre
 
     p = _pfad(pfad)
-    alt = cache_laden(pfad)
-    alt.update({k: v for k, v in eintraege.items() if isinstance(v, dict)})
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(p, json.dumps(
-            {"version": VERSION, "bindungen": alt}, indent=2, sort_keys=True))
+        with _datei_sperre(p):
+            alt = cache_laden(pfad)
+            alt.update({k: v for k, v in eintraege.items() if isinstance(v, dict)})
+            atomic_write_text(p, json.dumps(
+                {"version": VERSION, "bindungen": alt}, indent=2, sort_keys=True))
     except OSError:
         # Ohne Cache ist die Discovery nur teurer, nicht kaputt.
         pass

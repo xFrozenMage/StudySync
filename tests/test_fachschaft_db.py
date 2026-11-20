@@ -324,13 +324,16 @@ def test_download_all_for_course(tmp_path):
 
 class _FakeResp:
     def __init__(self, body=b"<html></html>", status=200, url="https://db.fachschaft.tf/x"):
-        self._body = body
+        self._body = __import__("io").BytesIO(body)
         self.status = status
         self._url = url
         self.headers = {}
 
-    def read(self):
-        return self._body
+    def read(self, size=-1):
+        return self._body.read(size)
+
+    def close(self):
+        self._body.close()
 
     def geturl(self):
         return self._url
@@ -572,7 +575,9 @@ def test_download_meldt_vorhandene_dateien_als_vorhanden(tmp_path):
     katalog = [_sub(30)]
     zielordner = ziel / MAIN_FOLDER / SUBFOLDER_ALTKLAUSUREN / "SoSe 2024"
     zielordner.mkdir(parents=True)
-    (zielordner / "Blatt.pdf").write_bytes(b"%PDF-1.4")
+    datei = fachschaft_db.versions.dokument_ziel(zielordner / "Blatt.pdf", "kladaba:30")
+    datei.write_bytes(b"%PDF-1.4")
+    fachschaft_db.versions.registriere_bestand(datei)
 
     mock_session = MagicMock()
     ereignisse = []
@@ -804,8 +809,8 @@ def test_cache_frisch_meldet_den_stand():
     assert gemeldet == [([1, 2, 3], "cache")]
 
 
-def test_cache_alt_prueft_nur_seite_eins():
-    """Sechs Stunden alt, Seite 1 unverändert: eine Anfrage statt vier."""
+def test_cache_alt_aktualisiert_einseitigen_katalog():
+    """Ein abgelaufener Katalog wird frisch geladen und gemeldet."""
     _cache_befuellen(alter_s=10 * 24 * 3600)
     mock = MagicMock()
     mock.fetch.return_value = (200, "u", _seite([1, 2, 3], 1))
@@ -816,10 +821,9 @@ def test_cache_alt_prueft_nur_seite_eins():
         on_stand=lambda s, q: gemeldet.append(([x.id for x in s], q)),
     )
 
-    assert mock.fetch.call_count == 1, "nur Seite 1 prüfen, nicht alle vier"
+    assert mock.fetch.call_count == 1
     assert [s.id for s in subs] == [1, 2, 3]
-    # Der Inhalt ist derselbe, also wird er nur einmal gemeldet.
-    assert gemeldet == [([1, 2, 3], "cache")]
+    assert gemeldet == [([1, 2, 3], "cache"), ([1, 2, 3], "frisch")]
 
 
 def test_cache_alt_verlaengert_und_verhindert_erneute_anfrage():
@@ -974,3 +978,46 @@ def test_hole_katalog_schreibt_den_cache(cache_datei):
     """Gegenprobe: mit `cache_verwenden` wird sehr wohl geschrieben."""
     fachschaft_db.hole_katalog(380, session=_mock_mit(_seite([1], 1)), cache_verwenden=True)
     assert cache_datei.exists()
+
+
+def test_cache_trennt_unterschiedliche_dozenten():
+    _cache_befuellen(course_id=7, ids=(1, 2))
+    for dozent, ids in [(20, [10]), (30, [31, 32])]:
+        session = _mock_mit(_seite(ids, 1))
+        geladen = fachschaft_db.hole_katalog(7, dozent, session, cache_verwenden=True)
+        assert [s.id for s in geladen] == ids
+        geladen = fachschaft_db.hole_katalog(7, dozent, MagicMock(), cache_verwenden=True)
+        assert [s.id for s in geladen] == ids
+    assert [s.id for s in fachschaft_db.lade_katalog_cache(7)[0]] == [1, 2]
+
+
+def test_klausur_pdf_akzeptiert_weder_html_noch_unvollstaendige_antwort(tmp_path):
+    import pytest
+
+    sess = _sle_session()
+    ziel = tmp_path / "Klausur.pdf"
+    html = _FakeResp(b"<html>Serverfehler</html>")
+    html.headers["Content-Type"] = "text/html"
+    kurz = _FakeResp(b"%PDF-unvollstaendig")
+    kurz.headers["Content-Length"] = "300"
+    with patch.object(sess._opener, "open", side_effect=[html, kurz]):
+        with pytest.raises(ValueError, match="PDF"):
+            sess.download_file("/download/1", ziel)
+        with pytest.raises(OSError, match="Unvollständige Antwort"):
+            sess.download_file("/download/1", ziel)
+    assert not list(tmp_path.iterdir())
+
+
+def test_download_limit_gilt_auch_nach_janus_anmeldung(tmp_path, monkeypatch):
+    import pytest
+
+    sess = _sle_session()
+    ziel = tmp_path / "Klausur.pdf"
+    login = _FakeResp(url="https://janus.fachschaft.tf/accounts/login/")
+    gross = _FakeResp(b"<html>" + b"a" * 128 + b"</html>")
+    gross.headers["Content-Type"] = "text/html"
+    monkeypatch.setattr(fachschaft_db.downloadlimit, "MAX_DOWNLOAD_BYTES", 64)
+    with patch.object(sess._opener, "open", side_effect=[login, gross]), patch.object(sess, "login", return_value=True):
+        with pytest.raises(fachschaft_db.downloadlimit.ZuGrossError):
+            sess.download_file("/download/1", ziel, auto_login_creds=("test", "test"))
+    assert not list(tmp_path.iterdir())

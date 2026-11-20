@@ -87,7 +87,7 @@ class RunHelpersTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             dest = Path(d, "test.txt")
             dest.write_bytes(b"alte sync datei")
-            versions.holen().setze(versions.hash_schluessel(dest), "alther")
+            versions.registriere_bestand(dest)
             tmp = Path(d, "test.txt.part")
             tmp.write_bytes(b"%PDF-neu")
             with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -416,7 +416,7 @@ class UmbenennenTest(unittest.TestCase):
 
             ausgabe = self._aufrufen(cfg, "Mathe II")
 
-            self.assertEqual(cfg["fach"][0]["name"], "Mathe II")
+            self.assertEqual(cfg["fach"][0]["name"], "Altes Fach")
             self.assertTrue((dl / "Altes Fach").exists(), "alter Ordner muss bleiben")
             self.assertTrue((dl / "Mathe II" / "wichtig.pdf").exists())
             self.assertIn("existiert schon", ausgabe)
@@ -1655,7 +1655,8 @@ class IliasBeobachtungTest(unittest.TestCase):
             return None
 
         with mock.patch.object(run, "_sammle_eintraege", side_effect=sammle), \
-             mock.patch.object(run, "http_opener", return_value=(None, None)):
+             mock.patch.object(run, "http_opener", return_value=(None, None)), \
+             mock.patch.object(run, "download_one", return_value=True):
             run.download_item_recursive(
                 None, "/kurs", Path(tempfile.mkdtemp()), set(), 0,
                 endungen_gesehen=gesehen,

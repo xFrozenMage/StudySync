@@ -693,7 +693,7 @@ struct DateiregelnSicht: View {
                 Toggle("Nur Dateien mit Stichworten einschließen", isOn: $includeStichworte)
                     .font(.system(size: 10, design: .rounded))
                     .toggleStyle(.switch)
-                    .onChange(of: includeStichworte) { _ in
+                    .onChange(of: includeStichworte) { _, _ in
                         // Nicht beim Laden: `onAppear` setzt den Wert aus der
                         // Bindung, und das darf nichts speichern.
                         guard geladen else { return }
@@ -719,13 +719,13 @@ struct DateiregelnSicht: View {
         // Nach einer Ermittlung die Arbeitskopie nachziehen – aber nur solange
         // der Nutzer nichts angefasst hat. Sonst würde ein Klick auf
         // „Neu ermitteln" seine Auswahl verschieben.
-        .onChange(of: ermittlung?.geprueft ?? 0) { _ in
+        .onChange(of: ermittlung?.geprueft ?? 0) { _, _ in
             guard !angefasst else { return }
             endungen = vorauswahl
         }
         // Die Stichworte kommen als Binding aus dem Chips-Feld; für den
         // Speichern brauchen sie denselben Weg wie die Endungen.
-        .onChange(of: stichworte) { _ in
+        .onChange(of: stichworte) { _, _ in
             guard geladen else { return }
             angefasst = true
             speichern()

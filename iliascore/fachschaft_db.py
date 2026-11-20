@@ -17,7 +17,9 @@ Architektur & Features:
 """
 from __future__ import annotations
 
+import contextlib
 import difflib
+import hashlib
 import html
 import http.cookiejar
 import json
@@ -394,7 +396,7 @@ class FachschaftDBSession:
             try:
                 with self._opener.open(req, timeout=timeout) as resp:
                     self._letzter_request_ts = time.monotonic()
-                    content = resp.read().decode("utf-8", "replace")
+                    content = downloadlimit.lies_listung(resp).decode("utf-8", "replace")
                     return resp.status, resp.geturl(), content
             except urllib.error.HTTPError as e:
                 self._letzter_request_ts = time.monotonic()
@@ -516,101 +518,48 @@ class FachschaftDBSession:
         """
         full_url = url if url.startswith("http") else f"{BASE_URL}{url}"
         dest_path = Path(dest_path)
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        part_path = dest_path.with_suffix(dest_path.suffix + ".part")
+        part_path = versions.temp_download_pfad(dest_path)
 
-        def _do_request() -> urllib.response.addinfourl:
+        for versuch in range(2):
             hostlimiter.wartez(full_url)
-            req = urllib.request.Request(full_url, method="GET")
-            req.add_header("User-Agent", "StudySync/0.1 (Macintosh; Intel Mac OS X)")
-            req.add_header("Referer", SUBMISSION_URL)
-            return self._opener.open(req, timeout=40.0)
-
-        try:
-            resp = _do_request()
-        except urllib.error.HTTPError as e:
-            if e.code in (401, 403) and auto_login_creds:
-                self.login(auto_login_creds[0], auto_login_creds[1])
-                resp = _do_request()
-            else:
-                raise
-
-        # Prüfung auf Weiterleitung zum Janus-Login
-        parsed_resp = urllib.parse.urlparse(resp.geturl())
-        if parsed_resp.hostname == JANUS_HOST or "/accounts/login" in parsed_resp.path:
-            if auto_login_creds:
-                self.login(auto_login_creds[0], auto_login_creds[1])
-                resp = _do_request()
-                parsed_after = urllib.parse.urlparse(resp.geturl())
-                if parsed_after.hostname == JANUS_HOST or "/accounts/login" in parsed_after.path:
-                    raise AuthenticationRequiredError("Janus SSO Login erforderlich für Datei-Download.")
-            else:
-                raise AuthenticationRequiredError("Janus SSO Login erforderlich für Datei-Download.")
-
-        # Dateiinhalt empfangen und streamen
-        total_len = resp.headers.get("Content-Length")
-        total_bytes = int(total_len) if total_len and total_len.isdigit() else None
-        # Download-Grenze (Bug 34): schon die angekündigte Größe bricht den
-        # Download ab, statt Minuten an Bytes zu saugen.
-        if downloadlimit.ist_zu_gross(total_bytes):
-            raise downloadlimit.ZuGrossError(total_bytes)
-        received = 0
-
-        # Sicherheitsprüfung: Wenn der Content-Type text/html ist und die Datei klein ist,
-        # handelt es sich möglicherweise um eine Janus-Fehlerseite
-        content_type = resp.headers.get("Content-Type", "").lower()
-        if "text/html" in content_type and (total_bytes is None or total_bytes < 100_000):
-            sample = resp.read()
-            if b"Janus" in sample or b"Sign In" in sample or b"login" in sample:
-                if not auto_login_creds:
-                    raise AuthenticationRequiredError("Janus SSO Login erforderlich (HTML-Login-Antwort erhalten).")
-                self.login(auto_login_creds[0], auto_login_creds[1])
-                resp = _do_request()
-                # Bug 33: Auch die Antwort NACH dem Re-Login muss auf eine
-                # Login-Seite geprüft werden – ein fehlgeschlagener Login
-                # liefert weiterhin die Janus-Seite, die dann fälschlich als
-                # Dateiinhalt gespeichert würde.
-                if "text/html" in resp.headers.get("Content-Type", "").lower():
-                    sample2 = resp.read()
-                    if b"Janus" in sample2 or b"Sign In" in sample2:
-                        raise AuthenticationRequiredError("Janus SSO Login fehlgeschlagen.")
-                    # Kein Login-Marker: reguläre (kleine) HTML-Datei direkt
-                    # ablegen – wie im Nicht-Login-Zweig unten.
-                    with open(part_path, "wb") as fh:
-                        fh.write(sample2)
-                    part_path.replace(dest_path)
-                    return dest_path
-            else:
-                # Trotz HTML als Datei schreiben (manche Skripte/Distributionen sind HTML)
-                with open(part_path, "wb") as fh:
-                    fh.write(sample)
-                part_path.replace(dest_path)
-                return dest_path
-
-        try:
-            with open(part_path, "wb") as fh:
-                while True:
-                    chunk = resp.read(64 * 1024)
-                    if not chunk:
-                        break
-                    fh.write(chunk)
-                    received += len(chunk)
-                    # Chunked-Transfer ohne Content-Length: auch während des
-                    # Lesens an der Grenze abbrechen (Bug 34).
-                    if downloadlimit.ist_zu_gross(received):
-                        raise downloadlimit.ZuGrossError(received)
+            req = urllib.request.Request(full_url, method="GET", headers={
+                "User-Agent": "StudySync/0.1 (Macintosh; Intel Mac OS X)",
+                "Referer": SUBMISSION_URL,
+            })
+            try:
+                with contextlib.closing(self._opener.open(req, timeout=40.0)) as resp:
+                    parsed = urllib.parse.urlparse(resp.geturl())
+                    if parsed.hostname == JANUS_HOST or "/accounts/login" in parsed.path:
+                        raise AuthenticationRequiredError("Janus SSO Login erforderlich.")
+                    data = downloadlimit.lies_mit_grenze(resp)
                     if progress_cb:
-                        progress_cb(received, total_bytes)
-            part_path.replace(dest_path)
-        except Exception:
-            if part_path.exists():
-                try:
-                    part_path.unlink()
-                except OSError:
-                    pass
-            raise
+                        progress_cb(len(data), downloadlimit._content_length(resp) or None)
+                    html_antwort = ("text/html" in resp.headers.get("Content-Type", "").lower()
+                                    or data.lstrip().lower().startswith((b"<!doctype html", b"<html")))
+                    if html_antwort and re.search(rb"janus|sign in|accounts/login|name=[\"'](?:login|password)[\"']", data, re.I):
+                        raise AuthenticationRequiredError("Janus SSO Login erforderlich.")
+                    if dest_path.suffix.lower() == ".pdf" and (html_antwort or not data.startswith(b"%PDF-")):
+                        raise ValueError("Die Antwort enthält keine gültige PDF-Datei.")
+                    if not data:
+                        raise ValueError("Der Server hat eine leere Datei geliefert.")
+            except (AuthenticationRequiredError, urllib.error.HTTPError) as error:
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
+                    if error.code not in (401, 403):
+                        raise
+                if versuch == 0 and auto_login_creds and self.login(*auto_login_creds):
+                    continue
+                raise AuthenticationRequiredError("Janus SSO Login erforderlich.") from error
 
-        return dest_path
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                part_path.write_bytes(data)
+                part_path.replace(dest_path)
+            finally:
+                part_path.unlink(missing_ok=True)
+            return dest_path
+
+        raise RuntimeError("Datei konnte nicht geladen werden.")
 
 
 # ---------------------------------------------------------------------------
@@ -940,18 +889,11 @@ def _seiten_anzahl(html: str) -> int:
 
 
 def _fingerabdruck(erste_seite: list[Submission], seiten: int) -> str:
-    """Kennung des Katalogstands aus Seite 1.
-
-    Bewusst nur Seite 1: die Liste ist neuesten-zuerst sortiert, ein neuer
-    Eintrag verschiebt sich also immer dorthin. Änderungen an alten Zeilen
-    fallen nicht auf – für die Dateien einer Klausur ist das unkritisch, weil
-    erst der Download die Detailseite liest.
-    """
-    neueste = erste_seite[0].id if erste_seite else 0
-    return f"{neueste}:{seiten}:{len(erste_seite)}"
+    daten = json.dumps([seiten, [s.to_dict() for s in erste_seite]], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(daten.encode()).hexdigest()
 
 
-def lade_katalog_cache(course_id: int) -> tuple[list[Submission], str, float] | None:
+def lade_katalog_cache(course_id: int | str) -> tuple[list[Submission], str, float] | None:
     """Liest den gespeicherten Katalog. Liefert (submissions, fingerabdruck, cached_at).
 
     Eine kaputte Datei ist kein Fehler, sondern ein leerer Cache – die Oberfläche
@@ -961,7 +903,7 @@ def lade_katalog_cache(course_id: int) -> tuple[list[Submission], str, float] | 
         return None
     try:
         daten = json.loads(KLADABA_CACHE_FILE.read_text(encoding="utf-8"))
-        eintrag = daten[str(course_id)]
+        eintrag = daten[f"v2:{course_id}"]
         subs = [Submission.from_dict(d) for d in eintrag["submissions"]]
         return subs, str(eintrag["fingerabdruck"]), float(eintrag["cached_at"])
     except (OSError, ValueError, KeyError, TypeError):
@@ -969,7 +911,7 @@ def lade_katalog_cache(course_id: int) -> tuple[list[Submission], str, float] | 
 
 
 def speichere_katalog_cache(
-    course_id: int,
+    course_id: int | str,
     submissions: list[Submission],
     fingerabdruck: str,
     cached_at: float | None = None,
@@ -978,20 +920,22 @@ def speichere_katalog_cache(
     try:
         from .config import atomic_write_text
 
-        alle: dict[str, Any] = {}
-        if KLADABA_CACHE_FILE.exists():
-            try:
-                alle = json.loads(KLADABA_CACHE_FILE.read_text(encoding="utf-8"))
-                if not isinstance(alle, dict):
+        with versions._datei_sperre(KLADABA_CACHE_FILE):
+            alle: dict[str, Any] = {}
+            if KLADABA_CACHE_FILE.exists():
+                try:
+                    alle = json.loads(KLADABA_CACHE_FILE.read_text(encoding="utf-8"))
+                    if not isinstance(alle, dict):
+                        alle = {}
+                except (OSError, ValueError):
                     alle = {}
-            except (OSError, ValueError):
-                alle = {}
-        alle[str(course_id)] = {
-            "cached_at": cached_at if cached_at is not None else time.time(),
-            "fingerabdruck": fingerabdruck,
-            "submissions": [s.to_dict() for s in submissions],
-        }
-        atomic_write_text(KLADABA_CACHE_FILE, json.dumps(alle, ensure_ascii=False))
+            alle = {key: eintrag for key, eintrag in alle.items() if key.startswith("v2:")}
+            alle[f"v2:{course_id}"] = {
+                "cached_at": cached_at if cached_at is not None else time.time(),
+                "fingerabdruck": fingerabdruck,
+                "submissions": [s.to_dict() for s in submissions],
+            }
+            atomic_write_text(KLADABA_CACHE_FILE, json.dumps(alle, ensure_ascii=False))
     except Exception:
         pass
 
@@ -1008,8 +952,7 @@ def hole_katalog(
     Ablauf mit Cache, nach Zahl der Anfragen sortiert:
 
     * Cache jünger als `KLADABA_CACHE_MAX_AGE_S`: **0** Anfragen.
-    * Cache älter, Fingerabdruck auf Seite 1 unverändert: **1** Anfrage.
-    * Fingerabdruck verändert: alle Seiten, also **N** Anfragen.
+    * Abgelaufener Cache: alle Seiten neu laden, auch bei unveränderter erster Seite.
 
     `on_stand(subs, "cache"|"frisch")` meldet jeden Stand, den es zu zeigen
     gibt, in der Reihenfolge, in der er vorliegt. Die Oberfläche malt damit
@@ -1019,16 +962,17 @@ def hole_katalog(
 
     Schlägt der Abruf fehl, wird der Cache ausgegeben statt nichts.
     """
-    cached = lade_katalog_cache(course_id) if cache_verwenden else None
+    cache_key = f"{course_id}:{lecturer_id}" if lecturer_id is not None else course_id
+    cached = lade_katalog_cache(cache_key) if cache_verwenden else None
 
     if cached is not None:
-        subs_alts, fp_alt, cached_at = cached
+        subs_alts, _, cached_at = cached
         if time.time() - cached_at < KLADABA_CACHE_MAX_AGE_S:
             if on_stand:
                 on_stand(subs_alts, "cache")
             return subs_alts
     else:
-        subs_alts, fp_alt, cached_at = [], "", 0.0
+        subs_alts = []
 
     sess = session or FachschaftDBSession()
     basis = f"{SUBMISSION_URL}?course={course_id}"
@@ -1054,17 +998,16 @@ def hole_katalog(
     seiten = min(_seiten_anzahl(html), MAX_SUBMISSION_PAGES)
     fp_neu = _fingerabdruck(erste_seite, seiten)
 
-    if subs_alts and fp_neu == fp_alt:
-        # Nichts Neues auf Seite 1, also die älteren Seiten nicht erneut holen.
-        if cache_verwenden:
-            speichere_katalog_cache(course_id, subs_alts, fp_alt, cached_at=time.time())
-        return subs_alts
-
     ergebnis = list(erste_seite)
     # `&page=1` weglassen: die Startseite trägt die volle Filter-URL.
     basis_mit_seite = basis + "&page="
     for seite in range(2, seiten + 1):
-        _, _, seiten_html = sess.fetch(f"{basis_mit_seite}{seite}", timeout=20.0)
+        try:
+            _, _, seiten_html = sess.fetch(f"{basis_mit_seite}{seite}", timeout=20.0)
+        except Exception:
+            if cached is not None:
+                return subs_alts
+            raise
         ergebnis.extend(_parse_submissions_html(seiten_html))
 
     eindeutig: list[Submission] = []
@@ -1079,7 +1022,7 @@ def hole_katalog(
     # ausdrücklich frische Daten verlangt und soll weder etwas bekommen, das
     # jemand anderes geschrieben hat, noch selbst den Cache verändern.
     if cache_verwenden:
-        speichere_katalog_cache(course_id, eindeutig, fp_neu)
+        speichere_katalog_cache(cache_key, eindeutig, fp_neu)
     if on_stand:
         on_stand(eindeutig, "frisch")
     return eindeutig
@@ -1252,6 +1195,9 @@ def download_all_for_course(
     """
     sess = session or FachschaftDBSession()
     target_base_dir = Path(target_base_dir)
+    main_dir = target_base_dir / MAIN_FOLDER
+    if main_dir.is_symlink():
+        raise ValueError("Der Altklausurenordner darf kein symbolischer Link sein.")
 
     def log(msg: str) -> None:
         if on_log:
@@ -1315,7 +1261,14 @@ def download_all_for_course(
         dest_dir = target_base_dir / MAIN_FOLDER / cat_folder / sem_folder
 
         for f in detail.files:
-            target_file = dest_dir / f.filename
+            if (not f.filename or sem_folder in (".", "..") or f.filename.startswith(".")
+                    or any(c in f.filename for c in ("/", "\\", "\x00"))
+                    or not dest_dir.resolve().is_relative_to(target_base_dir.resolve())):
+                log(f"    [!] Ungültiger Speicherpfad für {f.filename!r}.")
+                emit("fehler", submission_id=sub.id, datei=f.filename, text="Ungültiger Speicherpfad")
+                fehler_anzahl += 1
+                continue
+            target_file = versions.dokument_ziel(dest_dir / f.filename, f"kladaba:{f.file_id}", belegte_meiden=True)
             rel = str(target_file.relative_to(target_base_dir))
             basis = {
                 "submission_id": sub.id,
@@ -1326,7 +1279,9 @@ def download_all_for_course(
                 "dozent": detail.lecturer_name,
                 "kategorie": cat_folder,
             }
-            if target_file.exists() and target_file.stat().st_size > 0:
+            if (target_file.is_file() and not target_file.is_symlink()
+                    and versions.holen().hole(versions.hash_schluessel(target_file)) is not None
+                    and versions.bestand_hash(target_file) == versions.holen().hole(versions.hash_schluessel(target_file))):
                 log(f"    [=] Bereits vorhanden: {rel}")
                 downloaded_files.append(target_file)
                 vorhanden += 1
@@ -1341,16 +1296,18 @@ def download_all_for_course(
 
             log(f"    [↓] Lade: {f.filename} ({detail.semester}, {detail.type_name})...")
             emit("laedt", **basis)
+            temporaer = versions.temp_download_pfad(target_file).with_suffix(target_file.suffix)
             try:
-                saved_path = sess.download_file(
+                sess.download_file(
                     url=f.url,
-                    dest_path=target_file,
+                    dest_path=temporaer,
                     auto_login_creds=auto_login_creds,
                 )
+                _, saved_path = versions.ersetze_mit_version(temporaer, target_file)
+                basis['pfad'] = rel = str(saved_path.relative_to(target_base_dir))
                 neu += 1
                 downloaded_files.append(saved_path)
                 letzter_pfad = saved_path
-                versions.registriere_bestand(saved_path)
                 groesse = saved_path.stat().st_size if saved_path.exists() else 0
                 log(f"    [✓] Gespeichert: {rel}")
                 emit("neu", **basis, groesse=groesse)
@@ -1378,6 +1335,8 @@ def download_all_for_course(
                 log(f"    [!] Fehler beim Download von {f.filename}: {e}")
                 emit("fehler", **basis, text=str(e))
                 fehler_anzahl += 1
+            finally:
+                temporaer.unlink(missing_ok=True)
 
     # --- Übersichtsordner: alle Altklausuren-Dateien als Symlinks hinzufügen ---
     _rebuild_overview_folder(target_base_dir / MAIN_FOLDER, log)
@@ -1400,6 +1359,10 @@ def _rebuild_overview_folder(main_dir: Path, log: Callable[[str], None] | None =
     man alle Materialien auf einen Blick hat – ohne die Dateien zu duplizieren.
     """
     overview_dir = main_dir / SUBFOLDER_ALLE
+    if main_dir.is_symlink() or overview_dir.is_symlink():
+        if log:
+            log("[!] Die Altklausurenübersicht kann unter einem symbolischen Link nicht aufgebaut werden.")
+        return
     overview_dir.mkdir(parents=True, exist_ok=True)
 
     # Alle echten Dateien aus den drei Kategorieordnern einsammeln
@@ -1420,34 +1383,27 @@ def _rebuild_overview_folder(main_dir: Path, log: Callable[[str], None] | None =
 
     # Symlinks für alle gefundenen Dateien erstellen
     for cat_dir in category_dirs:
-        if not cat_dir.exists():
+        if not cat_dir.is_dir() or cat_dir.is_symlink():
             continue
         for real_file in cat_dir.rglob("*"):
-            if not real_file.is_file():
+            if real_file.is_symlink() or real_file.name.startswith(".") or not real_file.is_file():
                 continue
             link_path = overview_dir / real_file.name
-            # Bei Namenskonflikt Semester als Suffix ergänzen
-            if link_path.exists() or link_path.is_symlink():
-                # Prüfe ob der bestehende Symlink schon auf dieselbe Datei zeigt
-                if link_path.is_symlink() and link_path.resolve() == real_file.resolve():
-                    continue  # Korrekt, überspringen
-                # Konflikt: Semesterordner als Suffix einfügen
-                sem = real_file.parent.name  # z. B. "SoSe 2022"
-                stem = real_file.stem
-                suffix = real_file.suffix
-                link_path = overview_dir / f"{stem} ({sem}){suffix}"
-                if link_path.is_symlink() and link_path.resolve() == real_file.resolve():
-                    continue
-
-            try:
-                link_path.symlink_to(real_file.resolve())
-                linked += 1
-                # Die Übersicht besteht nur aus Links. Ohne Eintrag im
-                # Besitzstand gelten sie beim Entfernen des Faches als Dateien
-                # des Nutzers und die leere Übersicht bliebe zurück.
-                versions.registriere_bestand(link_path)
-            except OSError:
-                pass  # Falls das System Symlinks nicht unterstützt, still ignorieren
+            nummer = 0
+            ziel = real_file.resolve()
+            while link_path.exists() or link_path.is_symlink():
+                if link_path.is_symlink() and link_path.resolve() == ziel:
+                    break
+                nummer += 1
+                suffix = f" ({real_file.parent.name})" if nummer == 1 else f" ({real_file.parent.name}, {nummer})"
+                link_path = overview_dir / f"{real_file.stem}{suffix}{real_file.suffix}"
+            else:
+                try:
+                    link_path.symlink_to(ziel)
+                    linked += 1
+                    versions.registriere_bestand(link_path)
+                except OSError:
+                    pass
 
     if log:
         log(f"[📋] Übersichtsordner aktualisiert: {linked} Symlinks erstellt, {cleaned} veraltete entfernt.")

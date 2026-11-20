@@ -24,7 +24,6 @@ import logging
 import os
 import queue
 import re
-import socket
 import subprocess
 import sys
 import threading
@@ -57,7 +56,8 @@ def _schreibe_session(context) -> None:
     Cookies sind damit für jeden lokalen Benutzer lesbar. Sie sind ein
     Anmelde-Ersatz und gehören nur dem Nutzer.
     """
-    context.storage_state(path=str(SESSION_FILE))
+    from iliascore.config import atomic_write_text
+    atomic_write_text(SESSION_FILE, json.dumps(context.storage_state(), ensure_ascii=False))
     try:
         os.chmod(SESSION_FILE, 0o600)
     except OSError:
@@ -526,11 +526,15 @@ def select_courses_interactively(courses: list[dict]) -> list[dict]:
 
 def cleanup_part_files(root: Path):
     """Entfernt abgebrochene .part-Temp-Dateien aus einem früheren Lauf."""
-    for part in root.rglob("*.part"):
+    # Nur von diesem Downloader angelegte, lange verwaiste Arbeitsdateien.
+    for part in root.rglob(".studysync-download-*.part"):
+        if not re.fullmatch(r"\.studysync-download-[0-9a-f]{32}\.part", part.name):
+            continue
         try:
-            part.unlink()
-        except Exception:
-            pass
+            if time.time() - part.lstat().st_mtime > 86400:
+                part.unlink()
+        except OSError:
+            continue
 
 
 def download_course(page, course: dict, cfg: dict):
@@ -868,17 +872,7 @@ _is_valid_pdf = _is_valid_file
 
 
 def _temp_download_path(dest: Path) -> Path:
-    """Eindeutiger .part-Pfad neben dem Ziel.
-
-    Zwei Threads desselben Syncs können identische Dateinamen bekommen
-    (gleiche Folge/Unterordner). Ohne eindeutigen Temp-Namen würden beide in
-    dieselbe .part-Datei schreiben (Lost Update bzw. korrupte PDF). Der
-    Namensrest ".part" bleibt erhalten, damit ein Cleanup (rglob("*.part"))
-    Übertragungsreste weiterhin findet.
-    """
-    import uuid
-
-    return dest.with_name(f"{dest.name}~{uuid.uuid4().hex[:8]}.part")
+    return versions.temp_download_pfad(dest)
 
 
 def _ist_uebungs_ziel(folder_context: str, dest: Path) -> bool:
@@ -909,7 +903,7 @@ def _finish_download(tmp: Path, dest: Path, message: str, pruefe_version: bool) 
     if status == "update":
         # Kein zusätzliches "[ok]"-Print: Die App zählt Downloads an den
         # eingerückten "[neu]"/"[ok]"-Zeilen und Updates an "[version]".
-        print(f"  [version] datei={ziel.name} pfad={ziel}", flush=True)
+        versions.melde_version(ziel)
     elif status == "parallel":
         print(f"  [ok] {ziel.name} (eigene Datei {dest.name} belegt den Namen)", flush=True)
     elif status == "unveraendert":
@@ -949,7 +943,7 @@ def _sync_ziel(dest: Path) -> Path:
 
 
 def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool = False,
-                 stopp: threading.Event | None = None):
+                 stopp: threading.Event | None = None, erlaubte_endung: str = ""):
     """Lädt genau eine Datei herunter (in eigenem Thread ausführbar).
 
     dest ist der Zielpfad INKLUSIVE Dateiname (ggf. mit Unterordner-Pfad).
@@ -967,11 +961,11 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         # so lange wie der Vorgang, für den er gesetzt wird.
         _STOOP.stopp = stopp
     try:
-        dest = _sync_ziel(dest)
+        basis = dest
         cname = sanitize(name)
-        sfx = filetypes.get_supported_extension(cname)
+        sfx = filetypes.get_supported_extension(cname) or erlaubte_endung
         if sfx:
-            dest = _sync_ziel(dest.with_name(cname))
+            dest = _sync_ziel(versions.dokument_ziel(basis.with_name(cname), href))
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
                 print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
                 return True
@@ -983,9 +977,9 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         # GET jetzt würde genau das Gegenteil bewirken – also diesen einen
         # Lauf aussetzen und beim nächsten Sync erneut fragen.
         if status in _WARTBARE_HTTP_STATUS:
-            print(f"  [überspringen] Server gerade ausgelastet "
+            print(f"  [fehler] Server gerade ausgelastet "
                   f"(HTTP {status}): {name}", flush=True)
-            return True
+            return False
         disp = ""
         if "filename=" in meta:
             disp = meta.split("filename=", 1)[1].split(";")[0].strip().strip('"')
@@ -1005,7 +999,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             cname = cname + sfx
 
         if sfx:
-            dest = _sync_ziel(dest.with_name(cname))
+            dest = _sync_ziel(versions.dokument_ziel(basis.with_name(cname), href))
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
                 print(f"  [überspringen] vorhanden: {dest.name}", flush=True)
                 return True
@@ -1063,7 +1057,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             return True
         if body is None:
             print(f"  [fehler] Download '{name}': Netzwerkfehler", flush=True)
-            return True
+            return False
 
         if _sieht_aus_wie_login_seite(body):
             raise SessionAbgelaufenFehler(
@@ -1084,10 +1078,10 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
                 print(f"  [überspringen] nicht unterstütztes Format: {cname or name} ({ctype or 'unbekannt'})", flush=True)
                 return True
 
-        dest = _sync_ziel(dest.with_name(cname))
-        if dest.suffix.lower() == ".pdf" and not body.startswith(b"%PDF"):
-            print(f"  [überspringen] keine gültige PDF (Inhalt, {len(body)} Bytes): {dest.name}", flush=True)
-            return True
+        dest = _sync_ziel(versions.dokument_ziel(basis.with_name(cname), href))
+        if not body or (dest.suffix.lower() == ".pdf" and not body.startswith(b"%PDF")):
+            print(f"  [fehler] Ungültiger Dateiinhalt ({len(body)} Bytes): {dest.name}", flush=True)
+            return False
 
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = _temp_download_path(dest)
@@ -1105,6 +1099,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         raise
     except Exception as ex:
         print(f"  [fehler] Download '{name}': {ex}", flush=True)
+        return False
     return True
 
 
@@ -1270,7 +1265,7 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
                             sorter=None, folder_context: str = "",
                             fach_regeln: dict | None = None,
                             endungen_gesehen: set[str] | None = None,
-                            opener=None):
+                            opener=None, fehler: list[str] | None = None):
     """Lädt einen Ordner und seine Unterordner.
 
     ``endungen_gesehen`` sammelt nebenbei jede Endung, die dieser Lauf im
@@ -1283,8 +1278,17 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
     geführt: pro Ordner neu zu bauen hieße, Cookie-Jar, Session-Lesung und
     SSL-Context für jede Ebene frisch von der Platte zu lesen.
     """
+    ist_wurzel = fehler is None
+    if fehler is None:
+        fehler = []
+    if url in visited:
+        return
     entries = _sammle_eintraege(page, url, visited, depth)
     if entries is None:
+        meldung = f"Ordner konnte nicht vollständig gelesen werden: {url}"
+        if ist_wurzel:
+            raise RuntimeError(meldung)
+        fehler.append(meldung)
         return
 
     if endungen_gesehen is not None:
@@ -1317,6 +1321,10 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         else:
             dest = target_dir / name
         pruefe_version = _ist_uebungs_ziel(folder_context, dest)
+        if sorter is not None:
+            uebung = (sorter.fach.get("ziel") or {}).get("uebung", "Uebungen")
+            pruefe_version = dest.is_relative_to(sorter.cdir / uebung)
+        endung = filetypes.endung_aus_name(name) if (fach_regeln or {}).get("endungen") is not None else ""
         q = queue.Queue()
         # Ein Event je Datei: Wird der Thread nach Ablauf der Wartefrist
         # verworfen, sagt niemand mehr Bescheid – ohne dieses Signal läuft er
@@ -1326,7 +1334,7 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         stopp = threading.Event()
 
         def worker(e=e, name=name, dest=dest, pruefe_version=pruefe_version,
-                   stopp=stopp, q=q):
+                   stopp=stopp, q=q, endung=endung):
             # e/name/dest/pruefe_version/stopp/q als Default-Argumente binden: Der
             # Thread läuft nach dem Timeout evtl. im Hintergrund weiter und darf
             # dann nicht die Werte der NÄCHSTEN Schleifeniteration sehen
@@ -1334,7 +1342,8 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
             # der nächsten Datei.
             try:
                 file_url = resolve_folder_url(e["href"])
-                r = download_one(opener, file_url, name, dest, pruefe_version, stopp)
+                extra = {"erlaubte_endung": endung} if endung else {}
+                r = download_one(opener, file_url, name, dest, pruefe_version, stopp, **extra)
                 q.put(("ok", r))
             except SessionAbgelaufenFehler as ex:
                 # Session weg => sofort den ganzen Sync abbrechen (kein Weiter-
@@ -1368,11 +1377,13 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
                 status = "timeout"
         if status == "abort":
             raise wert
+        elif status == "timeout" or (status == "ok" and wert is False):
+            fehler.append(f"Download nicht abgeschlossen: {name}")
         elif status == "err":
             # Ein Worker-Fehler darf nicht stillschweigend wie ein Timeout
             # behandelt werden – sonst sieht der Nutzer nur „übersprungen"
             # und nie, warum.
-            print(f"  [fehler] {name}: {wert}", flush=True)
+            fehler.append(f"{name}: {wert}")
 
     # Phase 3: Ordner rekursiv
     for e in entries:
@@ -1390,7 +1401,10 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
         sub_url = resolve_folder_url(e["href"])
         download_item_recursive(page, sub_url, sub_dir, visited, depth + 1, sorter,
                                 sub_ctx, fach_regeln, endungen_gesehen,
-                                opener=opener)
+                                opener=opener, fehler=fehler)
+
+    if ist_wurzel and fehler:
+        raise RuntimeError(f"{len(fehler)} Fehler in ILIAS. " + " | ".join(fehler[:3]))
 
 
 def cmd_login(pw):
@@ -1458,7 +1472,11 @@ def cmd_select(pw):
     cfg["selected_courses"] = [
         {"id": c["id"], "name": c["name"]} for c in sel
     ]
-    save_config(cfg)
+    from iliascore.config import config_sperre
+    with config_sperre():
+        frisch = load_config()
+        frisch["selected_courses"] = cfg["selected_courses"]
+        save_config(frisch)
     print(f"[ok] {len(sel)} Kurs(e) gespeichert in config.json")
     context.close()
     browser.close()
@@ -1780,16 +1798,6 @@ def _abgabe_orte_vervollstaendigen(cfgmod, cfg) -> bool:
     return geaendert
 
 
-def _host_erreichbar(host: str, port: int = 443, timeout: float = 5.0) -> bool:
-    """Kurzer TCP-Check, bevor der teure Playwright-Start probiert wird –
-    spart Zeit/Akku bei fehlendem Internet (z.B. Aufwachen ohne WLAN)."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
 def _registriere_quellendatei(name: str, status: str, pfad: Path) -> None:
     """Nur wirklich geschriebene Quelldateien als Sync-Bestand erfassen."""
     if status in {"neu", "version"}:
@@ -1848,16 +1856,6 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
 
         for quelle in sorted(nach_quelle, key=_reihenfolge):
             quelle_faecher = nach_quelle[quelle]
-            try:
-                host = quellen.host_von(quelle_faecher[0])
-            except Exception:  # noqa: BLE001
-                host = ""
-            if host and not _host_erreichbar(host):
-                label = _quellen_label(quelle)
-                print(f"[fehler] {label} nicht erreichbar ({host}) – "
-                      f"{len(quelle_faecher)} Fach/Fächer übersprungen.")
-                gescheitert = True
-                continue
             opts = {
                 # Zugangsdaten nur, wenn für DIESE Quelle hinterlegt; sonst
                 # läuft sie mit ihrer vorhandenen Sitzung bzw. anonym. Jede
@@ -2341,13 +2339,26 @@ def cmd_fach(args):
     if args.fach_cmd == "add":
         if not args.name:
             print("[!] Bitte --name angeben.")
-            return
+            return 1
 
         teile = _quelle_und_kurs(cfgmod, cfg, args)
         if teile is None:
-            return
+            return 1
         quelle, felder, mod = teile["quelle"], teile["felder"], teile["mod"]
 
+        vorhanden = cfgmod.find_fach(cfg, fach_id=teile["fach_id"])
+        root = Path(cfg["download_dir"]).expanduser()
+        kandidat = dict(vorhanden or {}, name=args.name)
+        if getattr(args, "pfad", None) is not None:
+            kandidat["pfad"] = os.path.expanduser(args.pfad)
+        ziel = org.course_dir(root, kandidat)
+        if vorhanden and not org.gleicher_zielpfad(ziel, org.course_dir(root, vorhanden)):
+            print("[!] Für ein bestehendes Fach bitte Umbenennen oder Zielordner ändern verwenden.")
+            return 1
+        if any(g is not vorhanden and org.gleicher_zielpfad(ziel, org.course_dir(root, g))
+               for g in cfg.get("fach", [])):
+            print("[!] Dieser Zielordner gehört bereits zu einem anderen Fach.")
+            return 1
         fach, created = cfgmod.add_fach(
             cfg, teile["fach_id"], args.name, quelle=quelle,
             link=args.link, felder=felder,
@@ -2376,7 +2387,7 @@ def cmd_fach(args):
     elif args.fach_cmd == "quellen":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         bindungen = _bindungen_uebersicht(cfgmod, f)
         if getattr(args, "json", False):
             print(json.dumps({"id": f["id"], "name": f["name"],
@@ -2407,14 +2418,14 @@ def cmd_fach(args):
         """
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         args.name = f["name"]
         # `_quelle_und_kurs` liest die Kurs-ID aus --id; hier gehört die ID der
         # *neuen Quelle*, das Fach ist über args.name bereits bestimmt.
         args.id = getattr(args, "kurs_id", None)
         teile = _quelle_und_kurs(cfgmod, cfg, args)
         if teile is None:
-            return
+            return 1
         daten = {"kurs_id": teile["fach_id"]}
         if args.link:
             daten["link"] = args.link
@@ -2434,7 +2445,7 @@ def cmd_fach(args):
                 bindung = cfgmod.add_quelle_bindung(f, teile["quelle"], daten)
             except ValueError as exc:
                 print(f"[!] {exc}")
-                return
+                return 1
         # Wechselt der ILIAS-Quellkurs, muss der Abgabe-Ort mitwechseln –
         # sonst zeigt er auf einen Kurs, aus dem nichts mehr geladen wird.
         nachgezogen = cfgmod.gleiche_ilias_abgabe_aus_quelle(f)
@@ -2467,19 +2478,19 @@ def cmd_fach(args):
     elif args.fach_cmd == "quelle-weg":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         if not args.bindung:
             print("[!] Bitte --bindung <kennung> angeben.")
-            return
+            return 1
         ziel = cfgmod.quelle_bindung_via_id(f, args.bindung)
         if ziel is None:
             print(f"[!] Keine Quelle mit Kennung {args.bindung!r} an diesem Fach.")
-            return
+            return 1
         rest = [q for q in cfgmod.fach_quellen(f) if q is not ziel]
         if not rest:
             print("[!] Das ist die letzte Quelle des Fachs – ein Fach ohne "
                   "Quelle kann nicht syncen. Lösche stattdessen das Fach.")
-            return
+            return 1
         f["quellen"] = rest
         # Ging der Abgabe-Ort an dieser Quelle weg, muss das Fach auf
         # „kein Abgabe-Ort" springen – sonst zeigt der Abgabe-Reiter weiter auf
@@ -2500,7 +2511,7 @@ def cmd_fach(args):
         """
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         vorhanden = cfgmod.fach_quellen(f)
         gewuenscht = [x.strip() for x in args.reihenfolge.split(",") if x.strip()]
         bekannt = []
@@ -2508,16 +2519,16 @@ def cmd_fach(args):
             if cfgmod.quelle_bindung_via_id(f, k) is None:
                 print(f"[!] Unbekannte Kennung {k!r}. Vorhanden: "
                       f"{', '.join(cfgmod.quelle_bindung_id(f, q) for q in vorhanden)}")
-                return
+                return 1
             bekannt.append(k)
         # Doppelte Kennungen würden eine Quelle verdoppeln.
         if len(set(bekannt)) != len(bekannt):
             print("[!] Jede Kennung darf nur einmal vorkommen.")
-            return
+            return 1
         if sorted(bekannt) != sorted(cfgmod.quelle_bindung_id(f, q) for q in vorhanden):
             print("[!] Die Liste muss jede Kennung des Fachs genau einmal "
                   "enthalten – es wurde nichts geändert.")
-            return
+            return 1
         # Nach Objekt suchen statt in die gefilterte Liste indexieren: bei
         # altem config.json liefert fach_quellen eine Liste, die nicht dieselben
         # Objekte enthält, die in f["quellen"] stehen.
@@ -2531,7 +2542,7 @@ def cmd_fach(args):
     elif args.fach_cmd == "abgaben":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         ziele = []
         for z in cfgmod.fach_abgaben(f):
             eintrag = dict(z)
@@ -2551,20 +2562,20 @@ def cmd_fach(args):
     elif args.fach_cmd == "abgabe-hinzu":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         from iliascore import abgaben
         try:
             mod = abgaben.plugin(args.plattform)
         except KeyError as exc:
             print(f"[!] {exc}")
-            return
+            return 1
         quelle_bindung = getattr(args, "quelle_bindung", None)
         if quelle_bindung is not None:
             # Nur eine Quelle desselben Fachs darf den Abgabe-Ort tragen –
             # sonst hinge die Zuordnung in der Luft.
             if cfgmod.quelle_bindung_via_id(f, quelle_bindung) is None:
                 print(f"[!] Keine Quelle mit Kennung {quelle_bindung!r} an diesem Fach.")
-                return
+                return 1
         if args.plattform == "ilias":
             # Bei ILIAS wird nicht nach einem Kurs gefragt: es ist immer der
             # aus der Material-Quelle. Ein Aufruf ohne solche Quelle wird
@@ -2574,7 +2585,7 @@ def cmd_fach(args):
                       "ILIAS-Material-Quelle: In ILIAS wird immer in den Kurs "
                       "abgegeben, aus dem die Dateien kommen "
                       "(\"run.py fach quelle-hinzu --quelle ilias --kurs-id …\").")
-                return
+                return 1
             if quelle_bindung is None:
                 # Ohne ausdrückliche Kennung ist die ILIAS-Quelle gemeint –
                 # es gibt genau eine. Wird hier nichts abgeleitet, legt derselbe
@@ -2592,7 +2603,7 @@ def cmd_fach(args):
             # ein Ziel, das niemand erreicht.
             print("[!] Bitte --kurs-id, --link, --feld oder --quelle-binding "
                   "für den Abgabe-Ort angeben.")
-            return
+            return 1
         daten = {}
         if args.kurs_id is not None:
             daten["kurs_id"] = args.kurs_id
@@ -2627,11 +2638,11 @@ def cmd_fach(args):
     elif args.fach_cmd == "abgabe-weg":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         ziel = cfgmod.abgabe_bindung_via_id(f, args.bindung)
         if ziel is None:
             print(f"[!] Kein Abgabe-Ort mit Kennung {args.bindung!r}.")
-            return
+            return 1
         ziele = [z for z in cfgmod.fach_abgaben(f) if z is not ziel]
         if ziele and ziel.get("aktiv"):
             ziele[0]["aktiv"] = True
@@ -2650,7 +2661,7 @@ def cmd_fach(args):
         """Legt einen eigenständigen Abgabe-Ort als aktiv fest."""
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         if getattr(args, "keine", False):
             for z in cfgmod.fach_abgaben(f):
                 z.pop("aktiv", None)
@@ -2682,16 +2693,16 @@ def cmd_fach(args):
                 else:
                     print(f"[!] {_quellen_label(alt.get('quelle'))} kann nicht abgeben – "
                           "es gibt dafür kein Abgabe-Plugin. (\"run.py abgabe orte\")")
-                    return
+                    return 1
         if ziel is None:
             print(f"[!] Kein Abgabe-Ort mit Kennung {args.bindung!r} an diesem Fach.")
-            return
+            return 1
         from iliascore import abgaben
         probe = {**f, "abgaben": [dict(ziel, aktiv=True)]}
         if abgaben.kann_abgeben(probe) is None:
             print(f"[!] {ziel.get('abgabe')} kann nicht abgeben – "
                   "es gibt dafür kein Abgabe-Plugin. (\"run.py abgabe orte\")")
-            return
+            return 1
         for z in cfgmod.fach_abgaben(f):
             if z is ziel:
                 z["aktiv"] = True
@@ -2714,14 +2725,14 @@ def cmd_fach(args):
         """Datei-Regeln einer Quellen-Bindung: Endungen und Stichwort-Ausschluss."""
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         if not args.bindung:
             print("[!] Bitte --bindung <kennung> angeben.")
-            return
+            return 1
         ziel = cfgmod.quelle_bindung_via_id(f, args.bindung)
         if ziel is None:
             print(f"[!] Keine Quelle mit Kennung {args.bindung!r} an diesem Fach.")
-            return
+            return 1
         regeln = _dateiregeln_aus_args(args)
         if getattr(args, "standard", False):
             ziel.pop("regeln", None)
@@ -2749,11 +2760,11 @@ def cmd_fach(args):
     elif args.fach_cmd == "remove":
         if not (args.id or args.name):
             print("[!] Bitte --id oder --name angeben.")
-            return
+            return 1
         f = cfgmod.remove_fach(cfg, fach_id=args.id, name=args.name)
         if f is None:
             print("[!] Fach nicht gefunden.")
-            return
+            return 1
         # Der Besitzstand gehört zum Fach: Dateien, die er noch führt, sind
         # entweder weg oder behalten worden. In beiden Fällen ist die
         # Eintragung falsch und würde beim nächsten Sync eine verwaiste Datei
@@ -2768,7 +2779,7 @@ def cmd_fach(args):
         # Löschen selbst bleibt hier, damit es rückholbar ist.
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         cdir = org.course_dir(Path(cfg.get("download_dir", "downloads")), f)
         eigene, unbekannt = manifest.eigene_dateien(f, cdir)
         print("MANIFEST=" + json.dumps({
@@ -2782,10 +2793,10 @@ def cmd_fach(args):
     elif args.fach_cmd == "set-regeln":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         eigene, ok = _parse_eigene_json(getattr(args, "eigene_json", None))
         if not ok:
-            return
+            return 1
         cfgmod.set_regeln(
             cfg, f,
             folie=args.folie, uebung=args.uebung, ausschluss=args.ausschluss,
@@ -2798,7 +2809,7 @@ def cmd_fach(args):
     elif args.fach_cmd == "set-plan":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         days = {d: getattr(args, d) for d in cfgmod.WOCHENTAGE}
         cfgmod.set_plan(cfg, f, days)
         cfgmod.save_config(cfg)
@@ -2808,7 +2819,7 @@ def cmd_fach(args):
     elif args.fach_cmd == "set-extraktion":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         e = cfgmod.set_extraktion(cfg, f, args.woerter)
         cfgmod.save_config(cfg)
         if e is None:
@@ -2822,7 +2833,7 @@ def cmd_fach(args):
 
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         # Der alte Ordner ist der, den `course_dir` **vor** der Änderung liefert,
         # und der neue der, den es **danach** liefern würde. Beide über dieselbe
         # Funktion zu bestimmen ist der einzige Weg, der sicherstellt, dass hier
@@ -2849,7 +2860,7 @@ def cmd_fach(args):
                 # noch einmal lädt und der alte Ordner als Kopie zurückbleibt.
                 print(f"[!] {meldung}")
                 print(f"[!] '{f['name']}' behält seinen bisherigen Zielordner: {alt_dir}")
-                return
+                return 1
             if status == "verschoben":
                 # Besitzstand und Links sind Teil des Verschiebens – siehe
                 # `verschiebe_fach_ordner`. Hier kommt nur noch die Ausgabe hin.
@@ -2864,7 +2875,7 @@ def cmd_fach(args):
             elif status == "fehler":
                 print(f"[!] {meldung}")
                 print(f"[!] '{f['name']}' behält seinen bisherigen Zielordner: {alt_dir}")
-                return
+                return 1
 
         pfad = cfgmod.set_pfad(cfg, f, args.pfad)
         cfgmod.save_config(cfg)
@@ -2874,12 +2885,12 @@ def cmd_fach(args):
             print(f"[ok] Zielordner für '{f['name']}' zurückgesetzt (Standard: downloads/<Fachname>).")
 
     elif args.fach_cmd == "umbenennen":
-        _umbenenne_fach(cfgmod, cfg, args)
+        return _umbenenne_fach(cfgmod, cfg, args)
 
     elif args.fach_cmd == "set-vorlage":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         cfgmod.set_vorlage(cfg, f)
         cfgmod.save_config(cfg)
         print(f"[ok] Vorlage gespeichert (aus '{f['name']}'):")
@@ -2888,12 +2899,12 @@ def cmd_fach(args):
     elif args.fach_cmd == "vorlage-anwenden":
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         v = cfgmod.vorlage_anwenden(cfg, f)
         cfgmod.save_config(cfg)
         if v is None:
             print("[!] Keine Vorlage gespeichert (run.py fach set-vorlage --id <id>).")
-            return
+            return 1
         print(f"[ok] Vorlage auf '{f['name']}' angewendet:")
         print(f"       Plan: {cfgmod.plan_text(f)}")
         print(f"       {cfgmod.regeln_text(f)}")
@@ -2904,10 +2915,10 @@ def cmd_fach(args):
         # getrennten Python-Prozessen – die Fachansicht ruft genau diesen auf.
         f = _find_fach_arg(cfgmod, cfg, args)
         if f is None:
-            return
+            return 1
         eigene, ok = _parse_eigene_json(getattr(args, "eigene_json", None))
         if not ok:
-            return
+            return 1
         cfgmod.set_regeln(
             cfg, f,
             folie=args.folie, uebung=args.uebung, ausschluss=args.ausschluss,
@@ -2933,11 +2944,11 @@ def _umbenenne_fach(cfgmod, cfg, args):
     """
     f = _find_fach_arg(cfgmod, cfg, args)
     if f is None:
-        return
+        return 1
     neuer_name = (args.neuer_name or "").strip()
     if not neuer_name:
         print("[!] Der neue Name darf nicht leer sein.")
-        return
+        return 1
     alter_name = f.get("name", "")
 
     # Ungültige Ordnernamen (Schrägstriche) würden einen neuen Ordner an
@@ -2948,7 +2959,7 @@ def _umbenenne_fach(cfgmod, cfg, args):
         print(f"[!] Unzulässige Zeichen im Namen - StudySync würde daraus "
               f"„{sanitize(neuer_name)}“ machen. Bitte z. B. statt „/“ einen "
               f"Strich verwenden.")
-        return
+        return 1
 
     if neuer_name == alter_name:
         print(f"[ok] '{alter_name}' ist bereits so benannt.")
@@ -2967,6 +2978,10 @@ def _umbenenne_fach(cfgmod, cfg, args):
     ziel_root = Path(os.path.expanduser(cfg.get("download_dir", str(HERE / "downloads"))))
     alt_dir = org.course_dir(ziel_root, f)
     neu_dir = org.course_dir(ziel_root, {**f, "name": neuer_name})
+    if any(g is not f and org.gleicher_zielpfad(org.course_dir(ziel_root, g), neu_dir)
+           for g in cfg.get("fach", [])):
+        print("[!] Dieser Zielordner gehört bereits zu einem anderen Fach.")
+        return 1
 
     ordner_verschoben = None
     mitgezogen = 0
@@ -2986,6 +3001,7 @@ def _umbenenne_fach(cfgmod, cfg, args):
                   f"der alte Ordner „{alt_dir.name}“ bleibt deshalb, wo er "
                   f"ist, und wird nicht verschoben.")
             print(f"[!] {meldung}")
+            return 1
         elif status == "fehler":
             # Nicht umbenennen, wenn der Ordner nicht mitkam: sonst zeigte
             # die App wieder auf einen anderen (leeren) Pfad als der, in dem
@@ -2993,7 +3009,7 @@ def _umbenenne_fach(cfgmod, cfg, args):
             print(f"[!] Ordner konnte nicht verschoben werden ({meldung})")
             print(f"[!] '{alter_name}' behält seinen Namen, damit die Dateien "
                   f"unter „{alt_dir.name}“ erreichbar bleiben.")
-            return
+            return 1
 
     f["name"] = neuer_name
     # 'ziel'-Pfade enthalten den alten Namen; ohne sie landeten Unterordner
@@ -3197,7 +3213,11 @@ def cmd_sortieren(args):
                 dst = _freier_pfad(dst)
         # Der Rückgabewert von move_file ist die Wahrheit: "skip" = echtes
         # Duplikat (Quelle aufgeräumt), "ok" = verschoben, sonst Fehler.
-        status = org.move_file(src, dst)
+        if dst.exists() and src.samefile(dst):
+            print("[ok] Datei liegt bereits am Ziel.")
+            print("ERGEBNIS=am-ziel")
+            return
+        status, dst = org.verschiebe_datei(src, dst)
         umbenannt = dst.name != src.name
         try:
             rel = dst.relative_to(target_root).as_posix()
@@ -3247,14 +3267,16 @@ def cmd_sortieren(args):
         zu_setzen: dict[str, str] = {}
         zu_loeschen: list[str] = []
         for src, dst in plan:
-            status = org.move_file(src, dst)
+            besitz = versions.holen().hole(versions.hash_schluessel(src))
+            verwaltet = besitz is not None and versions.bestand_hash(src) == besitz
+            status, dst = org.verschiebe_datei(src, dst)
             if status == "ok":
                 # Die Datei lag vorher lose im Fachordner und kam vom Sync –
                 # jetzt gehört sie zum Sorter-Ordner und wird als StudySync-
                 # Eigentum festgehalten (sonst bliebe sie beim Entfernen des
                 # Faches als vermeintliche Nutzerdatei liegen).
                 wert = versions.bestand_hash(dst)
-                if wert is not None:
+                if verwaltet and wert is not None:
                     zu_setzen[versions.hash_schluessel(dst)] = wert
                 print(f"  [ok] {src.name} -> {dst.relative_to(cdir).as_posix()}")
                 moved_total += 1
@@ -3368,28 +3390,23 @@ def cmd_altklausuren(args):
             course_id = match["id"]
             course_name = match["name"]
 
-        # Dozent auflösen
-        lecturer_id = None
-        lecturer_name = ""
+        dozenten = {}
         if args.prof:
             lecturers = fachschaft_db.get_lecturers()
-            # --prof ist action="append": args.prof ist eine LISTE. str([...])
-            # erzeugt "['Müller']" – weder .isdigit() noch match_lecturer
-            # finden darin etwas, und der Dozenten-Filter fiel still aus.
-            raw_prof = args.prof[0] if isinstance(args.prof, list) else args.prof
-            prof_arg = str(raw_prof).strip()
-            if prof_arg.isdigit():
-                lecturer_id = int(prof_arg)
-                found_l = next((l for l in lecturers if l["id"] == lecturer_id), None)
-                lecturer_name = found_l["name"] if found_l else f"Dozent_{lecturer_id}"
-            else:
-                match_l = fachschaft_db.match_lecturer(prof_arg, lecturers)
-                if match_l:
-                    lecturer_id = match_l["id"]
-                    lecturer_name = match_l["name"]
+            for raw in args.prof if isinstance(args.prof, list) else [args.prof]:
+                query = str(raw).strip()
+                if query.isdigit():
+                    ident = int(query)
+                    found = next((l for l in lecturers if l["id"] == ident), None)
+                    dozenten[ident] = found["name"] if found else f"Dozent_{ident}"
                 else:
-                    print(f"[!] Kein Dozent für '{prof_arg}' gefunden.", file=sys.stderr)
-                    sys.exit(1)
+                    found = fachschaft_db.match_lecturer(query, lecturers)
+                    if not found:
+                        print(f"[!] Kein Dozent für '{query}' gefunden.", file=sys.stderr)
+                        sys.exit(1)
+                    dozenten[found["id"]] = found["name"]
+        lecturer_id = next(iter(dozenten)) if len(dozenten) == 1 else None
+        lecturer_name = ", ".join(dozenten.values())
 
         # Eine gemeinsame Sitzung für Katalog und Detailseiten: die
         # Geschwindigkeitsbegrenzung des Servers sitzt darin, und die Cookies
@@ -3423,7 +3440,15 @@ def cmd_altklausuren(args):
             gesendet = [s.id for s in subs_liste]
             print(json.dumps(_payload(subs_liste), ensure_ascii=False), flush=True)
 
-        if mit_cache:
+        if len(dozenten) > 1:
+            auswahl = {}
+            for ident in dozenten:
+                for eintrag in fachschaft_db.hole_katalog(
+                    course_id, lecturer_id=ident, session=sess, cache_verwenden=mit_cache,
+                ):
+                    auswahl.setdefault(eintrag.id, eintrag)
+            subs = list(auswahl.values())
+        elif mit_cache:
             subs = fachschaft_db.hole_katalog(
                 course_id=course_id,
                 lecturer_id=lecturer_id,
@@ -4165,10 +4190,10 @@ def main():
     sp_sort.add_argument("--fach-id", type=int, help="Fach-ID (zusammen mit --datei)")
     sp_sort.add_argument("--dry-run", action="store_true", help="Mit --datei: nur JSON-Vorschlag ausgeben, nichts verschieben")
     sp_sort.add_argument("--ziel", choices=["folie", "folien", "uebung", "sonstiges"], help="Mit --datei: Ziel-Kategorie (überschreibt die Automatik)")
-    sp_auto = sub.add_parser("autosync", help="Automatischer Sync verwalten (LaunchAgent)")
+    sp_auto = sub.add_parser("autosync", help="Auto-Sync einmal ausführen oder alten LaunchAgent entfernen")
     asub = sp_auto.add_subparsers(dest="autosync_cmd", required=True)
-    asub.add_parser("run", help="Einmal fällige Fächer prüfen und unmittelbar synct (Tests)")
-    asub.add_parser("install", help="LaunchAgent einrichten (prüft jede Minute)")
+    asub.add_parser("run", help="Fällige Fächer einmalig synchronisieren")
+    asub.add_parser("install", help="Alten LaunchAgent entfernen (Migration zum App-Anmeldeobjekt)")
     asub.add_parser("uninstall", help="LaunchAgent entfernen")
     args = ap.parse_args()
 
@@ -4210,8 +4235,9 @@ def main():
         return
 
     if args.cmd == "fach":
-        cmd_fach(args)
-        return
+        from iliascore.config import config_sperre
+        with config_sperre():
+            return cmd_fach(args)
 
     if args.cmd == "daphne":
         cmd_daphne(args)

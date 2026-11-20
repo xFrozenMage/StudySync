@@ -24,7 +24,7 @@ from iliascore import versions
 
 
 @pytest.fixture(autouse=True)
-def echte_config_nicht_angreifen(monkeypatch, request):
+def echte_config_nicht_angreifen(monkeypatch, request, tmp_path):
     """Lässt die Tests laufen und stellt danach die echte config.json wieder her.
 
     Ein Test darf die Datei also ruhig zerstören – beim nächsten Test ist der
@@ -35,30 +35,14 @@ def echte_config_nicht_angreifen(monkeypatch, request):
         yield
         return
 
-    echt = cfgmod.CONFIG_FILE
-    vorher = echt.read_bytes() if echt.exists() else None
-
-    def save_config(cfg: dict) -> None:
-        # Die eigentliche Schreiblogik wird NICHT aufgerufen: es geht nur darum,
-        # dass nichts persistiert wird. Tests prüfen den Inhalt über den Rückgabewert.
-        pass
-
-    monkeypatch.setattr(cfgmod, "save_config", save_config)
+    pfad = tmp_path / "config.json"
+    monkeypatch.setenv("STUDYSYNC_CONFIG", str(pfad))
+    monkeypatch.setattr(cfgmod, "CONFIG_FILE", pfad)
     yield
-
-    if vorher is None:
-        if echt.exists():
-            echt.unlink()
-    else:
-        jetzt = echt.read_bytes() if echt.exists() else None
-        if jetzt != vorher:
-            # Sollte nach dem monkeypatch nicht mehr vorkommen – aber falls doch,
-            # ist die Warnung das Wichtigste: stilles Datenverlieren ist schlimmer.
-            echt.write_bytes(vorher)
 
 
 @pytest.fixture(autouse=True)
-def echter_hash_cache_nicht_verschmutzen(monkeypatch, tmp_path, request):
+def echter_hash_cache_nicht_verschmutzen(monkeypatch, tmp_path_factory, request):
     """Gleiche Wache für `.datei_hashes.json` – nur rigoroser.
 
     Der Cache ist der Besitzstand: Er sagt, welche Dateien StudySync geschrieben
@@ -76,7 +60,8 @@ def echter_hash_cache_nicht_verschmutzen(monkeypatch, tmp_path, request):
         yield
         return
 
-    monkeypatch.setattr(versions, "standard_pfad", lambda: tmp_path / "datei_hashes.json")
+    cache_dir = tmp_path_factory.mktemp("besitzstand")
+    monkeypatch.setattr(versions, "standard_pfad", lambda: cache_dir / "datei_hashes.json")
     # Der Singleton muss neu gebaut werden, sonst zeigt er weiter auf die
     # Pfade des vorherigen Tests.
     monkeypatch.setattr(versions, "_CACHE", None)

@@ -38,6 +38,7 @@ struct DashboardView: View {
     private var letzterSync: Date? { AppStatistiken.letzterSync }
 
     private var letzterSyncText: String {
+        if model.syncRunning || model.letzterSyncFehlgeschlagen { return model.letzterSyncInfo }
         if let d = letzterSync {
             return Self.dateFormatter.string(from: d)
         }
@@ -269,18 +270,21 @@ struct DashboardView: View {
     }
 
     private var syncStatusIcon: String {
-        if let _ = letzterSync { return "checkmark.circle.fill" }
+        if model.syncRunning { return "arrow.triangle.2.circlepath" }
+        if letzterSync != nil && !model.letzterSyncFehlgeschlagen { return "checkmark.circle.fill" }
         return "exclamationmark.circle.fill"
     }
 
     private var syncFarbe: Color {
-        if let _ = letzterSync { return .green }
+        if model.syncRunning { return .blue }
+        if letzterSync != nil && !model.letzterSyncFehlgeschlagen { return .green }
         return .orange
     }
 
     private var syncStatusText: String {
-        if let _ = letzterSync { return "Erfolgreich" }
         if model.syncRunning { return "Läuft" }
+        if model.letzterSyncFehlgeschlagen { return "Fehlgeschlagen" }
+        if letzterSync != nil { return "Erfolgreich" }
         return "Noch nie gesynct"
     }
 }

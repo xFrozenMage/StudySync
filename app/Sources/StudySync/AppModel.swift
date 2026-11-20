@@ -31,6 +31,7 @@ final class AppModel: ObservableObject {
     /// gelaufen. Die Sheets zeigen diesen Text direkt unter der Kursliste.
     @Published var kursFehler: String?
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
+    @Published private(set) var letzterSyncFehlgeschlagen = AppStatistiken.letzterSyncFehlgeschlagen
     @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
     /// Fächer, deren Zielordner auf der Platte (aktuell) leer ist.
     @Published var leereFaecher: Set<Int> = []
@@ -176,7 +177,7 @@ final class AppModel: ObservableObject {
             for (i, fach) in faecher.enumerated() {
                 Benachrichtigung.logg("  Scan \(i): \(fach.name)")
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
-                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"), fach: fach)
+                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen"), fach: fach)
                 Benachrichtigung.logg("  Scan \(i): \(termine.count) Termine")
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
                 dashboard += Self.dashboardTermine(fachName: fach.name, termine: termine)
@@ -264,8 +265,9 @@ final class AppModel: ObservableObject {
         case "LOESCHEN":
             speicher.markiereVerworfen(fachId: fachId, quelle: quelle)
         case "VORSCHAU":
+            guard let fach = faecher.first(where: { $0.id == fachId }) else { return }
             let datei = fachOrdner(fachId: fachId)
-                .appendingPathComponent("Uebungen")
+                .appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen")
                 .appendingPathComponent(quelle)
             VorschauFenster.shared.zeige(datei: datei)
         default:
@@ -277,7 +279,7 @@ final class AppModel: ObservableObject {
     /// damit der Nutzer es vor dem Übernehmen prüfen/anpassen kann.
     private func bearbeiteReminder(fachId: Int, quelle: String) {
         guard let fach = faecher.first(where: { $0.id == fachId }) else { return }
-        let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
+        let uebungen = fachOrdner(fachId: fachId).appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen")
         Task {
             // Nur das eine Blatt auswerten (nicht den ganzen Ordner erneut scannen).
             guard let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen, fach: fach, nurDatei: quelle)
@@ -294,7 +296,7 @@ final class AppModel: ObservableObject {
     private func hinzufuegenReminder(fachId: Int, quelle: String, speicher: AbgabenSpeicher) {
         guard let fach = faecher.first(where: { $0.id == fachId }) else { return }
         let name = fach.name
-        let uebungen = fachOrdner(fachId: fachId).appendingPathComponent("Uebungen")
+        let uebungen = fachOrdner(fachId: fachId).appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen")
         Task {
             // Nur das eine Blatt auswerten (nicht den ganzen Ordner erneut scannen).
             let termin = await TerminExtraktor.extrahiereUebungen(in: uebungen, fach: fach, nurDatei: quelle)
@@ -1011,6 +1013,7 @@ final class AppModel: ObservableObject {
             let sha256: String?
             let groesse: Int
             let symlink: Bool?
+            let linkziel: String?
         }
         let ordner: String
         let studysyncOrdner: [String]
@@ -1100,8 +1103,11 @@ final class AppModel: ObservableObject {
                 onAusgabe?("[i] \(ergebnis.aufgeraeumt) leere Ordner mitgenommen.")
             }
         }
-        runFach(["fach", "remove", "--id", "\(fach.id)"],
-                completion: completion, onAusgabe: onAusgabe)
+        let ordner = fachOrdner(fuer: fach)
+        let datumSpeicher = engine.projectDir.appendingPathComponent(".timeline_erstellt.json")
+        runFach(["fach", "remove", "--id", "\(fach.id)"], beiErfolg: {
+            TimelineDatumsSpeicher.entferne(ordner: ordner, speicher: datumSpeicher)
+        }, completion: completion, onAusgabe: onAusgabe)
     }
 
     /// Verschiebt genau die Dateien aus dem Manifest in den Papierkorb und
@@ -1124,6 +1130,11 @@ final class AppModel: ObservableObject {
             // einem Link sähe die Zieldatei an, und die stünde als eigene Datei
             // weiterhin in der Liste.
             if datei.symlink == true {
+                guard let ziel = datei.linkziel,
+                      (try? FileManager.default.destinationOfSymbolicLink(atPath: pfad.path)) == ziel else {
+                    stehengeblieben.append(pfad.lastPathComponent)
+                    continue
+                }
                 inDenPapierkorb(pfad, fehlgeschlagen: &stehengeblieben)
                 continue
             }
@@ -1220,7 +1231,7 @@ final class AppModel: ObservableObject {
     /// Ohne diesen Rückweg landen Meldungen wie „der Zielordner ist belegt“
     /// nirgends: sie stehen nur im Log, und der Nutzer wundert sich, warum
     /// sein Pfad trotzdem nicht gesetzt wurde.
-    func runFach(_ arguments: [String],
+    func runFach(_ arguments: [String], beiErfolg: (() -> Void)? = nil,
                  completion: (() -> Void)? = nil,
                  onAusgabe: ((String) -> Void)? = nil) {
         // Nacheinander ausführen (siehe runFachKette) – verhindert parallele
@@ -1228,11 +1239,11 @@ final class AppModel: ObservableObject {
         let vorherige = runFachKette
         runFachKette = Task { @MainActor in
             await vorherige?.value
-            await runFachImpl(arguments, completion: completion, onAusgabe: onAusgabe)
+            await runFachImpl(arguments, beiErfolg: beiErfolg, completion: completion, onAusgabe: onAusgabe)
         }
     }
 
-    private func runFachImpl(_ arguments: [String], completion: (() -> Void)?,
+    private func runFachImpl(_ arguments: [String], beiErfolg: (() -> Void)?, completion: (() -> Void)?,
                              onAusgabe: ((String) -> Void)?) async {
         // Bug 92: Der Abschluss muss auf JEDEN Pfad laufen – Early-Return
         // (fehlendes Passwort) und Fehlerfang haben ihn bisher verschluckt
@@ -1247,26 +1258,6 @@ final class AppModel: ObservableObject {
                 && (arguments.dropFirst().first == "add"
                     || arguments.dropFirst().first == "quelle-hinzu")
             if istKurse {
-                // Die Kursliste kommt ausschließlich von ILIAS. Fehlt dafür das
-                // Passwort, kann der Lauf nur scheitern – und der Fehler des
-                // Backends ist ein halber Textblock, den der Nutzer nicht
-                // auflösen kann. Also vorher fragen und gar nicht erst starten.
-                //
-                // Der Dialog verweist auf die Einstellungen: Er entsteht genau
-                // dann, wenn jemand „Kurse aktualisieren" außerhalb des
-                // Hinzufügen-Dialogs klickt – im Anlegen-Dialog steht das
-                // Anmeldeformular direkt daneben.
-                if !hatPasswortFuer("ilias") {
-                    einstellungsDialog = EinstellungsDialog(
-                        titel: "Für die Kursliste braucht es eine Anmeldung",
-                        text: "StudySync holt die Kurse aus ILIAS. Trage unter "
-                            + "Einstellungen → Anmeldungen deinen ILIAS-Benutzernamen "
-                            + "und dein Passwort ein, dann funktioniert "
-                            + "„Kurse aktualisieren“. Beim Anlegen eines Fachs "
-                            + "fragt StudySync die Zugangsdaten direkt im Dialog ab.",
-                        knopf: "Zu den Anmeldungen")
-                    return
-                }
                 kurseLaeuft = true
                 kursFehler = nil
                 // Die Kursliste kommt ausschließlich von ILIAS – also nur dann
@@ -1316,6 +1307,7 @@ final class AppModel: ObservableObject {
             if istAnlegen {
                 await ladeEndungen()
             }
+            beiErfolg?()
         } catch {
             let roh = error.localizedDescription
             Benachrichtigung.logg("runFach Fehler: \(roh)")
@@ -1417,6 +1409,9 @@ final class AppModel: ObservableObject {
                 fehler = error.localizedDescription
                 errorMessage = fehler
             }
+            letzterSyncFehlgeschlagen = fehler != nil
+            AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
+            if let fehler { letzterSyncInfo = fehler }
             syncRunning = false
             syncingFachId = nil
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
@@ -1524,6 +1519,9 @@ final class AppModel: ObservableObject {
                 fehler = error.localizedDescription
                 errorMessage = fehler
             }
+            letzterSyncFehlgeschlagen = fehler != nil
+            AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
+            if let fehler { letzterSyncInfo = fehler }
             syncRunning = false
             syncingFachId = nil
             ermittlungLaeuft.remove("\(id)")
@@ -1554,7 +1552,7 @@ final class AppModel: ObservableObject {
             var dashboard: [DashboardTermin] = []
             for fach in faecher {
                 let fachOrdner = fachOrdnerFuer(fach, engine: engine)
-                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent("Uebungen"), fach: fach)
+                let termine = await TerminExtraktor.extrahiereUebungen(in: fachOrdner.appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen"), fach: fach)
                 Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
                 dashboard += Self.dashboardTermine(fachName: fach.name, termine: termine)
             }
@@ -1566,7 +1564,7 @@ final class AppModel: ObservableObject {
     private func benachrichtigeBeiNeuenAbgaben(fach: Fach) {
         let engine = engine
         let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
-        let ordner = fachOrdnerFuer(fach, engine: engine).appendingPathComponent("Uebungen")
+        let ordner = fachOrdnerFuer(fach, engine: engine).appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen")
         Task.detached(priority: .utility) {
             let termine = await TerminExtraktor.extrahiereUebungen(in: ordner, fach: fach)
             Self.stelleNeueVorschlaegeZu(fach: fach, termine: termine, speicher: speicher)
@@ -1586,6 +1584,19 @@ final class AppModel: ObservableObject {
     /// er für die Statistik: eingerückte "[neu]"/"[ok]"-Zeilen sind Downloads,
     /// "[version]"-Zeilen sind Silent Updates (nicht eingerückte "[ok]" wie
     /// z. B. der Auto-Login sind KEINE Downloads).
+    static func versionsDateiname(_ zeile: String) -> String? {
+        let inhalt = zeile.trimmingCharacters(in: .whitespaces)
+        let marker = "[version]"
+        let text = (inhalt.hasPrefix(marker) ? String(inhalt.dropFirst(marker.count)) : inhalt)
+            .trimmingCharacters(in: .whitespaces)
+        if let json = try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) {
+            return json["datei"]
+        }
+        guard let start = zeile.range(of: "datei="),
+              let ende = zeile.range(of: " pfad=", range: start.upperBound..<zeile.endIndex) else { return nil }
+        return String(zeile[start.upperBound..<ende.lowerBound])
+    }
+
     private func behandeleEngineZeile(_ zeile: String) {
         if zeile.contains("[fehler]") {
             // Lesbare Fehlermeldung für die Menüleisten-Anzeige festhalten
@@ -1593,18 +1604,15 @@ final class AppModel: ObservableObject {
             fangeFehlerZeile(zeile)
         }
         if zeile.hasPrefix("  [version]") {
-            var datei = ""
-            for teil in zeile.split(separator: " ") where teil.hasPrefix("datei=") {
-                datei = String(teil.dropFirst("datei=".count))
-            }
+            let datei = Self.versionsDateiname(zeile)
             AppStatistiken.pdfAktualisiert()
-            guard !datei.isEmpty else { return }
+            guard let datei, !datei.isEmpty else { return }
             Benachrichtigung.logg("Silent Update erkannt: \(datei)")
             guard AppEinstellungen.benachrichtigeBlattAktualisiert else { return }
             let stem = (datei as NSString).deletingPathExtension
             Benachrichtigung.senden(
                 titel: "\(stem) aktualisiert",
-                body: "„\(datei)“ wurde durch eine korrigierte Version ersetzt – die alte Version liegt als .v1.pdf daneben."
+                body: "„\(datei)“ wurde durch eine korrigierte Version ersetzt. Die vorherige Fassung liegt im selben Ordner."
             )
             return
         }
@@ -2052,44 +2060,8 @@ final class AppModel: ObservableObject {
     }
 
     private func netzErreichbarFuer(_ fach: Fach) async -> Bool {
-        guard let host = hostFuer(fach) else { return true }
-        // Der Monitor weiß es billiger als ein TCP-Versuch mit 5-s-Timeout:
-        // Ohne Verbindung würde jeder Tick 5 s auf die Sonde warten.
-        if !netzPfadErreichbar { return false }
-        return await Self.hostErreichbar(host)
-    }
-
-    /// Kurzer TCP-Check auf Port 443 (mit Timeout), damit bei fehlendem Internet
-    /// kein Python/Playwright-Prozess gestartet wird.
-    nonisolated private static func hostErreichbar(_ host: String, timeout: TimeInterval = 5) async -> Bool {
-        guard let port = NWEndpoint.Port(rawValue: 443) else { return false }
-        let conn = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
-        return await withCheckedContinuation { continuation in
-            let lock = NSLock()
-            var fertig = false
-            let beende: (Bool) -> Void = { ergebnis in
-                lock.lock()
-                defer { lock.unlock() }
-                guard !fertig else { return }
-                fertig = true
-                continuation.resume(returning: ergebnis)
-                conn.cancel()
-            }
-            conn.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    beende(true)
-                case .failed:
-                    beende(false)
-                default:
-                    break
-                }
-            }
-            conn.start(queue: DispatchQueue.global())
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                beende(false)
-            }
-        }
+        // Die tatsächlichen Quellen verwenden ihren eigenen Host, Port und Timeout.
+        return netzPfadErreichbar
     }
 
     /// Meldet übersprungene Fächer höchstens alle 10 Minuten. Bei längerem
@@ -2419,9 +2391,9 @@ final class AppModel: ObservableObject {
         let ordner = fachOrdner(fachId: fach.id)
         let wocheFormat = String(format: "%02d", woche)
         let moeglicheOrdner = [
-            ordner.appendingPathComponent("Uebungen").appendingPathComponent("Woche \(wocheFormat)"),
-            ordner.appendingPathComponent("Uebungen").appendingPathComponent("Woche \(woche)"),
-            ordner.appendingPathComponent("Uebungen"),
+            ordner.appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen").appendingPathComponent("Woche \(wocheFormat)"),
+            ordner.appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen").appendingPathComponent("Woche \(woche)"),
+            ordner.appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen"),
             ordner,
         ]
 

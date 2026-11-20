@@ -29,8 +29,7 @@ def detect_week(text: str, custom_keywords: list[str] | None = None) -> int | No
     dynamisch alle benutzerdefinierten Übungs-Stichworte aus den Fachregeln.
     """
     for pat in PATTERNS:
-        m = pat.search(text or "")
-        if m:
+        for m in pat.finditer(text or ""):
             week = int(m.group(1))
             # "0" ist kein Wochensignal – nur weiter zum nächsten Muster
             # statt die ganze Suche abzubrechen (Bug 45).
@@ -44,8 +43,7 @@ def detect_week(text: str, custom_keywords: list[str] | None = None) -> int | No
             if not kw or len(kw) < 2:
                 continue
             pat = re.compile(rf"\b{re.escape(kw)}[\s_-]*0?(\d{{1,2}})(?![0-9])", re.IGNORECASE)
-            m = pat.search(text or "")
-            if m:
+            for m in pat.finditer(text or ""):
                 week = int(m.group(1))
                 if week > 0:
                     return week

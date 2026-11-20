@@ -19,6 +19,10 @@ final class AppUpdate {
     private(set) var meldung: String?
     /// true, wenn der Projektordner kein .git hat (z. B. ZIP-Download von GitHub).
     private(set) var keinGitRepo = false
+    private(set) var pruefungFehlgeschlagen = false
+    private(set) var laeuft = false
+    private(set) var blockiert = false
+    private var updateProzess: Process?
 
     private var letztePruefung: Date?
     private let mindestAbstand: TimeInterval = 5 * 60
@@ -43,14 +47,13 @@ final class AppUpdate {
     /// bisherige Zustand bewusst NICHT angetastet – sonst verschwände ein
     /// erkanntes Update einfach, nur weil gerade kein Netz da ist.
     private func verarbeitet(info: GitUpdateInfo) {
+        keinGitRepo = info.keinGitRepo
+        pruefungFehlgeschlagen = !info.ok && !info.keinGitRepo
         guard info.ok else {
-            if info.keinGitRepo {
-                keinGitRepo = true
-                NotificationCenter.default.post(name: .updateStatusGeaendert, object: nil)
-            }
+            NotificationCenter.default.post(name: .updateStatusGeaendert, object: nil)
             return
         }
-        keinGitRepo = false
+        blockiert = info.blockiert
         anzahlNeueCommits = info.anzahl
         meldung = info.meldung
         verfuegbar = info.anzahl > 0 && !(info.meldung ?? "").isEmpty
@@ -61,14 +64,9 @@ final class AppUpdate {
     /// der laufende App-Prozess – der von der Shell per `pkill` beendet wird –
     /// den Vorgang nicht mit abwürgt.
     ///
-    /// Ablauf: config.json sichern → `git pull --ff-only` → Build
-    /// (build_app.sh beendet die alte App vor dem Austausch) → Neustart → Health-Check. JEDER
-    /// Fehlschlag stellt das Repo auf den vorherigen Commit zurück (Rollback);
-    /// schlägt der Self-Health-Check nach dem Neustart fehl, wird ebenso
-    /// zurückgesetzt, neu gebaut und neu gestartet. Das Endergebnis landet als
-    /// Marker unter `UpdateStatus.pfad`, den die App beim nächsten Start liest
-    /// und dem Nutzer als Benachrichtigung zeigt.
+    /// Der Hilfsprozess baut und verifiziert das neue Paket in einer separaten Arbeitskopie.
     func ladeHerunterUndStarteNeu() {
+        guard !laeuft else { return }
         let repo = Selbst.projektOrdner()
         let statusPfad = UpdateStatus.pfad.path
         let shutdownPfad = ShutdownMarke.pfad.path
@@ -81,94 +79,26 @@ final class AppUpdate {
         umgebung["REPO"] = repo
         umgebung["STATUS"] = statusPfad
         umgebung["SHUTDOWN"] = shutdownPfad
-        let script = """
-        # REPO/STATUS/SHUTDOWN kommen aus der Umgebung (Bug 78).
-        export STUDYSYNC_INSTALL_RESTART=0
-        LOG="/tmp/studysync-update.log"
-        {
-          mkdir -p "$(dirname "$STATUS")"
-          ALTER_COMMIT="$(/usr/bin/git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unbekannt)"
-          ROLLBACK=0
-          echo "== $(date +%H:%M:%S) Update gestartet, Rollback-Punkt: $ALTER_COMMIT =="
-          # E: config.json VOR allem anderen sichern (Fächerliste ist unersetzbar).
-          if [ -f "$REPO/config.json" ]; then
-            cp "$REPO/config.json" "$REPO/config.json.bak-$(date +%Y%m%d-%H%M%S)"
-            echo "== $(date +%H:%M:%S) config.json gesichert =="
-          fi
-          ZIEL="/Applications/StudySync.app"
-          [ -d "$ZIEL" ] || ZIEL="$HOME/Applications/StudySync.app"
-          if /usr/bin/git -C "$REPO" pull --ff-only origin main; then
-            echo "== $(date +%H:%M:%S) Pull ok, baue neu …"
-          else
-            echo "== $(date +%H:%M:%S) PULL FEHLGESCHLAGEN (Netz oder lokale Änderungen) =="
-            ROLLBACK=1
-          fi
-          if [ "$ROLLBACK" = 0 ]; then
-            ALT_PIDS="$(pgrep -x StudySync | tr '\n' ' ')"
-            if bash "$REPO/app/build_app.sh"; then
-              echo "== $(date +%H:%M:%S) Build ok, alte App vor Installation beendet"
-              # Läuft der Mac gerade herunter oder startet neu? Dann die App
-              # weder beenden noch wieder aufstarten – sonst steht sie mitten
-              # im Shutdown nochmal auf. Der neue Stand ist installiert und
-              # kommt beim nächsten Anmelden automatisch zum Tragen.
-              if [ -f "$SHUTDOWN" ]; then
-                echo "== $(date +%H:%M:%S) HERUNTERFAHREN läuft – kein App-Neustart =="
-                printf '{"status":"ok","zeit":"%s","meldung":"Update installiert, aber nicht neu gestartet – der Mac fuhr gerade herunter. StudySync startet beim nächsten Anmelden mit dem neuen Stand."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
-                exit 0
-              fi
-              open "$ZIEL"
-              echo "== $(date +%H:%M:%S) Neustart angestoßen ($ZIEL) =="
-            else
-              echo "== $(date +%H:%M:%S) BUILD FEHLGESCHLAGEN =="
-              ROLLBACK=1
-            fi
-          fi
-          if [ "$ROLLBACK" = 1 ]; then
-            echo "== $(date +%H:%M:%S) FEHLGESCHLAGEN, rolle zurück auf $ALTER_COMMIT =="
-            if /usr/bin/git -C "$REPO" reset --hard "$ALTER_COMMIT"; then
-              echo "== Zurückgesetzt auf $ALTER_COMMIT =="
-            else
-              echo "== ROLLBACK FEHLGESCHLAGEN – Repo-Zustand bitte manuell prüfen =="
-            fi
-            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"Update fehlgeschlagen – auf den vorherigen Stand zurückgesetzt. Details: /tmp/studysync-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
-            exit 1
-          fi
-          echo "== $(date +%H:%M:%S) Health-Check …"
-          sleep 5
-          # Bug 86: Nicht irgendein StudySync-Prozess zählt, sondern ein
-          # NEUER – ein Prozess der Alt-Instanz, der das Beenden verzögert
-          # hat, darf den Health-Check nicht fälschlich grün machen.
-          NEUER_PID=""
-          for pid in $(pgrep -x StudySync); do
-            case " $ALT_PIDS " in
-              *" $pid "*) ;;
-              *) NEUER_PID="$pid"; break ;;
-            esac
-          done
-          if [ -n "$NEUER_PID" ]; then
-            echo "== Health-Check ok (neue PID $NEUER_PID), Update abgeschlossen =="
-            NEUER_COMMIT="$(/usr/bin/git -C "$REPO" rev-parse --short HEAD)"
-            printf '{"status":"ok","zeit":"%s","meldung":"Update auf Commit %s erfolgreich installiert."}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NEUER_COMMIT" > "$STATUS"
-          else
-            echo "== $(date +%H:%M:%S) App nach Neustart NICHT gestartet – selbstheilender Rollback =="
-            /usr/bin/git -C "$REPO" reset --hard "$ALTER_COMMIT" || true
-            bash "$REPO/app/build_app.sh" || true
-            pkill -x StudySync || true
-            sleep 2
-            open "$ZIEL" || true
-            printf '{"status":"fehlgeschlagen","zeit":"%s","meldung":"App startete nach dem Update nicht – alter Stand wiederhergestellt. Details: /tmp/studysync-update.log"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS"
-          fi
-        } > "$LOG" 2>&1
-        """
+        umgebung["TARGET"] = Bundle.main.bundleURL.path
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = ["-lc", script]
+        p.executableURL = URL(fileURLWithPath: repo).appendingPathComponent("venv/bin/python")
+        p.arguments = [URL(fileURLWithPath: repo).appendingPathComponent("app/update_app.py").path]
         p.environment = umgebung
+        p.terminationHandler = { _ in
+            Task { @MainActor in
+                self.updateProzess = nil
+                self.laeuft = false
+                self.zeigeStatusBeimStart()
+                NotificationCenter.default.post(name: .updateStatusGeaendert, object: nil)
+            }
+        }
         do {
             try p.run()
-            // bewusst NICHT warten – pkill beendet diesen Prozess gerade selbst.
+            updateProzess = p
+            laeuft = true
+            NotificationCenter.default.post(name: .updateStatusGeaendert, object: nil)
         } catch {
-            Benachrichtigung.logg("AppUpdate-Start fehlgeschlagen: \(error.localizedDescription)")
+            Benachrichtigung.senden(titel: "Update fehlgeschlagen", body: error.localizedDescription)
         }
     }
 
@@ -232,6 +162,7 @@ struct GitUpdateInfo {
     /// true, wenn die Prüfung zu einem Ergebnis kam (fetch + Vergleich ok).
     var ok = false
     var anzahl = 0
+    var blockiert = false
     var meldung: String?
     /// true, wenn im Projektordner kein .git-Verzeichnis liegt.
     var keinGitRepo = false
@@ -246,15 +177,23 @@ struct GitUpdateInfo {
         guard git(repo, "fetch", "--quiet", "origin") != nil else { return info }
         guard let lokal = git(repo, "rev-parse", "HEAD"),
               let remote = git(repo, "rev-parse", "origin/main") else {
-            info.ok = true
             return info
         }
+        guard let zweig = git(repo, "rev-parse", "--abbrev-ref", "HEAD"),
+              let status = git(repo, "status", "--porcelain", "--untracked-files=no"),
+              let vergleich = git(repo, "rev-list", "--left-right", "--count", "\(lokal)...\(remote)")
+        else { return info }
+        let zahlen = vergleich.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+        guard zahlen.count == 2 else { return info }
         info.ok = true
-        guard lokal != remote else { return info }
-        guard let nStr = git(repo, "rev-list", "--count", "HEAD..origin/main"),
-              let n = Int(nStr) else { return info }
-        info.anzahl = n
-        info.meldung = git(repo, "log", "-1", "--format=%s", "origin/main")
+        guard zahlen[1] > 0 else { return info }
+        guard zweig == "main", status.isEmpty, zahlen[0] == 0 else {
+            info.blockiert = true
+            return info
+        }
+        info.anzahl = zahlen[1]
+        info.meldung = git(repo, "log", "-1", "--format=%s", remote)
+        info.ok = info.meldung != nil
         return info
     }
 
@@ -264,7 +203,14 @@ struct GitUpdateInfo {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         p.arguments = ["-C", repo] + args
-        let out = Pipe()
+        // Die Ausgabe kann größer als eine Pipe werden, etwa bei vielen lokalen Änderungen.
+        let datei = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        guard FileManager.default.createFile(atPath: datei.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              let out = try? FileHandle(forUpdating: datei) else { return nil }
+        defer {
+            try? out.close()
+            try? FileManager.default.removeItem(at: datei)
+        }
         p.standardOutput = out
         // Bug 87: Die stderr-Pipe wurde nie entleert – bei genug Ausgabe
         // (z. B. git-Versionshinweisen oder Hook-Warnungen) blockiert der
@@ -283,7 +229,8 @@ struct GitUpdateInfo {
         }
         p.waitUntilExit()
         guard p.terminationStatus == 0 else { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
+        try? out.seek(toOffset: 0)
+        let data = out.readDataToEndOfFile()
         guard let text = String(data: data, encoding: .utf8) else { return nil }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }

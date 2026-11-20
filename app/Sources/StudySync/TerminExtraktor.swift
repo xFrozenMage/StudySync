@@ -173,7 +173,7 @@ enum TerminExtraktor {
     /// (ILIAS), "blatt-01"/"blatt01" sowie "uebung"/"übung"/"aufgabe"/"exercise"
     /// (ggf. mit Nummer, z. B. uebung_01.pdf, exercise01.pdf). Umlaute werden
     /// vorher auf die ae/ue/oe-Form normalisiert, damit "Übungsblatt 3" passt.
-    private static func istUebungsBlatt(_ rel: String) -> Bool {
+    static func istUebungsBlatt(_ rel: String) -> Bool {
         var s = rel.lowercased()
         s = s
             .replacingOccurrences(of: "ä", with: "ae")
@@ -776,14 +776,14 @@ enum TerminExtraktor {
         return best?.1
     }
 
-    private static func blattAus(quelle: String) -> Int? {
-        if let m = eineFee(#"(?:uebungsblatt|ueblatt|blatt|exercise|sheet|assignment|aufgabe|homework|hw|serie|lab|problem)[\s_\-]*0?(\d{1,2})"#, in: quelle) {
+    static func blattAus(quelle: String) -> Int? {
+        if let m = eineFee(#"(?:uebungsblatt|ueblatt|blatt|uebung|exercise|sheet|assignment|aufgabe|homework|hw|serie|lab|problem)[\s_\-]*0?(\d{1,2})(?![0-9])"#, in: quelle) {
             return Int(m)
         }
         return nil
     }
 
-    private static func wocheAus(quelle: String) -> Int? {
+    static func wocheAus(quelle: String) -> Int? {
         if let m = eineFee(#"(?:woche|week)\s*0?(\d{1,2})"#, in: quelle) {
             return Int(m)
         }

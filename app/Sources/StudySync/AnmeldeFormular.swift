@@ -457,13 +457,15 @@ struct AnmeldeFormular: View {
         } else {
             // Sonst glaubt der Nutzer, er sei angemeldet, und wundert sich
             // später über ein Fach, das nichts lädt.
-            fehler = "Das Passwort konnte nicht in den Schlüsselbund geschrieben werden. "
-                + "Bitte in den Einstellungen unter „Anmeldungen“ nachsehen."
+            fehler = speicher.letzterFehler ?? "Das Passwort konnte nicht im Schlüsselbund gespeichert werden."
         }
     }
 
     private func entferne() {
-        speicher.entfernen(quelle: quelle.quelle)
+        guard speicher.entfernen(quelle: quelle.quelle) else {
+            fehler = "Das Passwort konnte nicht aus dem Schlüsselbund entfernt werden."
+            return
+        }
         benutzer = ""
         benutzerBasis = ""
         passwort = ""

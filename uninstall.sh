@@ -64,7 +64,11 @@ fi
 # 6) Eigene Daten (nur mit --alles)
 if [ "${1:-}" = "--alles" ]; then
     echo "[6/6] --alles: entferne config.json, session.json und downloads/ ..."
-    rm -f "$HERE/config.json" "$HERE/session.json"
+    rm -f "$HERE/config.json" "$HERE/session.json" "$HERE"/session_*.json "$HERE/config.json.bak" "$HERE"/config.json.bak-*
+    rm -f "$HERE"/.datei_hashes.json{,.lock} "$HERE"/.http_meta.json{,.lock} "$HERE"/.endungen_cache.json{,.lock}
+    rm -f "$HERE/.timeline_erstellt.json" "$HERE"/.dokumentziele.sqlite3* "$HERE/kladaba_katalog_cache.json" "$HERE/kladaba_katalog_cache.json.lock"
+    rm -f "$HERE"/courses_*.json "$HERE"/lecturers_*.json "$HERE/config.json.lock" "$HERE/.autosync_ausgefuehrt.json.lock"
+    rm -rf "$HERE/.navigation_cache" "$HERE/.limiter"
     rm -f "$HERE/.abgaben_bestaetigt.json" "$HERE/.abgaben_log.txt"
     rm -f "$HERE/.autosync_ausgefuehrt.json" "$HERE/autosync_log" 2>/dev/null || true
     rm -rf "$HERE/downloads"

@@ -22,7 +22,8 @@ try:  # Windows hat kein fcntl; dort fällt die Dateisperre auf einen No-Op zur�
 except ImportError:  # pragma: no cover - nur auf Plattformen ohne fcntl
     fcntl = None
 
-from iliascore.config import atomic_write_text
+from iliascore.config import atomic_write_text, fach_quellen
+from iliascore.quellen import plugins
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "config.json"
@@ -38,32 +39,6 @@ WOCHENTAGE = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samsta
 # Bremse, damit ein anhaltender ILIAS-Ausfall nicht im Minutentakt endet.
 BACKOFF_STUFEN = [60, 300, 900, 1800, 3600]
 BACKOFF_ALTER_MAX = 24 * 3600  # nach 24 h ohne neuen Fehlschlag Zähler zurücksetzen
-
-
-def _host_von_fach(fach: dict) -> str:
-    quelle = fach.get("quelle")
-    if quelle in ("web", "html") and fach.get("link"):
-        try:
-            from urllib.parse import urlparse
-
-            host = urlparse(fach["link"]).hostname
-            if host:
-                return host
-        except Exception:  # noqa: BLE001
-            pass
-    return "ilias.uni-freiburg.de"
-
-
-def _host_erreichbar(host: str, timeout: float = 5.0) -> bool:
-    """Kurzer TCP-Check (Port 443), bevor der teure Playwright-Start probiert
-    wird – spart Zeit/Akku bei fehlendem Internet."""
-    import socket
-
-    try:
-        with socket.create_connection((host, 443), timeout=timeout):
-            return True
-    except Exception:  # noqa: BLE001
-        return False
 
 
 def _backoff_schluessel(fach_id) -> tuple[str, str, str]:
@@ -195,49 +170,38 @@ def _read_state() -> dict:
             _log("State-Datei beschädigt – wird zurückgesetzt.")
             return {}
 
-def _holeAutoLoginDaten(state: dict):
-    """Liest Auto-Login-Daten (falls konfiguriert): Benutzer aus UserDefaults,
-    Passwort aus dem Apple Schlüsselbund via `security` (nicht über Argumente).
-    Hat exakt dieselbe Semantik wie der App-Sync (syncArgumente/stdinZugangsdaten).
-
-    Fehlgeschlagene Schlüsselbund-Zugriffe werden im State gezählt; ab der
-    Schwelle 3 löst ein auffälliger osascript-Tischbenachrichtigung aus, statt
-    nur still zu loggen. Der Zähler wird bei Erfolg zurückgesetzt.
-    """
-    try:
-        # Bug 108: Ohne timeout hängt ein klemmender `defaults`-Aufruf den
-        # ganzen Auto-Sync-Lauf auf – abfangen und ohne Auto-Login weiter.
-        aktiv = subprocess.run(
-            ["defaults", "read", "de.studysync", "autoLoginAktiv"],
-            capture_output=True, text=True, check=True, timeout=15,
-        ).stdout.strip()
-    except Exception:
-        return None
-    if aktiv != "1":
-        return None
-
-    defaults = ["defaults", "read", "de.studysync", "autoLoginBenutzer"]
-    try:
-        user = subprocess.run(defaults, capture_output=True, text=True,
-                              check=True, timeout=15).stdout.strip()
-    except Exception:
-        user = ""
-    if not user:
-        return None
-    cmd = ["security", "find-generic-password", "-s",
-           "de.studysync", "-a", user, "-w"]
-    try:
-        passwort = subprocess.run(cmd, capture_output=True, text=True,
-                                  check=True, timeout=15).stdout.splitlines()[0]
-    except Exception:
-        _log("Auto-Login konfiguriert, aber Passwort nicht aus dem Schlüsselbund lesbar.")
+def _holeAutoLoginDaten(fach: dict, state: dict) -> dict:
+    """Liest die quellenbezogenen Anmeldungen des Fachs aus dem Schlüsselbund."""
+    registry = plugins()
+    ergebnis = {}
+    fehler = False
+    for quelle in dict.fromkeys(b["quelle"] for b in fach_quellen(fach)):
+        mod = registry.get(quelle)
+        if mod is None or mod.QUELLE.get("auth", "keine") == "keine":
+            continue
+        try:
+            user = subprocess.run(["defaults", "read", "de.studysync", f"quellenBenutzer.{quelle}"],
+                                  capture_output=True, text=True, check=True, timeout=15).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if not user:
+            continue
+        try:
+            passwort = subprocess.run(
+                ["security", "find-generic-password", "-s", "de.studysync",
+                 "-a", f"quellen.{quelle}.{user}", "-w"],
+                capture_output=True, text=True, check=True, timeout=15).stdout.removesuffix("\n")
+        except (OSError, subprocess.SubprocessError):
+            passwort = ""
+        if passwort:
+            ergebnis[quelle] = {"benutzer": user, "passwort": passwort}
+        else:
+            fehler = True
+    if fehler:
         _zahle_auto_login_fehler(state)
-        return None
-    if not passwort:
-        _zahle_auto_login_fehler(state)
-        return None
-    state.pop("auto_login_fehlschlaege", None)
-    return user, passwort
+    elif ergebnis:
+        state.pop("auto_login_fehlschlaege", None)
+    return ergebnis
 
 
 def _zahle_auto_login_fehler(state: dict) -> None:
@@ -337,23 +301,24 @@ def main() -> int:
         return 0
     try:
         cfg = json.loads(CONFIG.read_text())
-        if not isinstance(cfg, dict):
-            cfg = {}
-    except Exception:
-        _log("config.json beschädigt – Sync übersprungen.")
-        return 0
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("fach", []), list):
+            raise ValueError("Ungültiges Format für Fächer")
+    except (OSError, ValueError):
+        _log("config.json konnte nicht gelesen werden.")
+        return 1
     state = _read_state()
     # Snapshot vom letzten Lesen: beim Schreiben werden nur die Schlüssel
     # übernommen, die sich hier tatsächlich geändert haben (Bug 107).
     vorher = dict(state)
 
-    anzahl = 0
+    fehler = False
     for fach in cfg.get("fach", []):
         # Bug 110: Ein Fächer-Eintrag ohne id brachte vorher mit einem
         # KeyError den kompletten Auto-Sync-Lauf zu Fall.
-        fid = fach.get("id")
+        fid = fach.get("id") if isinstance(fach, dict) else None
         if fid is None:
-            _log("Fächer-Eintrag ohne id – wird übersprungen.")
+            _log("Ungültiger Fächer-Eintrag ohne ID.")
+            fehler = True
             continue
         occ = offener_slot(fach, state, now)
         if occ is None:
@@ -366,26 +331,16 @@ def main() -> int:
             _log(f"Überspringe {fach['name']}: Backoff bis {bis.isoformat(timespec='minutes')}")
             continue
 
-        # Netz-Check: Den teuren Playwright-Start nur bei erreichbarem Host probieren.
-        if not _host_erreichbar(_host_von_fach(fach)):
-            _log(f"Überspringe {fach['name']}: Host nicht erreichbar.")
-            continue
-
         _log(f"Start Sync: {fach['name']} [{key}] (Slot {occ.isoformat(timespec='minutes')})")
         ok = False
         try:
             args = [sys.executable, str(HERE / "run.py"), "sync", "--faechtner",
                     "--fach-id", str(fid)]
-            stdin_text = None
-            auto = _holeAutoLoginDaten(state)
+            auto = _holeAutoLoginDaten(fach, state)
+            args += ["--no-browser"]
             if auto:
-                user, passwort = auto
-                args += ["--auto-login", "--no-browser"]
-                stdin_text = f"{user}\n{passwort}\n"
-                _log(f"Auto-Login aktiviert (Benutzer {user}) – strikt (kein sichtbarer Browser).")
-            else:
-                # Ohne Auto-Login nie ein sichtbares Browserfenster öffnen (Hintergrund).
-                args += ["--no-browser"]
+                args += ["--auto-login"]
+            stdin_text = json.dumps(auto) + "\n" if auto else None
             result = subprocess.run(
                 args,
                 cwd=str(HERE),
@@ -402,7 +357,8 @@ def main() -> int:
         # Backoff IMMER fortschreiben (Erfolg = zurücksetzen, Fehlschlag =
         # nächste Stufe) und den State auch bei Fehlschlag speichern, damit die
         # Bremse den nächsten Lauf wirklich erreicht.
-        _setze_backoff(state, fid, now, erfolg=ok)
+        _setze_backoff(state, fid, datetime.now(), erfolg=ok)
+        fehler |= not ok
         state = _write_state(state, vorher)
         vorher = dict(state)
         if ok:
@@ -411,9 +367,8 @@ def main() -> int:
             setze_erledigt(state, fid, occ)
             state = _write_state(state, vorher)
             vorher = dict(state)
-        anzahl += 1
 
-    return 0
+    return int(fehler)
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ final class ErinnerungenStore {
                 }
                 do {
                     try self.store.save(er, commit: true)
-                    Benachrichtigung.logg("Erinnerung gespeichert: „\(er.title)“, Kalender „\(er.calendar?.title ?? "?")“")
+                    Benachrichtigung.logg("Erinnerung gespeichert: „\(er.title ?? "")“, Kalender „\(er.calendar?.title ?? "?")“")
                     fertig?(true)
                 } catch {
                     Benachrichtigung.logg("Erinnerung konnte nicht gespeichert werden: \(error)")

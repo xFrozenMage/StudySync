@@ -1,4 +1,4 @@
-"""Allgemeine HTML-Seite: lädt alle PDF-Dateien einer Website ohne Login.
+"""Allgemeine HTML-Seite: lädt verlinkte Dateien einer Website ohne Login.
 
 Die gegebene Seite (z.B. eine Wiki-Seite oder Vorlesungsseite) wird per
 GET geladen. Alle <a href="...">-Links, deren Ziel auf .pdf endet, werden
@@ -22,28 +22,46 @@ from .. import versions
 from ..filetypes import is_supported_file
 from ._support import melde_uebersprungen, ueberspringgrund
 
-PDF_SUFFIX = ".pdf"
+from html.parser import HTMLParser
 
-_HREF_RE = re.compile(r'<a\s+[^>]*href=["\']([^"\']+)["\']', re.IGNORECASE)
 
-# Auskommentierte Zeilen sind keine Links. Ein Regex über den Roh-HTML-Text
-# sieht sie aber trotzdem – auf Vorlesungsseiten ist das der Normalfall:
-# Blätter, die noch nicht existieren, werden als `<!-- <a href="Blatt3.pdf"> -->`
-# vorbereitet. Ohne dieses Entfernen meldet der Sync sie als 404-Fehler.
-# Ein nicht geschlossener Kommentar läuft laut HTML-Spezifikation bis zum Ende.
-_KOMMENTAR_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+class SeitenLinks(HTMLParser):
+    def __init__(self, html: str):
+        super().__init__()
+        self.links = []
+        self.basis = None
+        self.aktuell = None
+        self.feed(html)
+        self.close()
+        self.handle_endtag("a")
 
-# Nur Leerzeichen und Steuerzeichen: Sie sind in einem href ungültig und
-# lassen `urllib.request` mit `InvalidURL: URL can't contain control
-# characters` scheitern, bevor überhaupt ein Request rausgeht. Alles andere
-# bleibt unangetastet, damit bereits kodierte URLs (`%20`) nicht doppelt
-# kodiert werden.
-_UNGUELTIG_RE = re.compile(r"[\x00-\x20\x7f]")
+    def handle_starttag(self, tag, attrs):
+        href = dict(attrs).get("href")
+        if tag == "base" and self.basis is None and href:
+            self.basis = href
+        if tag == "a":
+            self.handle_endtag("a")
+            if href:
+                self.aktuell = (href.strip(), [])
+
+    def handle_data(self, data):
+        if self.aktuell:
+            self.aktuell[1].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.aktuell:
+            href, text = self.aktuell
+            self.links.append((href, "".join(text).strip()))
+            self.aktuell = None
 
 
 def _kodiere_url(url: str) -> str:
-    """Kodiert Leerzeichen/Steuerzeichen, lässt den Rest der URL unverändert."""
-    return _UNGUELTIG_RE.sub(lambda m: urllib.parse.quote(m.group(0)), url)
+    teile = urllib.parse.urlsplit(url)
+    netloc = teile.netloc.encode("idna").decode("ascii")
+    pfad = urllib.parse.quote(teile.path, safe="/%:@!$&'()*+,;=-._~")
+    query = urllib.parse.quote(teile.query, safe="/%?:@!$&'()*+,;=-._~")
+    return urllib.parse.urlunsplit((teile.scheme, netloc, pfad, query, ""))
+
 
 QUELLE = {
     "quelle": "html",
@@ -67,29 +85,33 @@ def is_supported(link: str) -> bool:
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
-def _page_html(link: str, timeout: float = 60.0) -> str:
+def _page_html(link: str, timeout: float = 60.0) -> tuple[str, str]:
     # Zentrale Drosselung je Host (auch über Prozesse hinweg) – hier kommen
     # die Seitenaufrufe der Kursliste und der Unterseiten zusammen.
     hostlimiter.wartez(link)
-    req = urllib.request.Request(link, method="GET")
+    req = urllib.request.Request(_kodiere_url(link), method="GET")
     req.add_header("User-Agent", "StudySync/0.1")
-    _, data, _ = tls.fetch(req, timeout=timeout,
+    endziel = []
+    _, data, _ = tls.fetch(req, timeout=timeout, antwort_url=endziel,
                            max_bytes=downloadlimit.LISTUNG_MAX_BYTES)
-    return data.decode("utf-8", "replace")
+    return data.decode("utf-8", "replace"), endziel[-1]
 
 
-def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
+def parse_pdf_links(html: str, base: str, endungen=None) -> list[tuple[str, str, str]]:
     """Alle Download-Links im HTML als (ordner, dateiname, url), dedupliziert und sortiert."""
     gefunden: dict[str, tuple[str, str, str]] = {}
-    html = _KOMMENTAR_RE.sub("", html)
-    for m in _HREF_RE.finditer(html):
-        href = m.group(1).strip()
-        target = _kodiere_url(urllib.parse.urljoin(base, href))
-        t = urllib.parse.urlparse(target)
-        if t.scheme not in ("http", "https"):
+    seite = SeitenLinks(html)
+    base = urllib.parse.urljoin(base, seite.basis or "")
+    for href, _ in seite.links:
+        try:
+            target = _kodiere_url(urllib.parse.urljoin(base, href))
+            t = urllib.parse.urlparse(target)
+        except (ValueError, UnicodeError):
+            continue
+        if t.scheme not in ("http", "https") or not t.hostname:
             continue
         path = urllib.parse.unquote(t.path)
-        if not is_supported_file(path):
+        if not (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
             continue
         name = Path(path).name
         if not name:
@@ -103,31 +125,31 @@ def parse_pdf_links(html: str, base: str) -> list[tuple[str, str, str]]:
 parse_file_links = parse_pdf_links
 
 
-def _direct_pdf_entry(link: str) -> tuple[str, str, str] | None:
+def _direct_pdf_entry(link: str, endungen=None) -> tuple[str, str, str] | None:
     """Wenn der Link selbst direkt auf eine unterstützte Datei zeigt: (ordner, name, url)."""
     t = urllib.parse.urlparse(link or "")
     if t.scheme not in ("http", "https") or not t.netloc:
         return None
     path = urllib.parse.unquote(t.path)
-    if not is_supported_file(path):
+    if not (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
         return None
     name = Path(path).name
     folder = path.rsplit("/", 1)[0].lstrip("/") if "/" in path else ""
-    return (folder, name, link)
+    return (folder, name, _kodiere_url(link))
 
 
-def collect_pdfs(link: str) -> list[tuple[str, str, str]]:
+def collect_pdfs(link: str, endungen=None) -> list[tuple[str, str, str]]:
     """Alle Dateien der Quelle als (ordner, dateiname, url).
 
     Der Link zeigt entweder direkt auf eine Datei oder auf eine Seite,
     deren direkte Download-Links eingesammelt werden (Unterseiten werden nicht
     gekrochen).
     """
-    direkt = _direct_pdf_entry(link)
+    direkt = _direct_pdf_entry(link, endungen)
     if direkt is not None:
         return [direkt]
-    html = _page_html(link)
-    return parse_pdf_links(html, link)
+    html, basis = _page_html(link)
+    return parse_pdf_links(html, basis, endungen)
 
 
 collect_files = collect_pdfs
@@ -192,7 +214,7 @@ def _download(url: str, referer: str, dest: Path, timeout: float = 300.0,
     if dest.suffix.lower() == ".pdf" and not data.startswith(b"%PDF"):
         raise ValueError("kein PDF-Inhalt")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".part")
+    tmp = versions.temp_download_pfad(dest)
     with open(tmp, "wb") as fh:
         fh.write(data)
         fh.flush()
@@ -220,7 +242,7 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
     if not link:
         raise ValueError("Website-Bindung hat keinen Link.")
     return sorted({e for e in (filetypes.endung_aus_name(name)
-                               for _, name, _ in collect_pdfs(link)) if e})
+                               for _, name, _ in collect_pdfs(link, filetypes.AUSWAHL_ENDUNGEN)) if e})
 
 
 def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
@@ -235,32 +257,35 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     link = fach.get("link")
     if not link:
         raise ValueError("Link-Fach hat keinen Link.")
-    pdfs = collect_pdfs(link)
+    auswahl = (fach.get("dateiregeln") or {}).get("endungen")
+    pdfs = collect_pdfs(link) if auswahl is None else collect_pdfs(link, filetypes.erlaubte_endungen(auswahl))
     # Was die Seite verlinkt, gilt auch ohne Download – die Aufzählung oben
     # ist der komplette Bestand. Damit sind die Datei-Regeln dieser Bindung
     # nach jedem Sync aktuell, ohne dass die Seite ein zweites Mal gelesen
     # werden muss.
     ermittlung.beobachte_namen(fach, [name for _, name, _ in pdfs])
     if not pdfs:
-        print(f"[!] Keine PDF-Dateien auf {link} gefunden.")
-        print("[i] Es werden nur direkte .pdf-Download-Links auf genau dieser Seite eingelesen (keine Unterseiten).")
-        print("[i] Prüfe, ob die Seite die PDFs anklickt statt direkt zu verlinken.")
+        print(f"[!] Keine passenden Dateien auf {link} gefunden.")
+        print("[i] Es werden nur direkte Download-Links auf genau dieser Seite eingelesen (keine Unterseiten).")
+        print("[i] Prüfe, ob die Seite die Dateien über Unterseiten anbietet statt direkt zu verlinken.")
         return
 
     sorter = Sorter(fach, target_root)
+    fehler = 0
     neu = 0
     skip = 0
-    print(f"[i] {len(pdfs)} PDF-Dateien auf der Seite gefunden.")
+    print(f"[i] {len(pdfs)} Dateien auf der Seite gefunden.")
     for folder, name, url in pdfs:
         grund = ueberspringgrund(f"{folder}/{name}", fach)
         if grund:
             skip += 1
             melde_uebersprungen(name, grund)
             continue
-        dest = sorter.final_dest(folder, name)
+        dest = versions.dokument_ziel(sorter.final_dest(folder, name), url)
         try:
             status, ziel = _download(url, referer=link, dest=dest)
         except Exception as e:
+            fehler += 1
             print(f"  [fehler] {name}: {e}")
             continue
         if status == "parallel":
@@ -273,7 +298,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
             neu += 1
             if on_file:
                 on_file(name, "version", ziel)
-            print(f"  [version] datei={ziel.name} pfad={ziel}")
+            versions.melde_version(ziel)
         elif status == "unveraendert":
             skip += 1
             if on_file:
@@ -289,3 +314,5 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
         # direkt vor dem Request (und deckt damit auch die anderen Quellen ab).
 
     print(f"[i] {neu} neu geladen, {skip} übersprungen.")
+    if fehler:
+        raise RuntimeError(f"{fehler} Download(s) fehlgeschlagen.")

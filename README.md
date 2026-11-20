@@ -17,8 +17,8 @@ cd StudySync
 
 `install.sh` richtet alles automatisch ein:
 1. Erstellt die Python-Umgebung und lädt den Headless-Browser.
-2. Kompiliert die native macOS-App und installiert sie direkt in deinen **/Applications**-Ordner.
-3. Startet die App automatisch.
+2. Kompiliert die native macOS-App und installiert sie im systemweiten oder persönlichen Programme-Ordner.
+3. Nennt bei der Erstinstallation den Befehl zum Öffnen. Eine zuvor laufende App wird neu gestartet.
 
 > **Voraussetzung:** Ein Mac mit macOS 14+ und installierten Apple Command Line Tools (`xcode-select --install`).
 

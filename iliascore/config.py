@@ -93,6 +93,11 @@ def load_config() -> dict:
             cfg = json.loads(roh)
         except json.JSONDecodeError as exc:
             raise ConfigUnlesbarFehler(str(exc)) from exc
+        if not isinstance(cfg, dict):
+            raise ConfigUnlesbarFehler("Ein JSON-Objekt wird erwartet.")
+        if "fach" in cfg and (not isinstance(cfg["fach"], list) or
+                              any(not isinstance(fach, dict) for fach in cfg["fach"])):
+            raise ConfigUnlesbarFehler("fach muss eine Liste von Fachobjekten sein.")
         return migrate(cfg)
 
 
@@ -174,7 +179,7 @@ def save_config(cfg: dict) -> None:
         # das Einzige, was nicht aus dem Download rekonstruierbar ist.
         if CONFIG_FILE.exists():
             try:
-                shutil.copyfile(CONFIG_FILE, CONFIG_FILE.with_suffix(".json.bak"))
+                atomic_write_text(CONFIG_FILE.with_suffix(".json.bak"), CONFIG_FILE.read_text())
             except OSError:
                 pass  # Eine fehlende Sicherung darf das Speichern nicht verhindern.
         atomic_write_text(CONFIG_FILE, json.dumps(cfg, indent=2, ensure_ascii=False))
@@ -237,8 +242,11 @@ def migrate(cfg: dict) -> dict:
 
 def save_kurse(cfg: dict, kurse: list) -> None:
     """Speichert die geholte Kursliste als Offline-Snapshot in config.json."""
-    cfg["kurse"] = [{"id": int(c["id"]), "name": c["name"]} for c in kurse]
-    save_config(cfg)
+    with config_sperre():
+        aktuell = load_config()
+        cfg["kurse"] = [{"id": int(c["id"]), "name": c["name"]} for c in kurse]
+        aktuell["kurse"] = cfg["kurse"]
+        save_config(aktuell)
 
 
 # --- Quellen-Bindungen an einem Fach ---------------------------------
@@ -904,9 +912,9 @@ def normiere_eigene_ordner(eigene, reservierte=None) -> list[dict]:
         else:
             continue
         name = str(roh_name or "").strip()
-        if not name:
+        if not name or name.startswith(".") or not isinstance(roh_woerter, list):
             continue
-        name = org_sanitize(name)
+        name = org_sanitize(name).rstrip(". ")
         # Punkt-Namen sind nach dem Sanitizing nicht mehr sinnvoll: "..",
         # versteckte Ordner oder eine erkennbar misslingende Eingabe.
         if not name or name.startswith(".") or name.casefold() in gesperrt:

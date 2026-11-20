@@ -329,15 +329,6 @@ struct EngineClient {
     }
 
     func loadConfig() throws -> Konfig {
-        guard FileManager.default.fileExists(atPath: configUrl.path) else {
-            EngineClient.leereConfigCache()
-            return Konfig(
-                selected_courses: nil,
-                download_dir: projectDir.appendingPathComponent("downloads").path,
-                fach: [],
-                kurse: []
-            )
-        }
         let attribute = try? FileManager.default.attributesOfItem(atPath: configUrl.path)
         let mtime = attribute?[.modificationDate] as? Date
         let groesse = (attribute?[.size] as? NSNumber)?.intValue ?? -1
@@ -345,7 +336,7 @@ struct EngineClient {
         EngineClient.configCacheLock.lock()
         let zwischengespeichert = EngineClient.configCache
         EngineClient.configCacheLock.unlock()
-        if let alt = zwischengespeichert,
+        if let alt = zwischengespeichert, mtime != nil,
            alt.pfad == configUrl.path, alt.mtime == mtime, alt.groesse == groesse {
             return alt.wert
         }
@@ -374,28 +365,32 @@ struct EngineClient {
                 letzterFehler = error
             }
         }
-        let data = (try? Data(contentsOf: configUrl)) ?? Data()
-        // „is missing“ sagt nichts darüber, was fehlt. Für die Meldung in der
-        // App ist aber genau das die entscheidende Frage: fehlt ein Schlüssel
-        // (dann zeigt man ihn) oder ist die Datei Müll?
-        if let key = fehlenderSchluessel(in: data) {
-            throw EngineError.configBeschädigt(
-                "In der Konfiguration fehlt der Eintrag „\(key)“.")
+        if (letzterFehler as? CocoaError)?.code == .fileReadNoSuchFile {
+            EngineClient.leereConfigCache()
+            return Konfig(
+                selected_courses: nil,
+                download_dir: projectDir.appendingPathComponent("downloads").path,
+                fach: [],
+                kurse: []
+            )
         }
-        throw EngineError.configBeschädigt(
-            "Die Datei ist kein gültiges JSON.",
-            ursache: letzterFehler?.localizedDescription)
-    }
-
-    /// Findet den ersten Schlüssel, den `Konfig` erwartet, aber der nicht da ist.
-    /// Bewusst simpel: der DecodingError nennt ihn zwar, aber die Meldung des
-    /// Systems ist englisch und ohne Bezug zur Datei.
-    private func fehlenderSchluessel(in data: Data) -> String? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+        guard let fehler = letzterFehler as? DecodingError else {
+            throw EngineError.configBeschädigt("Die Konfigurationsdatei konnte nicht geöffnet werden.",
+                                              ursache: letzterFehler?.localizedDescription)
         }
-        let erwartet = ["download_dir", "fach", "kurse"]
-        return erwartet.first { !obj.keys.contains($0) }
+        switch fehler {
+        case DecodingError.keyNotFound(let key, _):
+            throw EngineError.configBeschädigt("In der Konfiguration fehlt „\(key.stringValue)“.")
+        case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context):
+            let pfad = context.codingPath.map(\.stringValue).joined(separator: ".")
+            throw EngineError.configBeschädigt("Die Konfiguration enthält einen ungültigen Wert", ursache: pfad)
+        case DecodingError.dataCorrupted(let context):
+            throw EngineError.configBeschädigt("Das JSON der Konfiguration konnte nicht gelesen werden.",
+                                              ursache: context.debugDescription)
+        @unknown default:
+            throw EngineError.configBeschädigt("Die Konfiguration konnte nicht ausgewertet werden.",
+                                              ursache: fehler.localizedDescription)
+        }
     }
 
     /// Sucht Kurse in der KlaDaBa nach einem Suchbegriff und liefert alle Treffer als Array.

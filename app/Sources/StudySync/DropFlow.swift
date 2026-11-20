@@ -11,12 +11,14 @@ enum DropErgebnis: Equatable {
     case ok
     case umbenannt
     case duplikat
+    case amZiel
     case fehler
 
     var text: String {
         switch self {
         case .ok: return "Verschoben"
         case .umbenannt: return "Neu benannt kopiert"
+        case .amZiel: return "Bereits am Ziel"
         case .duplikat: return "Bereits vorhanden – Duplikat aufgeräumt"
         case .fehler: return "Verschieben fehlgeschlagen"
         }
@@ -33,6 +35,7 @@ struct DropVorschlag: Identifiable {
     var id: String { zielPfad }
 
     var hauptText: String {
+        if kategorie == "eigen" { return "➔ In " + URL(fileURLWithPath: zielPfad).deletingLastPathComponent().lastPathComponent }
         if kategorie == "uebung" {
             return "➔ Übungen" + (woche.map { " / Woche \($0)" } ?? "")
         }
@@ -104,7 +107,7 @@ final class DropFlowModel: ObservableObject {
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL] else { return nil }
-        return objekte.first
+        return objekte.count == 1 ? objekte.first : nil
     }
 
     // MARK: A -> B
@@ -112,7 +115,7 @@ final class DropFlowModel: ObservableObject {
     func fachGewaehlt(_ fach: Fach, url: URL) {
         ausfuehrungTask?.cancel()
         zustand = .analysiere(url)
-        Task { [weak self] in
+        ausfuehrungTask = Task { [weak self] in
             await self?.analysiere(url: url, fach: fach)
         }
     }
@@ -128,9 +131,11 @@ final class DropFlowModel: ObservableObject {
                 ausgabe += zeile + "\n"
             }
         } catch {
+            guard !Task.isCancelled else { return }
             zustand = .fehler(error.localizedDescription)
             return
         }
+        guard !Task.isCancelled else { return }
         guard let json = Self.ersteJsonZeile(ausgabe),
               let data = json.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -148,11 +153,11 @@ final class DropFlowModel: ObservableObject {
 
     // MARK: C -> D
 
-    func waehleZiel(_ kategorie: String, url: URL, fach: Fach) {
+    func waehleZiel(_ kategorie: String, url: URL, fach: Fach, automatisch: Bool = false) {
         zustand = .ausfuehren(kategorie: kategorie, url: url, fach: fach)
         ausfuehrungTask = Task { [weak self] in
             guard let self else { return }
-            let ergebnis = await self.fuehreAus(ziel: kategorie, url: url, fach: fach)
+            let ergebnis = await self.fuehreAus(ziel: automatisch ? nil : kategorie, url: url, fach: fach)
             guard !Task.isCancelled else { return }
             self.zustand = .erledigt(kategorie: kategorie, ergebnis: ergebnis)
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -164,11 +169,11 @@ final class DropFlowModel: ObservableObject {
 
     // MARK: D (ausführen)
 
-    private func fuehreAus(ziel: String, url: URL, fach: Fach) async -> DropErgebnis {
+    private func fuehreAus(ziel: String?, url: URL, fach: Fach) async -> DropErgebnis {
         var ausgabe = ""
         do {
             try await engine.runAsync(
-                ["sortieren", "--datei", url.path, "--fach-id", "\(fach.id)", "--ziel", ziel]
+                ["sortieren", "--datei", url.path, "--fach-id", "\(fach.id)"] + (ziel.map { ["--ziel", $0] } ?? [])
             ) { zeile in
                 ausgabe += zeile + "\n"
             }
@@ -179,6 +184,7 @@ final class DropFlowModel: ObservableObject {
             switch zeile.dropFirst("ERGEBNIS=".count) {
             case "ok": return .ok
             case "umbenannt": return .umbenannt
+            case "am-ziel": return .amZiel
             case "duplikat": return .duplikat
             default: return .fehler
             }
@@ -269,7 +275,10 @@ struct DropPopoverView: View {
                                     }
                                 }
                             )) { providers in
-                                guard let provider = providers.first else { return false }
+                                guard providers.count == 1, let provider = providers.first else {
+                                    dropdown.zustand = .fehler("Bitte eine Datei pro Vorgang ablegen.")
+                                    return false
+                                }
                                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                                     guard let url else { return }
                                     Task { @MainActor in
@@ -355,7 +364,7 @@ struct DropPopoverView: View {
                 .foregroundStyle(.secondary)
 
             Button {
-                dropdown.waehleZiel(vorschlag.kategorie, url: url, fach: fach)
+                dropdown.waehleZiel(vorschlag.kategorie, url: url, fach: fach, automatisch: true)
             } label: {
                 Text(vorschlag.hauptText)
                     .font(.headline)

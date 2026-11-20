@@ -100,3 +100,19 @@ def test_website_sync_callback_uebernimmt_keine_identische_nutzerdatei(tmp_path,
         assert not versions.ist_sync_eigentum(dest)
     assert fetch.call_count == 1
     assert not dest.with_name('Skript (1).pdf').exists()
+
+
+def test_nextcloud_ausgefuehrter_download_verwendet_vollstaendigen_namen(tmp_path):
+    from urllib.parse import parse_qs, urlsplit
+
+    session = nextcloud.WebSession("https://example.org/cloud", "share", "", "")
+    ziel = tmp_path / "Tipps?.pdf"
+    with mock.patch.object(session, "_throttle"), mock.patch.object(
+        nextcloud, "_http", return_value=(200, b"%PDF-Inhalt", {})
+    ) as http:
+        status, pfad = session.download("Tipps?.pdf", ziel)
+
+    assert status == "neu" and pfad == ziel
+    host, pfad = http.call_args.args
+    assert host == "https://example.org/cloud"
+    assert parse_qs(urlsplit(pfad).query)["files"] == ["Tipps?.pdf"]

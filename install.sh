@@ -14,16 +14,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 echo "Installiere in: $HERE"
 
 # 1) Python-Umgebung
-if [ ! -d "$HERE/venv" ]; then
-    echo "[1/4] Erstelle Python-Umgebung (venv) ..."
-    python3 -m venv "$HERE/venv"
-    "$HERE/venv/bin/pip" install --upgrade pip >/dev/null
-    "$HERE/venv/bin/pip" install -r "$HERE/requirements.txt"
-    echo "[1/4] Playwright-Chromium wird heruntergeladen ..."
-    "$HERE/venv/bin/playwright" install chromium
-else
-    echo "[1/4] venv existiert bereits – überspringe Install."
-fi
+bash "$HERE/app/install_engine.sh" "$HERE"
 
 # 2) App bauen (Info.plist wird mit THIS projectDir gesetzt)
 echo "[2/4] Baue App ..."

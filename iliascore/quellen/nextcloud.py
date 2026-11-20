@@ -47,6 +47,8 @@ class _RedirectOhneSensitiveHandler(urllib.request.HTTPRedirectHandler):
             return None
         alt_host = urllib.parse.urlparse(req.full_url).netloc
         neu_host = urllib.parse.urlparse(newurl).netloc
+        if urllib.parse.urlsplit(req.full_url).scheme == "https" and urllib.parse.urlsplit(newurl).scheme != "https":
+            raise ValueError("Unsichere Weiterleitung der Nextcloud-Verbindung.")
         if alt_host != neu_host:
             # remove_header ist case-sensitive und add_header normalisiert die
             # Großschreibung – also selbst groß/klein-unsensibel löschen.
@@ -85,14 +87,16 @@ def is_supported(link: str) -> bool:
     # Nur im Pfad suchen: „/s/<token>“ ist ein Pfadelement eines Share-Links
     # und darf nicht irgendwo im Text (z. B. einer Query) auftauchen (Bug 63).
     parsed = urllib.parse.urlparse(link)
-    return bool(NEXTCLOUD_TOKEN_RE.search(parsed.path))
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname and NEXTCLOUD_TOKEN_RE.search(parsed.path))
 
 
 def _host_from(link: str) -> str:
     parsed = urllib.parse.urlparse(link)
     if not parsed.scheme:
         raise ValueError(f"Link hat keine URL: {link}")
-    return f"{parsed.scheme}://{parsed.netloc}"
+    match = NEXTCLOUD_TOKEN_RE.search(parsed.path)
+    prefix = parsed.path[:match.start()] if match else ""
+    return f"{parsed.scheme}://{parsed.netloc}{prefix}"
 
 
 def _token_from(link: str) -> str:
@@ -157,7 +161,7 @@ class WebSession:
         if not href:
             return None
         path = urllib.parse.urlparse(href).path
-        root = self._dav_base()
+        root = urllib.parse.urlsplit(self.host).path + self._dav_base()
         if not path.startswith(root + "/"):
             return None
         return urllib.parse.unquote(path[len(root):].lstrip("/"))
@@ -239,7 +243,6 @@ class WebSession:
 
     def _download_pfad(self, rel_path: str) -> str:
         """Pfad-Teil des Download-Endpunkts (host bleibt dran für `_http`)."""
-        rel_path = rel_path.split("?")[0]
         folder, _, name = rel_path.rpartition("/")
         params = urllib.parse.urlencode(
             {"path": "/" + folder if folder else "", "files": name}
@@ -266,7 +269,6 @@ class WebSession:
         ``304`` spert die Übertragung des Körpers komplett.
         """
         self._throttle(0.8)
-        rel_path = rel_path.split("?")[0]
         url = self.download_url(rel_path)
         dest = versions.sync_ziel(dest)
         schl = versions.hash_schluessel(dest)
@@ -294,9 +296,11 @@ class WebSession:
         dest.parent.mkdir(parents=True, exist_ok=True)
         name = Path(rel_path).name
         suffix = Path(rel_path).suffix.lower()
+        if not data:
+            raise ValueError(f"Leere Antwort beim Download: {name}")
         if suffix == ".pdf" and not data.startswith(b"%PDF"):
             raise ValueError(f"kein PDF-Inhalt ({len(data)} Bytes): {name}")
-        tmp = dest.with_name(dest.name + ".part")
+        tmp = versions.temp_download_pfad(dest)
         with open(tmp, "wb") as fh:
             fh.write(data)
             fh.flush()
@@ -525,7 +529,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
             skip += 1
             melde_uebersprungen(name, grund)
             continue
-        dest = sorter.final_dest(folder, name)
+        dest = versions.dokument_ziel(sorter.final_dest(folder, name), session.download_url(rel))
         # Validatoren aus dem PROPFIND gegen den lokalen Stand: ist die Datei
         # unverändert, gibt es hier KEINEN Download-Request. Das ist der
         # eigentliche Zweck des Listings – der Server schickt die ETags
@@ -563,7 +567,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
             neu += 1
             if on_file:
                 on_file(name, "version", ziel)
-            print(f"  [version] datei={ziel.name} pfad={ziel}")
+            versions.melde_version(ziel)
         elif status == "unveraendert":
             skip += 1
             if on_file:
@@ -578,3 +582,5 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
         time.sleep(0.3)
 
     print(f"[i] {neu} neu geladen, {skip} übersprungen, {fehler} Fehler.")
+    if fehler:
+        raise RuntimeError(f"{fehler} Download(s) fehlgeschlagen.")

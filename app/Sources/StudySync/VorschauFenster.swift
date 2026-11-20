@@ -17,7 +17,11 @@ final class VorschauFenster: NSObject, NSWindowDelegate {
 
     func zeige(datei: URL) {
         guard let dokument = PDFDocument(url: datei) else {
-            Benachrichtigung.logg("Vorschau fehlgeschlagen (kein lesbares PDF): \(datei.path)")
+            let alert = NSAlert()
+            alert.messageText = "PDF-Vorschau nicht verfügbar"
+            alert.informativeText = "„\(datei.lastPathComponent)“ konnte nicht geöffnet werden."
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
             return
         }
         if fenster == nil {

@@ -9,6 +9,14 @@ lecturers_*.json
 ilias_abgaben_cache.json
 kladaba_katalog_cache.json
 
+.dokumentziele.sqlite3*
+.download-abschluss.lock
+config.json.bak-*
+.studysync-update-*/
+.vor-git-backup-*/
+.endungen_cache.json.lock
+kladaba_katalog_cache.json.lock
+
 # Downloads
 downloads/
 

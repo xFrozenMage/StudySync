@@ -367,22 +367,14 @@ struct FachHinzufuegenView: View {
                             .controlSize(.small)
                             .tint(D.akzent)
                     } else {
-                        Label(brauchtAnmeldung
-                              ? "Nach Anmeldung: Kurse aktualisieren"
-                              : "Kurse aktualisieren",
-                              systemImage: "arrow.clockwise")
+                        Label("Kurse aktualisieren", systemImage: "arrow.clockwise")
                             .font(.system(size: 12, design: .rounded))
                     }
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(D.akzent)
-                // Ohne Anmeldung liefert der Lauf nichts: Das Backend müsste
-                // sich einloggen und kann es nicht. Der Knopf bleibt deshalb
-                // sichtbar – mit dem Hinweis, was zuerst zu tun ist – aber tot.
-                .disabled(model.kurseLaeuft || brauchtAnmeldung)
-                .help(brauchtAnmeldung
-                      ? "Erst oben anmelden – ohne Zugangsdaten kann StudySync die Kursliste nicht laden."
-                      : "Lädt die Kursliste aus ILIAS.")
+                .disabled(model.kurseLaeuft)
+                .help("Lädt die Kursliste aus ILIAS mit der vorhandenen Sitzung oder gespeicherten Anmeldung.")
             }
 
             if model.vorlageVorhanden {

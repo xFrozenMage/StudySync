@@ -23,6 +23,11 @@ enum AppStatistiken {
     static var pdfsAktualisiert: Int { defaults.integer(forKey: kAktualisiert) }
     static var syncsErfolgreich: Int { defaults.integer(forKey: kSyncOk) }
     static var syncsFehlgeschlagen: Int { defaults.integer(forKey: kSyncFehler) }
+    static var letzterSyncFehlgeschlagen: Bool {
+        get { UserDefaults.standard.bool(forKey: "statistik.letzterSyncFehlgeschlagen") }
+        set { UserDefaults.standard.set(newValue, forKey: "statistik.letzterSyncFehlgeschlagen") }
+    }
+
     static var letzterSync: Date? {
         get { defaults.object(forKey: kLetzterSync) as? Date }
         set { defaults.set(newValue, forKey: kLetzterSync) }
@@ -101,8 +106,8 @@ struct StatistikView: View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    LabeledContent("PDFs geladen", value: "\(zaehler.pdfsGeladen)")
-                    LabeledContent("PDFs aktualisiert (Silent Updates)", value: "\(zaehler.pdfsAktualisiert)")
+                    LabeledContent("Dateien geladen", value: "\(zaehler.pdfsGeladen)")
+                    LabeledContent("Dateien aktualisiert (Silent Updates)", value: "\(zaehler.pdfsAktualisiert)")
                     LabeledContent("Syncs erfolgreich", value: "\(zaehler.syncsErfolgreich)")
                     LabeledContent("Syncs fehlgeschlagen", value: "\(zaehler.syncsFehlgeschlagen)")
                 } footer: {

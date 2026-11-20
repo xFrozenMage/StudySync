@@ -176,3 +176,16 @@ class TlsFetchRetryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_html_parser_dekodiert_echte_anker_und_basis():
+    html = """
+        <base href = "/material/">
+        <a data-href="/falsch.pdf">Ohne echten Link</a>
+        <a href = Übung.pdf?x=1&amp;y=2>Material</a>
+        <a href="video.mp4">Video</a>
+    """
+    links = htmlpage.parse_pdf_links(html, "https://example.org/kurs/", {".pdf", ".mp4"})
+    assert {name: url for _, name, url in links} == {
+        "Übung.pdf": "https://example.org/material/%C3%9Cbung.pdf?x=1&y=2",
+        "video.mp4": "https://example.org/material/video.mp4",
+    }

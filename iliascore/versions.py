@@ -24,6 +24,8 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
+import uuid
 import threading
 from pathlib import Path
 
@@ -274,7 +276,10 @@ def _ziel_ist_vorhanden(schluessel: str) -> bool:
     pfad = Path(schluessel)
     if not pfad.is_absolute() and not pfad.exists():
         pfad = Path.cwd() / pfad
-    return pfad.exists()
+    if not pfad.parent.is_dir():
+        # Fehlendes Volume oder vorübergehend nicht erreichbarer Ordner.
+        return True
+    return os.path.lexists(pfad)
 
 
 def aufraeumen() -> int:
@@ -411,7 +416,7 @@ def naechster_backup_pfad(pdf: Path) -> Path:
     n = 1
     while True:
         kandidat = pdf.with_name(f"{pdf.stem}.v{n}{pdf.suffix}")
-        if not kandidat.exists():
+        if not os.path.lexists(kandidat):
             return kandidat
         n += 1
 
@@ -423,15 +428,62 @@ def sichere_vorgaenger(pdf: Path) -> None:
     backup = naechster_backup_pfad(pdf)
     try:
         shutil.copy2(pdf, backup)
-    except Exception:
-        return
+    except OSError:
+        backup.unlink(missing_ok=True)
+        raise
     # Die Backup-Datei ist genauso Sync-Eigentum wie das Original, sonst
     # bliebe sie beim Entfernen des Faches als vermeintliche Nutzerdatei
     # liegen (siehe iliascore/manifest.py).
     registriere_bestand(backup)
 
 
-def parallel_pfad(dest: Path) -> Path:
+def melde_version(ziel: Path) -> None:
+    print("  [version] " + json.dumps({"datei": ziel.name, "pfad": str(ziel)}, ensure_ascii=False), flush=True)
+
+
+def temp_download_pfad(dest: Path) -> Path:
+    return dest.with_name(f".studysync-download-{uuid.uuid4().hex}.part")
+
+
+@contextlib.contextmanager
+def _dokumentziele():
+    datenbank = standard_pfad().with_name(".dokumentziele.sqlite3")
+    datenbank.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.closing(sqlite3.connect(datenbank, timeout=30)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS ziele (basis TEXT, dokument TEXT, "
+                   "pfad TEXT UNIQUE COLLATE NOCASE, PRIMARY KEY(basis,dokument))")
+        db.execute("CREATE TABLE IF NOT EXISTS weiterleitungen (von TEXT PRIMARY KEY COLLATE NOCASE, nach TEXT)")
+        yield db
+
+
+def _reserviert(db, pfad: Path) -> bool:
+    absolut = str(pfad.absolute())
+    return db.execute(
+        "SELECT 1 FROM ziele WHERE pfad=? UNION ALL SELECT 1 FROM weiterleitungen WHERE von=?",
+        (absolut, absolut),
+    ).fetchone() is not None
+
+
+def dokument_ziel(dest: Path, identitaet: str, *, belegte_meiden: bool = False) -> Path:
+    """Dauerhafte Zuordnung auch für gleichnamige Dateien aus verschiedenen Quellen."""
+    ident = hashlib.sha256(identitaet.encode()).hexdigest()
+    basis = str(dest.absolute())
+    with _dokumentziele() as db:
+        db.execute("BEGIN IMMEDIATE")
+        zeile = db.execute("SELECT pfad FROM ziele WHERE basis=? AND dokument=?", (basis, ident)).fetchone()
+        if zeile:
+            return dest.with_name(Path(zeile[0]).name)
+        ziel = dest
+        nummer = 0
+        while ((belegte_meiden and (ziel.exists() or ziel.is_symlink()))
+               or _reserviert(db, ziel)):
+            nummer += 1
+            ziel = dest.with_name(f"{dest.stem} [Quelle {nummer + 1}]{dest.suffix}")
+        db.execute("INSERT INTO ziele VALUES (?,?,?)", (basis, ident, str(ziel.absolute())))
+        return ziel
+
+
+def parallel_pfad(dest: Path, db=None) -> Path:
     """Nächster „<Name> (<N>)<Suffix>“-Zielpfad neben einer belegten Datei.
 
     Existierende Kandidaten werden übersprungen, sofern sie NICHT vom Sync
@@ -441,7 +493,14 @@ def parallel_pfad(dest: Path) -> Path:
     n = 1
     while True:
         kandidat = dest.with_name(f"{dest.stem} ({n}){dest.suffix}")
-        if not kandidat.is_file() or ist_sync_eigentum(kandidat):
+        if db is not None and _reserviert(db, kandidat):
+            n += 1
+            continue
+        if not os.path.lexists(kandidat) or (
+            kandidat.is_file() and not kandidat.is_symlink()
+            and bestand_hash(kandidat) == holen().hole(hash_schluessel(kandidat))
+            and ist_sync_eigentum(kandidat)
+        ):
             return kandidat
         n += 1
 
@@ -453,13 +512,42 @@ def sync_ziel(dest: Path) -> Path:
     führt ein verlorener Besitzstand bei identischen Dateien nicht zu Kopien.
     """
     if dest.is_file() and not ist_sync_eigentum(dest):
-        kandidat = parallel_pfad(dest)
+        with _dokumentziele() as db:
+            kandidat = parallel_pfad(dest, db)
         if kandidat.is_file() and ist_sync_eigentum(kandidat):
             return kandidat
     return dest
 
 
+def _reserviere_parallelpfad(dest: Path) -> Path:
+    with _dokumentziele() as db:
+        db.execute("BEGIN IMMEDIATE")
+        absolut = str(dest.absolute())
+        ziel = parallel_pfad(dest, db)
+        ziel_absolut = str(ziel.absolute())
+        geaendert = db.execute("UPDATE ziele SET pfad=? WHERE pfad=?", (ziel_absolut, absolut))
+        if geaendert.rowcount:
+            db.execute("UPDATE weiterleitungen SET nach=? WHERE nach=?", (ziel_absolut, absolut))
+            db.execute("INSERT INTO weiterleitungen VALUES (?,?)", (absolut, ziel_absolut))
+        return ziel
+
+
 def ersetze_mit_version(tmp: Path, dest: Path) -> tuple[str, Path]:
+    # Gemeinsame Sperre für Konfliktnamen, Sicherung und atomaren Austausch.
+    with _datei_sperre(standard_pfad().with_name(".download-abschluss")):
+        cache = holen()
+        with cache._lock:
+            cache._laden()
+        # Ein zweiter, bereits laufender Download kann noch den Namen kennen,
+        # unter dem der erste Transfer gestartet war.
+        with _dokumentziele() as db:
+            alias = db.execute("SELECT nach FROM weiterleitungen WHERE von=?",
+                               (str(dest.absolute()),)).fetchone()
+        ziel = dest.with_name(Path(alias[0]).name) if alias else dest
+        return _ersetze_gesperrt(tmp, ziel)
+
+
+def _ersetze_gesperrt(tmp: Path, dest: Path) -> tuple[str, Path]:
     """Ersetzt dest atomar durch tmp mit Silent-Update-Erkennung.
 
     Ablauf:
@@ -479,15 +567,22 @@ def ersetze_mit_version(tmp: Path, dest: Path) -> tuple[str, Path]:
                        abgelegt (und als Sync-Eigentum registriert, damit er
                        bei späteren Läufen aktualisiert statt dupliziert wird).
     """
+    if os.path.lexists(dest) and (dest.is_symlink() or not dest.is_file()):
+        return "parallel", _ersetze_gesperrt(tmp, _reserviere_parallelpfad(dest))[1]
+    if dest.is_file() and ist_sync_eigentum(dest):
+        gespeichert = holen().hole(hash_schluessel(dest))
+        if bestand_hash(dest) != gespeichert:
+            holen().loesche(hash_schluessel(dest))
     if dest.is_file() and not ist_sync_eigentum(dest):
         if dest.stat().st_size == tmp.stat().st_size and datei_sha256(dest) == datei_sha256(tmp):
             # Gleicher Inhalt beweist keine Herkunft. Nutzerdatei weder
             # überschreiben noch als löschbares Sync-Eigentum registrieren.
             tmp.unlink()
             return "unveraendert", dest
-        ziel = parallel_pfad(dest)
-        if ist_sync_eigentum(ziel):
-            return _ersetze_sync_eigentum(tmp, ziel), ziel
+        ziel = _reserviere_parallelpfad(dest)
+        if os.path.lexists(ziel):
+            status, pfad = _ersetze_gesperrt(tmp, ziel)
+            return ("parallel" if status == "neu" else status), pfad
         os.replace(tmp, ziel)
         registriere_aktualisierung(holen(), hash_schluessel(ziel), datei_sha256(ziel))
         return "parallel", ziel
@@ -501,7 +596,12 @@ def _ersetze_sync_eigentum(tmp: Path, dest: Path) -> str:
     alter_hash = holen().hole(hash_schluessel(dest))
     geaendert = alter_hash is not None and alter_hash != neuer_hash
 
-    if geaendert and vorher:
+    if vorher:
+        lokal = datei_sha256(dest)
+        if lokal == neuer_hash:
+            tmp.unlink()
+            registriere_aktualisierung(holen(), hash_schluessel(dest), neuer_hash)
+            return "unveraendert"
         sichere_vorgaenger(dest)
 
     # Registrieren erst NACH dem Ersetzen: Schlägt os.replace fehl, wäre der

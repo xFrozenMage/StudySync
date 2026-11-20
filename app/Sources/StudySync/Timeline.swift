@@ -158,29 +158,60 @@ enum TimelineScanner {
         scan(root: fachOrdner(fach: fach, engine: engine),
              ordner: [.uebung: ordnerName(fach, .uebung), .folie: ordnerName(fach, .folie),
                       .sonstiges: ordnerName(fach, .sonstiges)],
+             zusatzOrdner: fach.regeln.eigene.map(\.ordner),
              datumSpeicher: engine.projectDir.appendingPathComponent(".timeline_erstellt.json"))
+    }
+
+    static func letztesUebungsblatt(fach: Fach, fachOrdner: URL) -> URL? {
+        let ordner = fachOrdner.appendingPathComponent(ordnerName(fach, .uebung)).resolvingSymlinksInPath()
+        let formate: Set<String> = ["pdf", "docx", "doc", "odt"]
+        let bearbeitet = #"lösung|loesung|solution|(?:^|[^\p{L}])(?:sol|abgaben?|bearbeitung)(?:[^\p{L}]|$)"#
+        let zielordnerTiefe = ordner.pathComponents.count
+        let blaetter = scanneOrdner(ordner, kategorie: .uebung).compactMap { datei -> (datei: TimelineDatei, nummer: Int)? in
+            guard formate.contains(datei.url.pathExtension.lowercased()),
+                  originalName(datei.name) == nil else { return nil }
+            let relativ = datei.url.resolvingSymlinksInPath().pathComponents
+                .dropFirst(zielordnerTiefe).joined(separator: "/")
+            guard relativ.precomposedStringWithCanonicalMapping.range(
+                of: bearbeitet, options: [.regularExpression, .caseInsensitive]
+            ) == nil else { return nil }
+
+            let nummer = TerminExtraktor.blattAus(quelle: datei.name)
+            guard nummer != nil || TerminExtraktor.istUebungsBlatt(datei.name) else { return nil }
+            return (datei, nummer ?? TerminExtraktor.wocheAus(quelle: relativ) ?? -1)
+        }
+        return blaetter.max { links, rechts in
+            (links.nummer, links.datei.datum, links.datei.url.path) < (rechts.nummer, rechts.datei.datum, rechts.datei.url.path)
+        }?.datei.url
     }
 
     /// Auch Altbestand wird beim ersten Scan aus den vorhandenen Dateidaten übernommen.
     static func scan(root: URL, ordner: [TimelineKategorie: String] = [:],
-                     datumSpeicher: URL? = nil) -> [TimelineWoche] {
+                     zusatzOrdner: [String] = [], datumSpeicher: URL? = nil) -> [TimelineWoche] {
         let kategorien: [TimelineKategorie] = [.uebung, .folie, .sonstiges]
 
         var dateien: [TimelineDatei] = []
-        for kategorie in kategorien {
-            let verzeichnis = root.appendingPathComponent(ordner[kategorie] ?? kategorie.ordnerName)
-            dateien += scanneOrdner(verzeichnis, kategorie: kategorie)
+        var verzeichnisse = Set<URL>()
+        var pfade = Set<URL>()
+        for (name, kategorie) in kategorien.map({ (ordner[$0] ?? $0.ordnerName, $0) })
+            + zusatzOrdner.map({ ($0, .sonstiges) }) {
+            let verzeichnis = root.appendingPathComponent(name).standardizedFileURL
+            guard verzeichnisse.insert(verzeichnis).inserted else { continue }
+            dateien += scanneOrdner(verzeichnis, kategorie: kategorie).filter { pfade.insert($0.url).inserted }
         }
         if let datumSpeicher {
-            dateien = TimelineDatumsSpeicher.zuordnen(dateien, speicher: datumSpeicher)
+            dateien = TimelineDatumsSpeicher.zuordnen(dateien, speicher: datumSpeicher, ordner: root)
         }
         // Dieselbe Datei in mehreren Wochenordnern zählt nur beim ersten Auftauchen.
         // Andere Inhalte mit gleichem Namen bleiben eigenständige Dateien.
+        let gruppen = Dictionary(grouping: dateien, by: dateigruppe)
         var gesehen = Set<String>()
         dateien = dateien.sorted { $0.datum < $1.datum || ($0.datum == $1.datum && $0.url.path < $1.url.path) }
             .filter { datei in
-                guard let hash = inhaltsHash(datei.url) else { return true }
-                let schluessel = "\(datei.kategorie.ordnerName)/\(datei.name)/\(hash)"
+                let gruppe = dateigruppe(datei)
+                guard (gruppen[gruppe]?.count ?? 0) > 1,
+                      let hash = inhaltsHash(datei.url) else { return true }
+                let schluessel = "\(gruppe)/\(hash)"
                 return gesehen.insert(schluessel).inserted
             }
 
@@ -224,6 +255,10 @@ enum TimelineScanner {
         return wochen
     }
 
+    private static func dateigruppe(_ datei: TimelineDatei) -> String {
+        "\(datei.kategorie.ordnerName)/\(datei.name)"
+    }
+
     private static func fachOrdner(fach: Fach, engine: EngineClient) -> URL {
         fach.zielordner(downloadDir: standardDownloadDir(engine))
     }
@@ -256,18 +291,22 @@ enum TimelineScanner {
                 continue
             }
             guard werte?.isRegularFile == true else { continue }
-            if istBackupDatei(name) {
-                if let original = originalName(name) {
-                    let ziel = url.deletingLastPathComponent().appendingPathComponent(original)
-                    backupsByOriginal[ziel, default: []].append(url)
-                }
-                continue
-            }
             if name.hasSuffix(".part") { continue }
             gefunden.append(url)
         }
 
-        return gefunden.compactMap { url in
+        let originale = Set(gefunden)
+        var versionen = Set<URL>()
+        for url in gefunden {
+            guard let original = originalName(url.lastPathComponent) else { continue }
+            let ziel = url.deletingLastPathComponent().appendingPathComponent(original)
+            if originale.contains(ziel) {
+                backupsByOriginal[ziel, default: []].append(url)
+                versionen.insert(url)
+            }
+        }
+
+        return gefunden.filter { !versionen.contains($0) }.compactMap { url in
             let name = url.lastPathComponent
             if name.isEmpty { return nil }
             if name == ".DS_Store" { return nil }
@@ -289,16 +328,24 @@ enum TimelineScanner {
         }
     }
 
-    private static func istBackupDatei(_ name: String) -> Bool {
-        name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) == nil ? false : true
-    }
-
     private static func originalName(_ name: String) -> String? {
         guard let treffer = name.range(of: #"\.v\d+\.[^.]+$"#, options: .regularExpression) else { return nil }
         return String(name[..<treffer.lowerBound]) + "." + (name as NSString).pathExtension
     }
 
+    private static let hashes: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 1000
+        return cache
+    }()
+
     private static func inhaltsHash(_ url: URL) -> String? {
+        let attribute = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let mtime = (attribute?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let inode = (attribute?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        let groesse = (attribute?[.size] as? NSNumber)?.uint64Value ?? 0
+        let schluessel = "\(url.path)#\(mtime)#\(inode)#\(groesse)" as NSString
+        if let bekannt = hashes.object(forKey: schluessel) { return bekannt as String }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         var hash = SHA256()
@@ -306,12 +353,14 @@ enum TimelineScanner {
             while let block = try handle.read(upToCount: 1_048_576), !block.isEmpty {
                 hash.update(data: block)
             }
-            return hash.finalize().map { String(format: "%02x", $0) }.joined()
+            let wert = hash.finalize().map { String(format: "%02x", $0) }.joined()
+            if attribute != nil { hashes.setObject(wert as NSString, forKey: schluessel) }
+            return wert
         } catch { return nil }
     }
 
     private static func versionNummer(_ name: String) -> Int {
-        guard let treffer = name.range(of: #"v\d+"#, options: .regularExpression) else { return 0 }
+        guard let treffer = name.range(of: #"(?<=\.)v\d+(?=\.[^.]+$)"#, options: .regularExpression) else { return 0 }
         return Int(name[treffer].dropFirst()) ?? 0
     }
 
@@ -632,19 +681,8 @@ struct TimelineBaum: View {
                 }
             }
         }
-        .onChange(of: sucheText) { _, neu in
-            if neu.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-                ladeInhaltsIndex()
-            }
-        }
-        .onAppear {
-            // Bug 104: .onChange feuert nur bei Änderungen – kommt der
-            // Suchtext bereits aus dem vorherigen Tab mit, startete der
-            // Volltext-Index bisher nie und Treffer im PDF-Inhalt blieben
-            // unsichtbar.
-            if sucheText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-                ladeInhaltsIndex()
-            }
+        .task(id: suchDateien) {
+            await ladeInhaltsIndex(suchDateien)
         }
         .sheet(item: Binding(
             get: { store.diffAnfrage },
@@ -670,32 +708,38 @@ struct TimelineBaum: View {
         }
     }
 
-    /// Extrahiert fehlende PDF-Volltexte im Hintergrund und befüllt daraus den Cache.
-    private func ladeInhaltsIndex() {
-        let alleDateien: [TimelineDatei] = wochen.flatMap { woche -> [TimelineDatei] in
-            woche.uebungen + woche.folien + woche.sonstiges
+    private struct SuchDatei: Hashable {
+        var url: URL
+        var geaendert: Date?
+        var erstellt: Date?
+    }
+
+    private var suchDateien: [SuchDatei] {
+        guard !sucheText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        return wochen.flatMap { $0.uebungen + $0.folien + $0.sonstiges }.compactMap { datei in
+            guard datei.url.pathExtension.lowercased() == "pdf" else { return nil }
+            let werte = try? datei.url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+            return SuchDatei(url: datei.url, geaendert: werte?.contentModificationDate, erstellt: werte?.creationDate)
         }
-        var fehlende: [TimelineDatei] = []
-        for datei in alleDateien {
-            if datei.url.pathExtension.lowercased() == "pdf" && inhaltsIndex[datei.url.path] == nil {
-                fehlende.append(datei)
-            }
-        }
-        guard fehlende.isEmpty == false else { return }
-        Task.detached(priority: .utility) {
+    }
+
+    private func ladeInhaltsIndex(_ dateien: [SuchDatei]) async {
+        inhaltsIndex = [:]
+        guard !dateien.isEmpty else { return }
+        let worker = Task.detached(priority: .utility) {
             var ergebnisse: [String: String] = [:]
-            for datei in fehlende {
-                if let doc = PDFDocument(url: datei.url), let text = doc.string, !text.isEmpty {
-                    ergebnisse[datei.url.path] = text.lowercased()
-                } else {
-                    ergebnisse[datei.url.path] = ""
-                }
+            for datei in dateien {
+                if Task.isCancelled { break }
+                ergebnisse[datei.url.path] = SuchService.geteilt.pdfText(datei.url)?.lowercased()
             }
-            let neu = ergebnisse
-            await MainActor.run {
-                inhaltsIndex.merge(neu) { aktuell, neu in aktuell }
-            }
+            return ergebnisse
         }
+        let ergebnisse = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        if !Task.isCancelled { inhaltsIndex = ergebnisse }
     }
 }
 

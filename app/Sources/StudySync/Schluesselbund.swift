@@ -46,13 +46,15 @@ enum Schluesselbund {
         return String(data: data, encoding: .utf8)
     }
 
-    static func loesche(benutzer: String) {
+    @discardableResult
+    static func loesche(benutzer: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: benutzer,
         ]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     // MARK: - Zugangsdaten je Quelle
@@ -81,8 +83,8 @@ enum Schluesselbund {
         return speichere(password: passwort, fuer: konto(fuer: quelle, benutzer: benutzer))
     }
 
-    static func loeschePasswort(quelle: String, benutzer: String) {
-        guard !benutzer.isEmpty else { return }
-        loesche(benutzer: konto(fuer: quelle, benutzer: benutzer))
+    static func loeschePasswort(quelle: String, benutzer: String) -> Bool {
+        guard !benutzer.isEmpty else { return true }
+        return loesche(benutzer: konto(fuer: quelle, benutzer: benutzer))
     }
 }

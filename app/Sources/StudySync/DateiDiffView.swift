@@ -35,23 +35,26 @@ struct DiffEintrag: Identifiable {
 
 enum DiffEngine {
 
-    static func extrahiereZeilen(_ url: URL, limit: Int = 1200) -> [String] {
-        guard let doc = PDFDocument(url: url) else { return [] }
+    static let zeilenLimit = 1200
+
+    static func extrahiereZeilen(_ url: URL) -> [String]? {
+        guard let doc = PDFDocument(url: url), !doc.isLocked else { return nil }
         var zeilen: [String] = []
         for i in 0..<doc.pageCount {
-            guard let seite = doc.page(at: i), let text = seite.string else { continue }
-            zeilen.append(contentsOf: text.components(separatedBy: .newlines))
+            if Task.isCancelled { return nil }
+            guard let text = doc.page(at: i)?.string else { continue }
+            for zeile in text.split(whereSeparator: \.isNewline) {
+                let sauber = zeile.trimmingCharacters(in: .whitespaces)
+                if !sauber.isEmpty { zeilen.append(sauber) }
+                if zeilen.count > zeilenLimit { return zeilen }
+            }
         }
-        let bereinigt = zeilen
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return Array(bereinigt.prefix(limit))
+        return zeilen
     }
 
     static func diff(alt: [String], neu: [String]) -> [DiffEintrag] {
-        let limit = 1200
-        let a = Array(alt.prefix(limit))
-        let b = Array(neu.prefix(limit))
+        let a = Array(alt.prefix(zeilenLimit))
+        let b = Array(neu.prefix(zeilenLimit))
         let an = a.map { normalisiert($0) }
         let bn = b.map { normalisiert($0) }
         let ops = lcsOps(a, an, b, bn, { $0 == $1 })
@@ -87,8 +90,8 @@ enum DiffEngine {
             guard case .block(let segmente) = eintrag.art else { continue }
             for segment in segmente {
                 switch segment.kategorie {
-                case .entfernt: entfernt += 1
-                case .hinzugefuegt: hinzugefuegt += 1
+                case .entfernt: entfernt += segment.text.split(whereSeparator: \.isWhitespace).count
+                case .hinzugefuegt: hinzugefuegt += segment.text.split(whereSeparator: \.isWhitespace).count
                 case .gleich: break
                 }
             }
@@ -198,7 +201,14 @@ struct TimelineDiffView: View {
     /// Bug 109: Der laufende Diff wird vor einem Neustart abgebrochen und
     /// sein Ergebnis nicht mehr übernommen – sonst überschreibt ein
     /// abgebrochener (langsamer) Lauf das neue Ergebnis.
-    @State private var diffTask: Task<[DiffEintrag]?, Never>?
+    private struct Vergleich {
+        var eintraege: [DiffEintrag] = []
+        var gekuerzt = false
+        var fehler: String?
+    }
+
+    @State private var gekuerzt = false
+    @State private var diffTask: Task<Vergleich?, Never>?
 
     private var backups: [URL] { datei.backups }
 
@@ -254,6 +264,11 @@ struct TimelineDiffView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                if gekuerzt {
+                    Text("Teilansicht. Pro Fassung wurden die ersten \(DiffEngine.zeilenLimit) Textzeilen verglichen.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Text(DiffEngine.zusammenfassung(eintraege))
                     .font(.caption)
                     .foregroundStyle(.primary)
@@ -340,7 +355,7 @@ struct TimelineDiffView: View {
     }
 
     private func versionsLabel(_ name: String) -> String {
-        guard let treffer = name.range(of: #"v\d+"#, options: .regularExpression) else { return name }
+        guard let treffer = name.range(of: #"(?<=\.)v\d+(?=\.[^.]+$)"#, options: .regularExpression) else { return name }
         return String(name[treffer])
     }
 
@@ -356,26 +371,33 @@ struct TimelineDiffView: View {
         // Bug 109: Einen noch rechnenden Diff abbrechen, bevor ein neuer
         // startet – und sein Ergebnis später nicht mehr übernehmen.
         diffTask?.cancel()
-        let task = Task.detached(priority: .userInitiated) { () -> [DiffEintrag]? in
-            guard !Task.isCancelled else { return nil }
+        let aktuell = datei.url
+        let task = Task.detached(priority: .userInitiated) { () -> Vergleich? in
             let alt = DiffEngine.extrahiereZeilen(ziel)
-            let neu = DiffEngine.extrahiereZeilen(datei.url)
+            let neu = DiffEngine.extrahiereZeilen(aktuell)
             guard !Task.isCancelled else { return nil }
-            return DiffEngine.diff(alt: alt, neu: neu)
+            guard let alt, let neu else {
+                let name = alt == nil ? ziel.lastPathComponent : aktuell.lastPathComponent
+                return Vergleich(fehler: "„\(name)“ lässt sich nicht als PDF lesen.")
+            }
+            guard !alt.isEmpty, !neu.isEmpty else {
+                let name = alt.isEmpty ? ziel.lastPathComponent : aktuell.lastPathComponent
+                return Vergleich(fehler: "„\(name)“ enthält keinen extrahierbaren Text.")
+            }
+            return Vergleich(eintraege: DiffEngine.diff(alt: alt, neu: neu),
+                             gekuerzt: max(alt.count, neu.count) > DiffEngine.zeilenLimit)
         }
         diffTask = task
-        let ergebnis = await task.value
-        // Abbruch (neue Version gewählt oder Sheet geschlossen): das alte
-        // Ergebnis darf das neue nicht mehr überschreiben.
-        guard let ergebnis, !Task.isCancelled else { return }
-        await MainActor.run {
-            guard !Task.isCancelled else { return }
-            eintraege = ergebnis
-            laedt = false
-            if ergebnis.isEmpty {
-                fehler = "Aus den PDFs konnte kein Text extrahiert werden."
-            }
+        let ergebnis = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
+        guard let ergebnis, !task.isCancelled, !Task.isCancelled else { return }
+        eintraege = ergebnis.eintraege
+        gekuerzt = ergebnis.gekuerzt
+        fehler = ergebnis.fehler
+        laedt = false
     }
 }
 

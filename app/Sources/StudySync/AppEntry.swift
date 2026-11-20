@@ -15,8 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private var infoFehler: NSMenuItem?
     private var updateMenuItem: NSMenuItem?
     private var syncAlleMenuItem: NSMenuItem?
-    private var syncFaecherItem: NSMenuItem?
-    private var syncFaecherSubMenu: NSMenu?
+    private let syncFaecherItem = NSMenuItem(title: "Fach synchronisieren", action: nil, keyEquivalent: "")
+    private let letztesUebungsblattItem = NSMenuItem(title: "Letztes Übungsblatt", action: nil, keyEquivalent: "")
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
     private var statistikFenster: NSWindow?
@@ -143,6 +143,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         // Git-Prüfung beim Start: zeigt ggf. ein Update im Menüleisten-Menü an.
         AppUpdate.shared.pruefe()
         // Ergebnis eines abgeschlossenen/fehlgeschlagenen Selbstupdates melden.
+        if let index = CommandLine.arguments.firstIndex(of: "--update-start"),
+           CommandLine.arguments.indices.contains(index + 1),
+           let token = UUID(uuidString: CommandLine.arguments[index + 1]) {
+            let bereit = UpdateStatus.pfad.deletingLastPathComponent().appendingPathComponent(token.uuidString)
+            try? Data(Bundle.main.bundleURL.standardizedFileURL.path.utf8).write(to: bereit, options: .atomic)
+        }
+        DistributedNotificationCenter.default().addObserver(forName: .init("de.studysync.updateFertig"),
+            object: nil, queue: .main) { _ in
+                Task { @MainActor in AppUpdate.shared.zeigeStatusBeimStart() }
+            }
         AppUpdate.shared.zeigeStatusBeimStart()
         if !AppEinstellungen.erststartErledigt {
             zeigeWillkommensfenster()
@@ -536,12 +546,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         syncAlleMenuItem = syncAlle
         menue.addItem(syncAlle)
 
-        let subItem = NSMenuItem(title: "Fach synchronisieren", action: nil, keyEquivalent: "")
-        let subMenu = NSMenu()
-        subItem.submenu = subMenu
-        syncFaecherItem = subItem
-        syncFaecherSubMenu = subMenu
-        menue.addItem(subItem)
+        for eintrag in [syncFaecherItem, letztesUebungsblattItem] {
+            let untermenue = NSMenu()
+            untermenue.autoenablesItems = false
+            eintrag.submenu = untermenue
+            menue.addItem(eintrag)
+        }
 
         menue.addItem(.separator())
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
@@ -648,7 +658,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         infoFaecher?.title = fachZeile
         AppUpdate.shared.pruefe()
         aktualisiereStatus()
-        aktualisiereSyncMenue()
     }
 
     /// Icon + Fehler-/Update-Eintrag an den letzten Status anpassen. Wird beim
@@ -658,7 +667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         aktualisiereIcon()
         aktualisiereFehlerMenue()
         aktualisiereUpdateMenue()
-        aktualisiereSyncMenue()
+        aktualisiereFachMenues()
     }
 
     private func aktualisiereIcon() {
@@ -769,6 +778,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private func aktualisiereUpdateMenue() {
         guard let updateMenuItem else { return }
         let appUpdate = AppUpdate.shared
+        if appUpdate.laeuft || (appUpdate.pruefungFehlgeschlagen && !appUpdate.verfuegbar) {
+            updateMenuItem.isHidden = false
+            updateMenuItem.isEnabled = false
+            updateMenuItem.attributedTitle = NSAttributedString(
+                string: appUpdate.laeuft ? "Update läuft …" : "Updateprüfung fehlgeschlagen")
+            return
+        }
         if appUpdate.keinGitRepo {
             updateMenuItem.isHidden = false
             updateMenuItem.isEnabled = false
@@ -776,6 +792,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 string: "Auto-Update nicht möglich: kein Git-Repo (setup-git.sh ausführen)",
                 attributes: [.foregroundColor: NSColor.systemOrange]
             )
+            return
+        }
+        if appUpdate.blockiert {
+            updateMenuItem.isHidden = false
+            updateMenuItem.isEnabled = false
+            updateMenuItem.title = "Update gesperrt: lokaler Git-Stand weicht ab"
             return
         }
         guard appUpdate.verfuegbar, let meldung = appUpdate.meldung, !meldung.isEmpty else {
@@ -791,25 +813,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         updateMenuItem.attributedTitle = attr
     }
 
-    private func aktualisiereSyncMenue() {
+    private func aktualisiereFachMenues() {
         let syncLaeuft = model.syncRunning
-        let keineFaecher = model.faecher.isEmpty
-        syncAlleMenuItem?.isEnabled = !syncLaeuft && !keineFaecher
+        let faecher = model.faecher.sorted { $0.name < $1.name }
+        syncAlleMenuItem?.isEnabled = !syncLaeuft && !faecher.isEmpty
         syncAlleMenuItem?.title = syncLaeuft ? "Sync läuft gerade …" : "Alle Fächer jetzt synchronisieren"
 
-        guard let subMenu = syncFaecherSubMenu, let subItem = syncFaecherItem else { return }
-        subMenu.removeAllItems()
-        if keineFaecher {
-            subItem.isHidden = true
-        } else {
-            subItem.isHidden = false
-            for fach in model.faecher.sorted(by: { $0.name < $1.name }) {
-                let item = NSMenuItem(title: fach.name, action: #selector(einzelFachSync(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = fach.id
-                item.isEnabled = !syncLaeuft
-                subMenu.addItem(item)
-            }
+        befuelleFachMenue(syncFaecherItem, faecher: faecher, aktion: #selector(einzelFachSync(_:)), aktiv: !syncLaeuft)
+        befuelleFachMenue(letztesUebungsblattItem, faecher: faecher, aktion: #selector(oeffneLetztesUebungsblatt(_:)))
+    }
+
+    private func befuelleFachMenue(_ eintrag: NSMenuItem, faecher: [Fach], aktion: Selector, aktiv: Bool = true) {
+        eintrag.isHidden = faecher.isEmpty
+        guard let untermenue = eintrag.submenu else { return }
+        untermenue.removeAllItems()
+        for fach in faecher {
+            let item = menueEintrag(aktion, titel: fach.name, taste: "")
+            item.representedObject = fach.id
+            item.isEnabled = aktiv
+            untermenue.addItem(item)
         }
     }
 
@@ -822,6 +844,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     @objc private func einzelFachSync(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? Int else { return }
         model.syncFach(id: id)
+    }
+
+    @objc private func oeffneLetztesUebungsblatt(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? Int,
+              let fach = model.faecher.first(where: { $0.id == id }) else { return }
+        let fachOrdner = model.fachOrdner(fuer: fach)
+        Task {
+            let datei = await Task.detached(priority: .userInitiated) {
+                TimelineScanner.letztesUebungsblatt(fach: fach, fachOrdner: fachOrdner)
+            }.value
+            if let datei, NSWorkspace.shared.open(datei) { return }
+
+            let alert = NSAlert()
+            alert.messageText = datei == nil ? "Kein Übungsblatt gefunden" : "Übungsblatt konnte nicht geöffnet werden"
+            alert.informativeText = datei?.lastPathComponent
+                ?? "Für „\(fach.name)“ ist kein Übungsblatt lokal gespeichert."
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
     }
 
     @objc private func appOeffnen() {
@@ -859,6 +901,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
     /// Klick auf „Update verfügbar …“: Bestätigen, dann Pull + Build + Neustart.
     @objc private func fuehreUpdateAus() {
+        guard !AppUpdate.shared.laeuft else { return }
         // Sync-Guard: Ein laufender Sync würde durch pkill mitten im Download
         // abgebrochen – den Nutzer ausdrücklich warnen, bevor es passiert.
         if model.syncRunning {
@@ -871,7 +914,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         }
         let alert = NSAlert()
         alert.messageText = "App-Update installieren?"
-        alert.informativeText = "Die App zieht die neuesten Commits aus dem Git-Repository, baut sich neu und startet sich danach selbst neu. Schlägt der Build fehl, wird automatisch auf den vorherigen Stand zurückgesetzt. Offene Änderungen in den Einstellungen gehen dabei verloren."
+        alert.informativeText = "StudySync bereitet das Update in einer eigenen Arbeitskopie vor und startet die App nach der Installation neu. Speichere offene Einstellungen vor dem Update."
         alert.addButton(withTitle: "Jetzt aktualisieren")
         alert.addButton(withTitle: "Abbrechen")
         if alert.runModal() == .alertFirstButtonReturn {

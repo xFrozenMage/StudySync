@@ -502,8 +502,11 @@ extension Fach {
         else { return false }
         guard let vorhanden = try? FileManager.default.contentsOfDirectory(atPath: ordner.path)
         else { return false }
-        return vorhanden.contains(ziel["folie"] ?? "Folien")
-            && vorhanden.contains(ziel["uebung"] ?? "Uebungen")
+        return [ziel["folie"] ?? "Folien", ziel["uebung"] ?? "Uebungen"].allSatisfy { name in
+            var istOrdner: ObjCBool = false
+            return vorhanden.contains(name) && FileManager.default.fileExists(
+                atPath: ordner.appendingPathComponent(name).path, isDirectory: &istOrdner) && istOrdner.boolValue
+        }
     }
 
     /// Die festen Ordner, die StudySync im Fachordner anlegt: die beiden

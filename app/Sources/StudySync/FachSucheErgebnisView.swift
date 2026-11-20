@@ -12,7 +12,9 @@ struct FachSucheErgebnisView: View {
                 Text("Ergebnisse für „\(suchbegriff)“")
                     .font(.headline)
                 Spacer()
-                Text("\(treffer.count) Datei(en)")
+                Text(treffer.count > SuchService.trefferLimit
+                     ? "Erste \(SuchService.trefferLimit) Treffer"
+                     : "\(treffer.count) Datei(en)")
                     .foregroundStyle(.secondary)
             }
             if treffer.isEmpty {
@@ -22,7 +24,7 @@ struct FachSucheErgebnisView: View {
                     description: Text("In diesem Fach wurde kein Dokument mit dem Begriff gefunden.")
                 )
             } else {
-                List(treffer) { treffer in
+                List(treffer.prefix(SuchService.trefferLimit)) { treffer in
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: treffer.imTitelGefunden ? "doc.text" : "doc.text.magnifyingglass")
                             .foregroundStyle(.secondary)

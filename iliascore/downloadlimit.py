@@ -25,6 +25,7 @@ anheben will, ändert hier eine Zeile – oder setzt ``STUDYSYNC_MAX_DOWNLOAD_MB
 
 from __future__ import annotations
 
+import math
 import os
 
 #: Grenze für eine einzelne Datei. Alles darüber wird nicht geladen.
@@ -69,9 +70,10 @@ def grenze() -> int:
         mb = float(roh)
     except ValueError:
         return MAX_DOWNLOAD_BYTES
-    if mb <= 0:
+    if not math.isfinite(mb) or mb <= 0:
         return MAX_DOWNLOAD_BYTES
-    return int(mb * 1024 * 1024)
+    zaehler, nenner = mb.as_integer_ratio()
+    return max(1, (zaehler * 1024 * 1024) // nenner)
 
 
 def ist_zu_gross(groesse, grenze_bytes: int | None = None) -> bool:
@@ -130,6 +132,8 @@ def lies_mit_grenze(resp, grenze_bytes: int | None = None, stopp=None):
         if ist_zu_gross(gelesen, grenze_bytes):
             raise ZuGrossError(gelesen, grenze_bytes)
         teile.append(stueck)
+    if angekündigt > 0 and gelesen != angekündigt:
+        raise OSError(f"Unvollständige Antwort: {gelesen} von {angekündigt} Bytes")
     return b"".join(teile)
 
 

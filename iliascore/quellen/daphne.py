@@ -325,7 +325,7 @@ class DaphneSession:
             raise ValueError("kein PDF-Inhalt")
 
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(dest.name + ".part")
+        tmp = versions.temp_download_pfad(dest)
         with open(tmp, "wb") as fh:
             fh.write(data)
             fh.flush()
@@ -353,9 +353,7 @@ def list_periods(session: DaphneSession | None = None) -> list[dict]:
 
     periods: list[dict] = []
     seen = set()
-    for m in _HREF_RE.finditer(html):
-        href = m.group(1).strip()
-        text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+    for href, text in htmlpage.SeitenLinks(html).links:
         if href.startswith("/") and len(href.strip("/").split("/")) == 1:
             slug = href.strip("/")
             if (slug.startswith("ws") or slug.startswith("ss")) and slug not in seen:
@@ -394,9 +392,7 @@ def list_courses(period_url_or_slug: str | None = None, session: DaphneSession |
     courses: list[dict] = []
     seen = set()
 
-    for m in _HREF_RE.finditer(html):
-        href = m.group(1).strip()
-        text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+    for href, text in htmlpage.SeitenLinks(html).links:
         full_url = urllib.parse.urljoin(target_url, href)
         p = urllib.parse.urlparse(full_url)
         if p.hostname != DAPHNE_HOST:
@@ -435,7 +431,7 @@ def _folder_fuer_daphne_datei(url_or_path: str, link_text: str = "") -> str:
     return ""
 
 
-def collect_files(course_url: str, session: DaphneSession | None = None) -> list[tuple[str, str, str]]:
+def collect_files(course_url: str, session: DaphneSession | None = None, endungen=None) -> list[tuple[str, str, str]]:
     """Sammelt alle herunterladbaren Dateien eines Daphne-Kurses.
 
     Rückgabe: Liste von (ordner, dateiname, url), dedupliziert.
@@ -452,24 +448,20 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
     try:
         html = sess.fetch_html(course_url)
     except Exception as e:
-        print(f"[!] Daphne-Kursseite konnte nicht geladen werden ({e}): {course_url}")
-        return []
+        raise RuntimeError(f"Daphne-Kursseite konnte nicht geladen werden: {course_url}") from e
 
     gefundene_dateien: dict[str, tuple[str, str, str]] = {}
     externe_links: list[str] = []
     interne_subpages: list[str] = []
 
     # 1. Links auf der Kursseite analysieren
-    externe_ziele_direkt = 0
-    for m in _HREF_RE.finditer(html):
-        href = m.group(1).strip()
-        link_text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+    for href, link_text in htmlpage.SeitenLinks(html).links:
         target = urllib.parse.urljoin(course_url, href)
         t = urllib.parse.urlparse(target)
 
         # Prüfe, ob es sich direkt um eine unterstützte Datei handelt
         path = urllib.parse.unquote(t.path)
-        if is_supported_file(path):
+        if (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
             name = Path(path).name
             if name:
                 folder = _folder_fuer_daphne_datei(path, link_text)
@@ -500,25 +492,25 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
                     interne_subpages.append(target)
         elif t.scheme in ("http", "https") and (
                 host.endswith(".uni-freiburg.de") or host == "uni-freiburg.de"):
-            if externe_ziele_direkt < MAX_EXT_SEITEN:
-                externe_ziele_direkt += 1
-                externe_links.append(target)
+            externe_links.append(target)
         # Alles andere (private Seiten, Suchmaschinen, mailto:) bleibt draußen.
 
     # 2. Daphne-interne Subpages (z. B. Übungsblatt-Detailseiten) untersuchen.
     # Gedeckelt: beliebig viele interne Links zu verfolgen, hieße beliebig
     # viele Requests – die Obergrenze gilt für interne wie externe Seiten
     # gleichermaßen (Bug 65).
-    for subpage in list(set(interne_subpages))[:MAX_EXT_SEITEN]:
+    interne_subpages = list(dict.fromkeys(interne_subpages))
+    externe_links = list(dict.fromkeys(externe_links))
+    if len(interne_subpages) > MAX_EXT_SEITEN or len(externe_links) > MAX_EXT_SEITEN:
+        print(f"[!] Daphne: Maximal {MAX_EXT_SEITEN} interne und externe Unterseiten werden gelesen.")
+    for subpage in interne_subpages[:MAX_EXT_SEITEN]:
         try:
             sub_html = sess.fetch_html(subpage, referer=course_url, timeout=15.0)
-            for m in _HREF_RE.finditer(sub_html):
-                href = m.group(1).strip()
-                link_text = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+            for href, link_text in htmlpage.SeitenLinks(sub_html).links:
                 target = urllib.parse.urljoin(subpage, href)
                 t = urllib.parse.urlparse(target)
                 path = urllib.parse.unquote(t.path)
-                if is_supported_file(path):
+                if (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
                     name = Path(path).name
                     if name:
                         folder = _folder_fuer_daphne_datei(path, link_text)
@@ -527,7 +519,7 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
             continue
 
     # 3. Externe verlinkte Lehrstuhlseiten verfolgen (für Vorlesungsfolien)
-    for ext_link in set(externe_links):
+    for ext_link in externe_links[:MAX_EXT_SEITEN]:
         try:
             # Drosselung auch hier: die Lehrstuhl-Seiten liegen auf anderen
             # Hosts als Daphne, bekommen also ihren eigenen Takt – aber immer
@@ -542,7 +534,7 @@ def collect_files(course_url: str, session: DaphneSession | None = None) -> list
 
             # Nur externe Webseiten durchsuchen, nicht zurück zu Daphne
             if urllib.parse.urlparse(final_url).hostname != DAPHNE_HOST:
-                ext_files = htmlpage.parse_pdf_links(ext_html, final_url)
+                ext_files = htmlpage.parse_pdf_links(ext_html, final_url, endungen)
                 for f_folder, f_name, f_url in ext_files:
                     folder = f_folder or _folder_fuer_daphne_datei(f_url, f_name)
                     gefundene_dateien.setdefault(f_url, (folder, f_name, f_url))
@@ -569,7 +561,9 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
     if not link:
         raise ValueError("Daphne-Fach hat keinen Link.")
 
-    files = collect_files(link, session=sess)
+    auswahl = (fach.get("dateiregeln") or {}).get("endungen")
+    opts = {} if auswahl is None else {"endungen": filetypes.erlaubte_endungen(auswahl)}
+    files = collect_files(link, session=sess, **opts)
     # `collect_files` hat den Kurs eben vollständig durchsucht (Kursseite,
     # Unterseiten, verlinkte Lehrstuhlseiten). Die Dateinamen sind damit
     # bekannt – sie nur noch in den Endungen-Cache zu schreiben kostet nichts
@@ -582,6 +576,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
         return
 
     sorter = Sorter(fach, target_root)
+    fehler = 0
     neu = 0
     skip = 0
     print(f"[i] {len(files)} Dateien für {fach.get('name')} auf DaphneTF / Lehrstuhl-Website gefunden.")
@@ -592,10 +587,11 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
             skip += 1
             melde_uebersprungen(name, grund)
             continue
-        dest = sorter.final_dest(folder, name)
+        dest = versions.dokument_ziel(sorter.final_dest(folder, name), url)
         try:
             status, ziel = sess.download_file(url, referer=link, dest=dest)
         except Exception as e:
+            fehler += 1
             print(f"  [fehler] {name}: {e}")
             continue
 
@@ -609,7 +605,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
             neu += 1
             if on_file:
                 on_file(name, "version", ziel)
-            print(f"  [version] datei={ziel.name} pfad={ziel}")
+            versions.melde_version(ziel)
         elif status == "unveraendert":
             skip += 1
             if on_file:
@@ -627,6 +623,9 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
         # Einstellung „Uni-Server schonen“ (0,5 s bzw. 1,5 s je Host).
 
     print(f"[i] Daphne-Sync abgeschlossen: {neu} neu/aktualisiert, {skip} übersprungen.")
+    if fehler:
+        raise RuntimeError(f"{fehler} Download(s) fehlgeschlagen.")
+
 
 
 def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
@@ -650,7 +649,7 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
             sess.login(creds[0], creds[1])
 
     return sorted({e for e in (filetypes.endung_aus_name(n)
-                               for _, n, _ in collect_files(link, session=sess))
+                               for _, n, _ in collect_files(link, session=sess, endungen=filetypes.AUSWAHL_ENDUNGEN))
                    if e})
 
 

@@ -85,7 +85,7 @@ struct EigenenOrdnerEditor: View {
 
     private func loeschen(_ index: Int) {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-            eigene.remove(at: index)
+            _ = eigene.remove(at: index)
         }
         markiereDirty()
     }
@@ -1566,15 +1566,14 @@ struct FachDetailView: View {
     }
 
     private func syncVersionDatei(aus rest: String) -> String? {
-        for teil in rest.split(separator: " ") where teil.hasPrefix("datei=") {
-            return String(teil.dropFirst("datei=".count))
-        }
-        return nil
+        AppModel.versionsDateiname(rest)
     }
 
     private func starteSuche(_ text: String? = nil) {
         let begriff = (text ?? sucheText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !begriff.isEmpty else {
+            suchTask?.cancel()
+            suchtLaeuft = false
             zeigeSuchPopover = false
             return
         }
@@ -1587,9 +1586,14 @@ struct FachDetailView: View {
         // abbrechen und nur noch den jeweils letzten schreiben lassen.
         suchTask?.cancel()
         suchTask = Task {
-            let ergebnisse = await Task.detached(priority: .userInitiated) {
+            let worker = Task.detached(priority: .userInitiated) {
                 SuchService.geteilt.begriffeSuche(in: ordner, begriff: begriff)
-            }.value
+            }
+            let ergebnisse = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
             guard !Task.isCancelled else { return }
             suchTreffer = ergebnisse
             suchtLaeuft = false
@@ -1629,7 +1633,7 @@ struct FachDetailView: View {
             "--woerter", edit.abgabeWoerter.joined(separator: ", "),
         ]
         // Eigene Ordner als JSON
-        if !edit.eigene.isEmpty {
+        do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.withoutEscapingSlashes]
             if let data = try? encoder.encode(edit.eigene),
@@ -1641,16 +1645,17 @@ struct FachDetailView: View {
             args += ["--\(tag)", (edit.plan[tag] ?? []).joined(separator: ", ")]
         }
         let zaehlerBeimStart = edit.editZaehler
-        // Vor dem CLI-Aufruf markieren, damit der Timer dazwischen keinen Sync startet.
-        if edit.plan != fach.plan {
-            model.markiereAutoSyncSlotsErledigt(fachId: fach.id, plan: edit.plan)
-        }
-        model.runFach(args) {
+        let gespeicherterPlan = edit.plan
+        let planGeaendert = edit.plan != fach.plan
+        model.runFach(args, beiErfolg: {
+            if planGeaendert {
+                model.markiereAutoSyncSlotsErledigt(fachId: fach.id, plan: gespeicherterPlan)
+            }
             if edit.editZaehler == zaehlerBeimStart {
                 edit.ungespeichert = false
             }
             kette?()
-        }
+        })
     }
 
     private func speicherePlanSofort() {

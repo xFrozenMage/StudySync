@@ -49,10 +49,14 @@ def ist_fachordner(ordner: Path, fach: dict) -> bool:
         return False
     art = build_kind(fach)
     try:
-        vorhanden = {e.name for e in ordner.iterdir()}
+        vorhanden = {e.name for e in ordner.iterdir() if e.is_dir()}
     except OSError:
         return False
     return art["folie"] in vorhanden and art["uebung"] in vorhanden
+
+
+def gleicher_zielpfad(erst: Path, zweit: Path) -> bool:
+    return str(erst.resolve()).casefold() == str(zweit.resolve()).casefold()
 
 
 def course_dir(target_root: Path, fach: dict) -> Path:
@@ -171,7 +175,7 @@ def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:
     if not cdir.exists():
         return []
     plan = []
-    for p in sorted(cdir.rglob("*")):
+    for p in sorted(cdir.iterdir()):
         if not p.is_file() or p.name == ".DS_Store":
             continue
         try:
@@ -191,14 +195,18 @@ def collect(fach: dict, target_root: Path) -> list[tuple[Path, Path]]:
 
 
 def move_file(src: Path, dst: Path) -> str:
-    """Kopiert sicher, prüft die Größe und löscht erst dann die Quelle."""
+    return verschiebe_datei(src, dst)[0]
+
+
+def verschiebe_datei(src: Path, dst: Path) -> tuple[str, Path]:
+    """Liefert das tatsächliche Ziel auch bei einem Namenskonflikt."""
     try:
         # src und dst sind DIESELBE Datei (gleicher Pfad, oder nur andere
         # Groß-/Kleinschreibung auf dem case-insensitiven macOS-Dateisystem) –
         # dann gibt es nichts zu tun und vor allem nichts zu löschen: os.unlink
         # würde die einzige Kopie physisch entfernen.
         if src.samefile(dst):
-            return "skip"
+            return "skip", dst
     except OSError:
         pass  # gleiche Datei nicht ermittelbar (z. B. dst existiert nicht)
     if dst.exists():
@@ -211,8 +219,8 @@ def move_file(src: Path, dst: Path) -> str:
                 try:
                     os.unlink(src)
                 except OSError:
-                    return "fehler"
-                return "skip"
+                    return "fehler", dst
+                return "skip", dst
         stem, suffix = dst.stem, dst.suffix
         n = 1
         while True:
@@ -230,10 +238,10 @@ def move_file(src: Path, dst: Path) -> str:
         shutil.copy2(src, dst)
         if dst.exists() and dst.stat().st_size == src.stat().st_size:
             os.unlink(src)
-            return "ok"
+            return "ok", dst
     except OSError as e:
-        return f"fehler: {e}"
-    return "fehler"
+        return f"fehler: {e}", dst
+    return "fehler", dst
 
 # --- Zielordner eines Faches verschieben ------------------------------------
 #

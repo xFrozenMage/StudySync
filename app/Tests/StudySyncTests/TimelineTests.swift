@@ -49,6 +49,41 @@ final class TimelineTests: XCTestCase {
         XCTAssertTrue(wochen[1].folien.allSatisfy { $0.backups.isEmpty })
     }
 
+    func testLetztesUebungsblattFindetHoechsteBlattnummerImKonfiguriertenOrdner() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ziel = "Übungen und Lösungen"
+        let fach = Fach(id: 1, name: "Mathe", plan: [:], regeln: Fach.defaultRegeln,
+                        ziel: ["uebung": ziel], extraktion: nil)
+        let erwartet = try datei(root, "\(ziel)/Woche 10/Übungsblatt 10.PDF", 19)
+        try datei(root, "\(ziel)/uebung09.pdf", 26)
+        try datei(root, "\(ziel)/Woche 10/Übungsblatt 10_sol.pdf", 26)
+        try datei(root, "\(ziel)/Woche 11/Lösungen/Blatt11.pdf", 27)
+        try datei(root, "\(ziel)/Woche 11/Abgabe_Blatt11.pdf", 27)
+        try datei(root, "\(ziel)/Woche 11/Archiv/Blatt11.pdf", 27)
+        try datei(root, "\(ziel)/Woche 11/Blatt11.v1.pdf", 27)
+        try datei(root, "\(ziel)/Woche 11/Blatt11.zip", 27)
+        try datei(root, "Uebungen/Blatt12.pdf", 28)
+
+        let gefunden = TimelineScanner.letztesUebungsblatt(fach: fach, fachOrdner: root)
+        XCTAssertEqual(gefunden?.resolvingSymlinksInPath(), erwartet.resolvingSymlinksInPath())
+    }
+
+    func testLetztesUebungsblattOhneNummerVerwendetDateidatum() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fach = Fach(id: 1, name: "Mathe", plan: [:], regeln: Fach.defaultRegeln,
+                        ziel: [:], extraktion: nil)
+        try datei(root, "Uebungen/Musterlösung Übungsblatt.pdf", 27)
+        try datei(root, "Uebungen/Informationen.pdf", 27)
+        XCTAssertNil(TimelineScanner.letztesUebungsblatt(fach: fach, fachOrdner: root))
+
+        try datei(root, "Uebungen/Übungsblatt Einstieg.pdf", 19)
+        let erwartet = try datei(root, "Uebungen/Übungsblatt Ableitungen.docx", 26)
+        let gefunden = TimelineScanner.letztesUebungsblatt(fach: fach, fachOrdner: root)
+        XCTAssertEqual(gefunden?.resolvingSymlinksInPath(), erwartet.resolvingSymlinksInPath())
+    }
+
     func testErsterZeitpunktUeberlebtErsetzenUndGiltFuerMehrereFaecher() throws {
         let root = try ordner()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -63,5 +98,30 @@ final class TimelineTests: XCTestCase {
         try datei(fach1, "Folien/A.pdf", 27, inhalt: "neuer Inhalt")
         XCTAssertEqual(TimelineScanner.scan(root: fach1, datumSpeicher: speicher).map(\.id), [202643])
         XCTAssertEqual(TimelineScanner.scan(root: fach2, datumSpeicher: speicher).map(\.id), [202644])
+    }
+}
+
+extension TimelineTests {
+    func testRegelordnerUndEigenstaendigerVersionsnameErscheinen() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try datei(root, "Formeln/Formelsammlung.v2.pdf", 19)
+        try datei(root, "Formeln/Woche 1/Integral.pdf", 19)
+        try datei(root, "Formeln/Woche 1/Integral.v1.pdf", 19)
+        let dateien = TimelineScanner.scan(root: root, zusatzOrdner: ["Formeln"]).flatMap(\.sonstiges)
+        XCTAssertEqual(Set(dateien.map(\.name)), ["Formelsammlung.v2.pdf", "Integral.pdf"])
+        XCTAssertEqual(dateien.first(where: { $0.name == "Integral.pdf" })?.backups.count, 1)
+    }
+
+    func testNeuesFachUebernimmtKeinAltesDatum() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let speicher = root.appendingPathComponent(".timeline.json")
+        let alt = try datei(root, "Folien/A.pdf", 19)
+        XCTAssertEqual(TimelineScanner.scan(root: root, datumSpeicher: speicher).map(\.id), [202643])
+        TimelineDatumsSpeicher.entferne(ordner: root, speicher: speicher)
+        try FileManager.default.removeItem(at: alt)
+        try datei(root, "Folien/A.pdf", 27)
+        XCTAssertEqual(TimelineScanner.scan(root: root, datumSpeicher: speicher).map(\.id), [202644])
     }
 }

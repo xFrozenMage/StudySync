@@ -121,7 +121,11 @@ def eigene_dateien(fach: dict, cdir: Path, cache=None) -> tuple[list[dict], int]
         if eintrag.startswith(SYMLINK_MARKE):
             # Kein Hash prüfen: es gibt keinen, und die Zieldatei steht
             # ohnehin an anderer Stelle in der Liste.
+            if not pfad.is_symlink() or versions.bestand_hash(pfad) != eintrag:
+                unbekannt += 1
+                continue
             liste.append({
+                "linkziel": os.readlink(pfad),
                 "rel": pfad.relative_to(cdir).as_posix(),
                 "pfad": str(pfad),
                 "symlink": True,

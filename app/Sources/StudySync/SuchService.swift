@@ -31,6 +31,7 @@ struct SuchService {
 
     /// Die eine Instanz, die alle Aufrufe benutzen.
     static let geteilt = SuchService()
+    static let trefferLimit = 200
 
     func begriffeSuche(in ordner: URL, begriff: String) -> [SuchTreffer] {
         let woerter: [String] = begriff
@@ -47,6 +48,7 @@ struct SuchService {
 
         var treffer: [SuchTreffer] = []
         for case let url as URL in enumerator {
+            if Task.isCancelled { return [] }
             if url.pathExtension.lowercased() == "part" || url.lastPathComponent == ".DS_Store" {
                 continue
             }
@@ -55,12 +57,13 @@ struct SuchService {
 
             let name = url.lastPathComponent
             let nameKey = name.lowercased()
-            let alleImTitel = woerter.allSatisfy { nameKey.contains($0) }
+            let fehlendeWoerter = woerter.filter { !nameKey.contains($0) }
+            let alleImTitel = fehlendeWoerter.isEmpty
 
             var kontext: String?
             if !alleImTitel && url.pathExtension.lowercased() == "pdf",
                let text = pdfText(url) {
-                kontext = trefferKontext(woerter: woerter, in: text)
+                kontext = trefferKontext(woerter: fehlendeWoerter, in: text)
             }
 
             if alleImTitel || kontext != nil {
@@ -70,13 +73,13 @@ struct SuchService {
                     imTitelGefunden: alleImTitel,
                     kontext: kontext
                 ))
-                if treffer.count >= 200 { break }
+                if treffer.count > Self.trefferLimit { break }
             }
         }
         return treffer
     }
 
-    private func pdfText(_ url: URL) -> String? {
+    func pdfText(_ url: URL) -> String? {
         // ZUERST nachschlagen, DANACH parsen. Umgekehrt – wie bisher – kostet
         // jeder Tastendruck die Extraktion des kompletten PDF-Textes, und der
         // Cache greift erst, wenn die Arbeit längst erledigt ist.
@@ -84,7 +87,14 @@ struct SuchService {
         if let kandidat = Self.cache.object(forKey: schlüssel) {
             return kandidat as String
         }
-        guard let doc = PDFDocument(url: url), let text = doc.string, !text.isEmpty else { return nil }
+        guard let doc = PDFDocument(url: url) else { return nil }
+        var seiten: [String] = []
+        for index in 0..<doc.pageCount {
+            if Task.isCancelled { return nil }
+            if let text = doc.page(at: index)?.string { seiten.append(text) }
+        }
+        let text = seiten.joined(separator: "\n")
+        guard !text.isEmpty else { return nil }
         // Kosten = byteweise Textlänge, damit totalCostLimit greift (Bug 116).
         Self.cache.setObject(NSString(string: text), forKey: schlüssel,
                              cost: text.utf8.count)
@@ -98,11 +108,11 @@ struct SuchService {
     /// Änderungszeit gehört deshalb mit in den Schlüssel – dann fällt der
     /// Eintrag genau dann aus, wenn die Datei wirklich anders geworden ist.
     private func cacheSchluessel(_ url: URL) -> NSString {
-        let mtime = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate]
-        if let datum = mtime as? Date {
-            return NSString(string: "\(url.path)#\(datum.timeIntervalSince1970)")
-        }
-        return NSString(string: url.path)
+        let attribute = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let geaendert = (attribute?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let erstellt = (attribute?[.creationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let inode = (attribute?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        return NSString(string: "\(url.path)#\(geaendert)#\(erstellt)#\(inode)")
     }
 
     private func trefferKontext(woerter: [String], in text: String) -> String? {

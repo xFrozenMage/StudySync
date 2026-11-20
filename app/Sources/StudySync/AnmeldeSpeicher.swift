@@ -20,6 +20,7 @@ final class AnmeldeSpeicher: ObservableObject {
     static let shared = AnmeldeSpeicher()
 
     @Published private(set) var aenderung = 0
+    private(set) var letzterFehler: String?
 
     private init() {}
 
@@ -58,17 +59,29 @@ final class AnmeldeSpeicher: ObservableObject {
     /// und wundert sich später über ein Fach, das nichts lädt.
     @discardableResult
     func speichern(quelle: String, benutzer: String, passwort: String) -> Bool {
+        letzterFehler = nil
         let sauber = benutzer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sauber.isEmpty, !passwort.isEmpty else { return false }
         // Bug 85: erst in den Schlüsselbund schreiben, dann erst den Namen im
         // Einstellungen-Speicher aktualisieren. Gelingt der Keychain-Schreibvorgang
         // nicht, bleibt der alte Benutzername erhalten.
+        let alterBenutzer = AppEinstellungen.quellenBenutzer(quelle)
+        let vorherNeuesKonto = alterBenutzer == sauber ? nil : Schluesselbund.holePasswort(fuer: quelle, benutzer: sauber)
         guard Schluesselbund.speicherePasswort(passwort, quelle: quelle, benutzer: sauber) else {
             return false
         }
-        let alterBenutzer = AppEinstellungen.quellenBenutzer(quelle)
-        if !alterBenutzer.isEmpty && alterBenutzer != sauber {
-            Schluesselbund.loeschePasswort(quelle: quelle, benutzer: alterBenutzer)
+        if !alterBenutzer.isEmpty, alterBenutzer != sauber,
+           !Schluesselbund.loeschePasswort(quelle: quelle, benutzer: alterBenutzer) {
+            let zurueckgesetzt: Bool
+            if let vorherNeuesKonto {
+                zurueckgesetzt = Schluesselbund.speicherePasswort(vorherNeuesKonto, quelle: quelle, benutzer: sauber)
+            } else {
+                zurueckgesetzt = Schluesselbund.loeschePasswort(quelle: quelle, benutzer: sauber)
+            }
+            letzterFehler = zurueckgesetzt
+                ? "Das bisherige Passwort konnte im Schlüsselbund nicht gelöscht werden."
+                : "Beide Konten können noch im Schlüsselbund stehen. Der Kontowechsel wurde abgebrochen."
+            return false
         }
         AppEinstellungen.setzeQuellenBenutzer(sauber, quelle: quelle)
         aenderung &+= 1
@@ -77,10 +90,11 @@ final class AnmeldeSpeicher: ObservableObject {
     }
 
     /// Nimmt die Anmeldung einer Quelle wieder weg.
-    func entfernen(quelle: String) {
-        Schluesselbund.loeschePasswort(quelle: quelle, benutzer: benutzer(quelle))
+    func entfernen(quelle: String) -> Bool {
+        guard Schluesselbund.loeschePasswort(quelle: quelle, benutzer: benutzer(quelle)) else { return false }
         AppEinstellungen.setzeQuellenBenutzer("", quelle: quelle)
         aenderung &+= 1
         NotificationCenter.default.post(name: .anmeldungGeaendert, object: nil)
+        return true
     }
 }
