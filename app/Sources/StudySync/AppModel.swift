@@ -196,6 +196,7 @@ final class AppModel: ObservableObject {
             return DashboardTermin(
                 fachName: fachName,
                 datum: datum,
+                ganztags: termin.datumKomponenten?.hour == nil,
                 titel: termin.titel,
                 hinweis: termin.hinweis,
                 quelle: termin.quelle

@@ -4,6 +4,7 @@ import SwiftUI
 struct DashboardTermin: Identifiable {
     let fachName: String
     let datum: Date
+    let ganztags: Bool
     let titel: String
     let hinweis: String?
     /// Quelldatei des Termins (Bug 121): Zwei Übungen mit gleichem Titel im

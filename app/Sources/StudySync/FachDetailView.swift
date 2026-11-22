@@ -385,7 +385,6 @@ struct FachDetailView: View {
                                    "freitag", "samstag", "sonntag"]
 
     @StateObject private var edit = FachEditiertState()
-    @EnvironmentObject private var faecherStore: KartenFaecherStore
     @State private var ausgewaehlterTab: FachTab = .uebersicht
     @State private var syncEintraege: [SyncEintrag] = []
     /// Räumt den Sync-Verlauf nach dem Abschluss von selbst ab (siehe
@@ -406,6 +405,8 @@ struct FachDetailView: View {
     @State private var zeigeSuchPopover = false
     @State private var planSpeicherTimer: Timer?
     @State private var timelineWochen: [TimelineWoche] = []
+    @State private var timelinePakete: [TimelinePaket]?
+    @AppStorage private var timelineFolienNachKapitel: Bool
     /// Bug 93: Der laufende Scan wird vor einem Neustart abgebrochen, damit
     /// sich nicht mehrere Scans überschneiden und ein langsamer Alt-Lauf das
     /// frische Ergebnis überschreibt.
@@ -416,6 +417,11 @@ struct FachDetailView: View {
     @State private var nameWirdBearbeitet = false
     @State private var neuerName: String = ""
     @FocusState private var nameFeldFokus: Bool
+
+    init(fach: Fach) {
+        self.fach = fach
+        _timelineFolienNachKapitel = AppStorage(wrappedValue: true, "timeline.folienNachKapitel.\(fach.id)")
+    }
 
     // MARK: Berechnete Werte
 
@@ -648,6 +654,7 @@ struct FachDetailView: View {
                 ladeTimeline()
             }
         }
+        .onChange(of: timelineFolienNachKapitel) { _, _ in ladeTimeline() }
         .fileImporter(isPresented: $zeigeOrdnerPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 if url.startAccessingSecurityScopedResource() {
@@ -670,6 +677,7 @@ struct FachDetailView: View {
             Text(verschiebenText)
         }
         .onDisappear {
+            timelineTask?.cancel()
             planSpeicherTimer?.invalidate()
             planSpeicherTimer = nil
             if edit.ungespeichert {
@@ -958,9 +966,6 @@ struct FachDetailView: View {
         let anzahlOffen = tab == .abgaben ? offeneAbgaben.count : 0
         return Button {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                if ausgewaehlterTab != tab, faecherStore.istOffen {
-                    faecherStore.schliesse()
-                }
                 ausgewaehlterTab = tab
             }
         } label: {
@@ -1262,7 +1267,15 @@ struct FachDetailView: View {
     private var dateienTab: some View {
         Group {
             if timelineSichtbar {
-                TimelinePanel(wochen: timelineWochen, sucheText: sucheText)
+                TimelinePanel(
+                    pakete: timelinePakete ?? [],
+                    laedt: timelinePakete == nil,
+                    sucheText: sucheText,
+                    termine: model.dashboardTermine.filter { $0.fachName == fach.name },
+                    abgaben: model.hatAbgabeZiel(fuer: fach)
+                        ? model.gecachteIliasAbgaben(fuer: fach)?.assignments ?? [] : [],
+                    folienNachKapitel: $timelineFolienNachKapitel
+                )
                     .padding(.horizontal, D.inhaltRand)
                     .padding(.top, D.inhaltRand)
             } else {
@@ -1699,15 +1712,20 @@ struct FachDetailView: View {
     private func ladeTimeline() {
         let fach = self.fach
         let engine = self.model.engine
+        let folienNachKapitel = timelineFolienNachKapitel
         // Bug 93: Einen noch laufenden Scan abbrechen, bevor ein neuer startet.
         timelineTask?.cancel()
         let task = Task.detached(priority: .utility) {
             guard !Task.isCancelled else { return }
             let wochen = TimelineScanner.scan(fach: fach, engine: engine)
+            let ordner = TimelineScanner.fachOrdner(fach: fach, engine: engine)
+                .appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen")
+            let pakete = TimelinePaket.gruppiere(wochen, uebungsordner: ordner, folienNachKapitel: folienNachKapitel)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 self.timelineWochen = wochen
+                self.timelinePakete = pakete
             }
         }
         timelineTask = task

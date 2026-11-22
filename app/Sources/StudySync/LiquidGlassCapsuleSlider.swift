@@ -16,6 +16,7 @@ struct LiquidGlassCapsuleSlider<T: Hashable>: View {
     let title: (T) -> String
     var icon: ((T) -> String)? = nil
     var badge: ((T) -> Int)? = nil
+    var segmentInnenrand: CGFloat = 10
 
     var body: some View {
         HStack(spacing: 2) {
@@ -79,7 +80,7 @@ struct LiquidGlassCapsuleSlider<T: Hashable>: View {
                 }
             }
             .foregroundStyle(aktiv ? Color.white : D.text2)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, segmentInnenrand)
             .frame(height: 24)
             .background {
                 if aktiv {

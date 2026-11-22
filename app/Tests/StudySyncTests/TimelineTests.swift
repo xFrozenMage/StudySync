@@ -102,6 +102,132 @@ final class TimelineTests: XCTestCase {
 }
 
 extension TimelineTests {
+    func testPaketeOrdnenEindeutigeBeilagenAuchUeberWochenHinwegZu() throws {
+        let root = try ordner().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blatt3 = try datei(root, "Uebungen/Woche 03/exercise3.pdf", 19)
+        let blatt4 = try datei(root, "Uebungen/Woche 04/exercise4.pdf", 26)
+        try datei(root, "Uebungen/Woche 04/exercise4.docx", 27)
+        try datei(root, "Uebungen/Woche 04/schema.sql", 27)
+        try datei(root, "Uebungen/Woche 04/Hinweise zu Blatt 04.pdf", 27)
+        try datei(root, "Sonstiges/Musterlösung Blatt 03.pdf", 29)
+        let mehrdeutig = try datei(root, "Sonstiges/Lösung Blatt 03 und Blatt 04.pdf", 29)
+        let folien = try datei(root, "Folien/Vorlesung.pdf", 26)
+        try datei(root, "Folien/Vorlesung.pptx", 26)
+
+        let pakete = TimelinePaket.gruppiere(TimelineScanner.scan(root: root),
+                                            uebungsordner: root.appendingPathComponent("Uebungen"))
+        let uebungen = pakete.filter { $0.kategorie == .uebung }
+        XCTAssertEqual(uebungen.map { $0.hauptdatei.id.resolvingSymlinksInPath() },
+                       [blatt4, blatt3].map { $0.resolvingSymlinksInPath() })
+        XCTAssertEqual(uebungen.map(\.titel), ["Blatt 4", "Blatt 3"])
+        XCTAssertEqual(uebungen.first { $0.blatt == 4 }?.beilagen.map(\.datei.name),
+                       ["exercise4.docx", "Hinweise zu Blatt 04.pdf", "schema.sql"])
+        XCTAssertEqual(uebungen.first { $0.blatt == 3 }?.beilagen.map(\.datei.name), ["Musterlösung Blatt 03.pdf"])
+        XCTAssertEqual(pakete.filter { $0.kategorie == .sonstiges }.map(\.hauptdatei.name), [mehrdeutig.lastPathComponent])
+        XCTAssertEqual(pakete.first { $0.hauptdatei.name == folien.lastPathComponent }?.beilagen.map(\.datei.name),
+                       ["Vorlesung.pptx"])
+    }
+
+    func testJeWocheUndKategorieEntstehtEinPaket() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try datei(root, "Uebungen/Woche 03/exercise3.pdf", 19)
+        try datei(root, "Uebungen/Woche 04/exercise4.pdf", 21)
+        try datei(root, "Uebungen/Woche 04/schema.sql", 22)
+        try datei(root, "Folien/Vorlesung 1.pdf", 19)
+        try datei(root, "Folien/Vorlesung 2.pdf", 21)
+        try datei(root, "Folien/Vorlesung 3.pdf", 26)
+        try datei(root, "Sonstiges/Glossar.txt", 19)
+        try datei(root, "Sonstiges/Skript.pdf", 20)
+
+        let pakete = TimelinePaket.gruppiere(TimelineScanner.scan(root: root),
+                                            uebungsordner: root.appendingPathComponent("Uebungen"))
+        let uebungen = pakete.filter { $0.kategorie == .uebung }
+        XCTAssertEqual(uebungen.map(\.id), [.woche(.uebung, 202643)])
+        let uebung = try XCTUnwrap(uebungen.first)
+        XCTAssertEqual(uebung.blattAnzahl, 2)
+        XCTAssertEqual(uebung.hauptdatei.name, "exercise4.pdf")
+        XCTAssertEqual(uebung.beilagen.map(\.datei.name), ["exercise3.pdf", "schema.sql"])
+        XCTAssertEqual(pakete.filter { $0.kategorie == .folie }.map(\.id),
+                       [.woche(.folie, 202644), .woche(.folie, 202643)])
+        let sonstiges = try XCTUnwrap(pakete.first { $0.kategorie == .sonstiges })
+        XCTAssertEqual(sonstiges.hauptdatei.name, "Skript.pdf")
+        XCTAssertEqual(sonstiges.beilagen.map(\.datei.name), ["Glossar.txt"])
+    }
+
+    func testKapitelGruppierenTeilfolienUndAnnotationenUeberWochenHinweg() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try datei(root, "Folien/Kapitel 10 Sicherheit.pdf", 19)
+        try datei(root, "Folien/Kapitel2.pdf", 20)
+        try datei(root, "Folien/Kapitel2.1.pdf", 21)
+        try datei(root, "Folien/Kapitel2.1Annotiert_Teil2.pdf", 26)
+        try datei(root, "Folien/Kapitel2.1_Annotiert_Teil1.pdf", 27)
+        try datei(root, "Folien/Kapitel2.3.pdf", 26)
+        try datei(root, "Folien/Kapitel2.3 (1).pdf", 26)
+        try datei(root, "Folien/Kapitel3.pdf", 28)
+        let hinweis = try datei(root, "Folien/Organisatorisches.pdf", 28)
+
+        let wochen = TimelineScanner.scan(root: root)
+        let uebungsordner = root.appendingPathComponent("Uebungen")
+        let kapitel = TimelinePaket.gruppiere(wochen, uebungsordner: uebungsordner)
+        XCTAssertEqual(kapitel.filter { $0.kalenderwoche == nil }.map(\.id), [.kapitel(2), .kapitel(3), .kapitel(10)])
+        let paket = try XCTUnwrap(kapitel.first { $0.id == .kapitel(2) })
+        XCTAssertEqual(paket.hauptdatei.name, "Kapitel2.pdf")
+        XCTAssertEqual(paket.beilagen.map(\.datei.name), [
+            "Kapitel2.1.pdf", "Kapitel2.1_Annotiert_Teil1.pdf", "Kapitel2.1Annotiert_Teil2.pdf",
+            "Kapitel2.3.pdf", "Kapitel2.3 (1).pdf"
+        ])
+        XCTAssertEqual(kapitel.first { $0.id == .woche(.folie, 202644) }?.hauptdatei.name, hinweis.lastPathComponent)
+        XCTAssertEqual(TimelinePaket.gruppiere(wochen, uebungsordner: uebungsordner, folienNachKapitel: false).map(\.id),
+                       [.woche(.folie, 202644), .woche(.folie, 202643)])
+    }
+
+    func testFolienauswahlFiltertAuchVorschauUndGruppiertUnbenannteKapitelWeiterNachWoche() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try datei(root, "Folien/Kapitel2.pdf", 19)
+        try datei(root, "Folien/Kapitel2.1_Annotiert_Teil1.pdf", 21)
+        try datei(root, "Folien/Kapitel2.1Annotiert_Teil2.pdf", 26)
+        try datei(root, "Folien/Kapitel2.2 nicht annotiert.pdf", 26)
+        try datei(root, "Folien/Kapitel3 annotated.pdf", 27)
+        try datei(root, "Folien/Vorlesung mit Anmerkungen.pdf", 27)
+
+        let pakete = TimelinePaket.gruppiere(TimelineScanner.scan(root: root),
+                                            uebungsordner: root.appendingPathComponent("Uebungen"))
+        let kapitel2 = try XCTUnwrap(pakete.first { $0.id == .kapitel(2) })
+        let mit = try XCTUnwrap(kapitel2.mitFolienauswahl(.annotiert))
+        let ohne = try XCTUnwrap(kapitel2.mitFolienauswahl(.unannotiert))
+        XCTAssertEqual(mit.id, kapitel2.id)
+        XCTAssertEqual(mit.hauptdatei.name, "Kapitel2.1_Annotiert_Teil1.pdf")
+        XCTAssertEqual(mit.beilagen.map(\.datei.name), ["Kapitel2.1Annotiert_Teil2.pdf"])
+        XCTAssertEqual(ohne.hauptdatei.name, "Kapitel2.pdf")
+        XCTAssertEqual(ohne.beilagen.map(\.datei.name), ["Kapitel2.2 nicht annotiert.pdf"])
+        XCTAssertEqual(kapitel2.mitFolienauswahl(.alle)?.beilagen.count, 3)
+        XCTAssertNil(pakete.first { $0.id == .kapitel(3) }?.mitFolienauswahl(.unannotiert))
+        XCTAssertTrue(pakete.first { $0.id == .woche(.folie, 202644) }?.hatAnnotierteFolien == true)
+    }
+
+    func testAbgabestatusWirdDemBlattZugeordnetUndBehältUhrzeit() throws {
+        let root = try ordner().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try datei(root, "Uebungen/Woche 04/exercise4.pdf", 26)
+        let pakete = TimelinePaket.gruppiere(TimelineScanner.scan(root: root),
+                                            uebungsordner: root.appendingPathComponent("Uebungen"))
+        let aufgabe = IliasAssignmentEntry(
+            assId: 1, title: "Übungsblatt 4", week: 4, deadlineStr: "27.11.2026, 14:00 Uhr",
+            statusStr: "Abgegeben", isOpen: true, submittedFiles: [], submissionUrl: ""
+        )
+        let blatt = try XCTUnwrap(pakete.first)
+        let abgabe = try XCTUnwrap(TimelineAbgabe.zuordnen(pakete: pakete, termine: [], abgaben: [aufgabe])[blatt.id])
+        let frist = try XCTUnwrap(abgabe.datum)
+        XCTAssertTrue(abgabe.abgegeben)
+        XCTAssertFalse(abgabe.ganztags)
+        XCTAssertEqual(Calendar.current.component(.day, from: frist), 27)
+        XCTAssertEqual(Calendar.current.component(.hour, from: frist), 14)
+    }
+
     func testRegelordnerUndEigenstaendigerVersionsnameErscheinen() throws {
         let root = try ordner()
         defer { try? FileManager.default.removeItem(at: root) }
