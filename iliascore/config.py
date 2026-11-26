@@ -218,23 +218,6 @@ def migrate(cfg: dict) -> dict:
                 bindung["kurs_id"] = int(f["id"])
             f["quellen"] = [bindung]
             changed = True
-        # Bis v2 war der Abgabe-Ort ein Flag an einer Download-Quelle. Die
-        # Abgabe ist aber ein eigener Integrationspunkt: ein Daphne-Download
-        # kann z. B. auf ILIAS abgegeben werden. Alte Markierungen werden
-        # einmalig als selbständige Abgabe-Bindung übernommen.
-        if "abgaben" not in f:
-            alt = next((q for q in fach_quellen(f) if q.get("abgabe")), None)
-            if alt:
-                ziel = {"id": "0", "abgabe": str(alt.get("quelle") or "ilias")}
-                if alt.get("kurs_id") is not None:
-                    ziel["kurs_id"] = alt["kurs_id"]
-                if alt.get("link"):
-                    ziel["link"] = alt["link"]
-                if isinstance(alt.get("felder"), dict) and alt["felder"]:
-                    ziel["felder"] = dict(alt["felder"])
-                f["abgaben"] = [ziel]
-                alt.pop("abgabe", None)
-                changed = True
     if changed:
         save_config(cfg)
     return cfg
@@ -254,7 +237,7 @@ def save_kurse(cfg: dict, kurse: list) -> None:
 # Ein Fach kann heute aus mehreren Quellen Dateien beziehen. Bindungen stehen
 # in fach["quellen"] als Liste von Dicts:
 #
-#   {"quelle": "ilias", "kurs_id": 4011801, "abgabe": true,
+#   {"quelle": "ilias", "kurs_id": 4011801,
 #    "regeln": {"endungen": [...], "ausschluss_stichworte": [...]}}
 #
 # Die Quelle ist die einzige Stelle, die weiß, wie aus dieser Bindung ein
@@ -392,259 +375,13 @@ def faecher_mit_quelle(faecher: list[dict], quelle: str) -> list[dict]:
                    for b in fach_quellen(f))]
 
 
-def fach_abgaben(fach: dict) -> list[dict]:
-    """Eigenständige Abgabe-Bindungen eines Fachs.
-
-    Eine Abgabe ist absichtlich keine Download-Quelle. Beide können zufällig
-    ILIAS sein, müssen es aber nicht: die Bindung speichert daher das
-    Abgabe-Plugin und dessen Kurs/Link/Felder separat in ``fach["abgaben"]``.
-    Altbestände mit dem früheren ``abgabe: true`` an einer Quelle bleiben bis
-    zur nächsten Migration lesbar.
-    """
-    ziele = fach.get("abgaben")
-    if isinstance(ziele, list):
-        return [z for z in ziele if isinstance(z, dict) and z.get("abgabe")]
-    alt = next((q for q in fach_quellen(fach) if q.get("abgabe")), None)
-    if not alt:
-        return []
-    ziel = {"abgabe": str(alt.get("quelle") or "ilias"), "id": "0"}
-    for key in ("kurs_id", "link", "felder"):
-        if alt.get(key) is not None:
-            ziel[key] = deepcopy(alt[key])
-    return [ziel]
-
-
-def abgabe_bindung_id(fach: dict, bindung: dict) -> str:
-    for i, ziel in enumerate(fach_abgaben(fach)):
-        if ziel is bindung:
-            roh = ziel.get("id")
-            return str(roh) if roh is not None and str(roh) else str(i)
-    return "0"
-
-
-def abgabe_bindung_via_id(fach: dict, kennung) -> dict | None:
-    if kennung is None or kennung == "":
-        return None
-    return next((z for z in fach_abgaben(fach)
-                 if abgabe_bindung_id(fach, z) == str(kennung)), None)
-
-
-def _naechste_abgabe_id(fach: dict) -> str:
-    werte = []
-    for i, ziel in enumerate(fach_abgaben(fach)):
-        try:
-            werte.append(int(str(ziel.get("id", i))))
-        except (TypeError, ValueError):
-            continue
-    return str(max(werte, default=-1) + 1)
-
-
-def abgabe_moeglichkeit_key(fach: dict, daten: dict) -> str:
-    """Der Schlüssel einer Abgabe-Möglichlichkeit – ihre *Identität*.
-
-    Zwei Fälle, und beide brauchen einen, der nicht die laufende Nummer ist:
-
-    * Über eine Material-Quelle: ``ilias:0`` = ILIAS über die Quellen-Bindung
-      mit Kennung 0. Der Schlüssel überlebt ein Umsortieren der Quellen und
-      ein Umnummerieren der Abgabe-Orte.
-    * Eigenständig (SVN, Jupyter, Mail): einfach der Name der Plattform.
-
-    Nur mit diesem Schlüssel lässt sich verhindern, dass zweimaliges Auswählen
-    derselben Möglichkeit zwei Einträge anlegt – das war die Ursache dafür, dass
-    die Schnellauswahl beim zweiten Klick ein zweites ILIAS bekam.
-    """
-    abgabe = str(daten.get("abgabe") or "")
-    quelle_bindung = daten.get("quelle_bindung")
-    if quelle_bindung is not None:
-        return f"{abgabe}:{quelle_bindung}"
-    return abgabe
-
-
-def abgabe_moeglichkeit_via_key(fach: dict, key: str) -> dict | None:
-    """Der Abgabe-Ort mit diesem Schlüssel – oder None."""
-    for ziel in fach_abgaben(fach):
-        if abgabe_moeglichkeit_key(fach, ziel) == key:
-            return ziel
-    return None
-
-
-def add_abgabe_bindung(fach: dict, abgabe: str, daten: dict | None = None) -> dict:
-    """Trägt einen Abgabe-Ort ein – **idempotent**.
-
-    Ein Abgabe-Ort ist eine *Möglichkeit*, die das Fach benutzt, und nicht
-    ein Eintrag in einer Liste: dieselbe Möglichkeit ein zweites Mal zu wählen
-    darf nichts ändern und vor allem nichts hinzufügen. Deshalb wird zuerst
-    nach dem Schlüssel gesucht und nur ohne Treffer neu angelegt.
-
-    Bei ILIAS ist der Kurs **nicht frei wählbar**: es ist immer der Kurs, von
-    dem das Fach seine Materialien lädt. Deshalb überschreibt eine vorhandene
-    ILIAS-Quellenbindung hier die übergebene Kurs-ID. Zwei ILIAS-Kurse an einem
-    Fach wären ein Widerspruch, den man nur durch Verwechslung bekommt.
-
-    Nur bei *genau einer* ILIAS-Quelle wird erzwungen: Altbestände können
-    noch zwei haben, und da bleibt die ausdrücklich gewählte Kennung die
-    Wahrheit.
-    """
-    daten = dict(daten or {})
-    daten["abgabe"] = str(abgabe)
-    if str(abgabe) == "ilias":
-        ilias = [q for q in fach_quellen(fach) if q.get("quelle") == "ilias"]
-        if len(ilias) == 1:
-            kurs = _kurs_id(ilias[0])
-            if kurs is not None:
-                daten["kurs_id"] = kurs
-    vorhanden = abgabe_moeglichkeit_via_key(fach, abgabe_moeglichkeit_key(fach, daten))
-    if vorhanden is None and daten.get("quelle_bindung"):
-        # Altbestand ohne Herkunft: derselbe Abgabe-Ort, nur noch nicht als
-        # Möglichkeit erkannt. Er wird übernommen statt daneben anzulegen –
-        # zwei Zeilen für ein und dasselbe Ziel sind der Fehler, den es hier
-        # gerade zu verhindern gilt.
-        for ziel in fach_abgaben(fach):
-            if ziel.get("abgabe") == str(abgabe) and not ziel.get("quelle_bindung"):
-                vorhanden = ziel
-                break
-        if vorhanden is not None:
-            vorhanden.update({k: v for k, v in daten.items() if k != "abgabe"})
-            return vorhanden
-    if vorhanden is not None:
-        # Nur ausfüllen, was fehlt: ein bestehender Eintrag behält seine Werte
-        # und seine `aktiv`-Markierung.
-        for schluessel, wert in daten.items():
-            vorhanden.setdefault(schluessel, wert)
-        return vorhanden
-    ziele = fach_abgaben(fach)
-    ziel = {"id": _naechste_abgabe_id(fach)}
-    ziel.update(daten)
-    ziele.append(ziel)
-    fach["abgaben"] = ziele
-    return ziel
-
-
-def kurs_id_aus_ilias_quelle(fach: dict) -> int | None:
-    """Die Kurs-ID der ILIAS-Material-Quelle – oder None."""
-    bindung = quelle_bindung(fach, "ilias")
-    return _kurs_id(bindung) if bindung else None
-
-
-def _kurs_id(bindung: dict | None) -> int | None:
-    """Die brauchbare Kurs-ID einer Bindung, sonst None.
-
-    Nicht `int()` auf Verdacht: `kurs_id` kann in alten Konfigurationen ein
-    String sein, und eine Zahl aus Buchstaben zu erzwingen würde genau die
-    Kurse erfinden, die wir vermeiden wollen.
-    """
-    if not bindung:
-        return None
-    kurs = bindung.get("kurs_id")
-    if kurs is None or not str(kurs).lstrip("-").isdigit():
-        return None
-    return int(kurs)
-
-
-def gleiche_ilias_abgabe_aus_quelle(fach: dict) -> bool:
-    """Hängt ILIAS-Abgabe-Orte an einen gewechselten Quellkurs an.
-
-    Wird die ILIAS-Quelle entfernt und mit einem anderen Kurs neu angelegt,
-    würde der Abgabe-Ort sonst auf einen Kurs zeigen, aus dem gar nichts mehr
-    geladen wird. Also: nach jedem Wechsel der Quell-Kurs-ID nachziehen.
-    """
-    kurs = kurs_id_aus_ilias_quelle(fach)
-    if kurs is None:
-        return False
-    geaendert = False
-    for ziel in fach_abgaben(fach):
-        if str(ziel.get("abgabe")) == "ilias" and ziel.get("kurs_id") != kurs:
-            ziel["kurs_id"] = kurs
-            geaendert = True
-    return geaendert
-
-
-def abgabe_quelle(fach: dict) -> str | None:
-    """Kompatibilitätsname: Kennung der ausgewählten Abgabe-Bindung."""
-    # Lesen alter, noch nicht migrierter Konfigurationen weiterhin korrekt:
-    # dort war die Kennung die der Quellen-Bindung.
-    if not isinstance(fach.get("abgaben"), list):
-        for q in fach_quellen(fach):
-            if q.get("abgabe"):
-                return quelle_bindung_id(fach, q)
-    ziel = abgabe_bindung(fach)
-    return abgabe_bindung_id(fach, ziel) if ziel else None
-
-
-def abgabe_bindung(fach: dict) -> dict | None:
-    """Der aktive, von Download-Quellen unabhängige Abgabe-Ort."""
-    if not isinstance(fach.get("abgaben"), list):
-        return next((q for q in fach_quellen(fach) if q.get("abgabe")), None)
-    ziele = fach_abgaben(fach)
-    return next((z for z in ziele if z.get("aktiv")), ziele[0] if ziele else None)
-
-
-def abgabe_aus(fach: dict) -> bool:
-    """Hat der Nutzer für dieses Fach ausdrücklich „kein Abgabe-Ort" gewählt?
-
-    Ohne diese Merkung ist „keine Bindung markiert" zweideutig: einmal, weil
-    noch nichts eingestellt wurde, und einmal, weil der Nutzer es so wollte.
-    Nur im zweiten Fall darf die Vervollständigung (siehe
-    `run._abgabe_orte_vervollstaendigen`) die Wahl nicht rückgängig machen.
-    """
-    return bool(fach.get("abgabe_aus"))
-
-
-def set_abgabe_aus(fach: dict, wert: bool) -> None:
-    """Merkt (oder verwirft) die ausdrückliche Entscheidung „kein Abgabe-Ort"."""
-    if wert:
-        fach["abgabe_aus"] = True
-    else:
-        fach.pop("abgabe_aus", None)
-
-
-def abgabe_ziel_verwaist(fach: dict) -> dict | None:
-    """Der aktive Abgabe-Ort, an dem keine Quelle mehr hängt.
-
-    Ein quellengebundener Abgabe-Ort ist nur so lange gültig, wie die Quelle
-    existiert, über die er läuft. Fällt sie weg (Quelle entfernt, umgehängt),
-    zeigt der Abgabe-Reiter noch auf ein Ziel, zu dem es keine Anmeldung und
-    keine Datei mehr gibt – der Upload scheitert dann erst, wenn ihn jemand
-    wirklich braucht.
-    """
-    aktiv = abgabe_bindung(fach)
-    if aktiv is None:
-        return None
-    kennung = aktiv.get("quelle_bindung")
-    if not kennung or quelle_bindung_via_id(fach, kennung) is not None:
-        return None
-    return aktiv
-
-
-def abgabe_aus_pflegen(fach: dict) -> bool:
-    """Schaltet auf „kein Abgabe-Ort", wenn das Ziel nicht mehr existiert.
-
-    Bewusst *kein* Rückfall auf einen anderen Ort: der Nutzer hat den gewählten
-    Ort entfernt, und ein stiller Wechsel auf einen anderen würde Dateien
-    hochladen, von denen er es nicht weiß. Lieber sichtbar „kein Abgabe-Ort" –
-    der Abgabe-Reiter erklärt das von selbst.
-    """
-    # Steht es schon auf „kein Abgabe-Ort", hat sich hier nichts geändert –
-    # sonst würde jeder Aufruf eine Änderung melden, die keine ist.
-    if fach.get("abgabe_aus"):
-        return False
-    if abgabe_ziel_verwaist(fach) is None:
-        return False
-    set_abgabe_aus(fach, True)
-    return True
-
 
 def quelle_bindung_id(fach: dict, bindung: dict) -> str:
     """Stabile Kennung einer Bindung innerhalb des Fachs.
 
-    Die Kennung ist das, was config.json speichert und was die App im
-    Abgabe-Reiter auswählt – sie darf sich deshalb beim Umsortieren **nicht**
-    ändern. Deshalb bekommen Bindungen beim Anlegen ein eigenes ``id``;
-    nur Altbestände ohne ``id`` fallen auf ihre Position zurück.
-
-    Ohne dieses ``id`` hieße eine Bindung nach dem Umsortieren plötzlich etwas
-    anderes: die Oberfläche würde beim nächsten Klick auf einen Abgabe-Chip den
-    Nachbarn markieren.
+    Neue Bindungen speichern eine eigene ``id``, damit die App Datei-Regeln
+    auch nach dem Umsortieren derselben Quelle zuordnet. Ältere Bindungen
+    ohne ``id`` fallen auf ihre Position zurück.
     """
     for i, q in enumerate(fach_quellen(fach)):
         if q is bindung:
@@ -696,11 +433,8 @@ def add_quelle_bindung(fach: dict, quelle: str, daten: dict | None = None) -> di
     selben Fach will, braucht dafür eine zweite Bindung, und genau dafür ist
     diese Funktion da.
 
-    **Ausnahme ILIAS:** davon darf es nur eine geben. Der Abgabe-Ort ist immer
-    der Kurs, aus dem geladen wird; zwei ILIAS-Kurse an einem Fach erzeugten
-    genau die Frage, die wir vermeiden wollen – welcher von beiden ist jetzt
-    der Abgabe-Kurs? Kurs-ID und Regeln der vorhandenen ILIAS-Bindung werden
-    über `set_quelle_bindung` geändert, nicht über einen zweiten Eintrag.
+    Pro Fach gibt es eine ILIAS-Bindung. Kurs-ID und Regeln der vorhandenen
+    ILIAS-Bindung werden über `set_quelle_bindung` geändert.
     """
     bindungen = fach_quellen(fach)
     if str(quelle) == "ilias" and quelle_bindung(fach, "ilias") is not None:
@@ -712,19 +446,14 @@ def add_quelle_bindung(fach: dict, quelle: str, daten: dict | None = None) -> di
     neue.update(daten or {})
     bindungen.append(neue)
     fach["quellen"] = bindungen
-    if neue.get("abgabe"):
-        for q in bindungen:
-            if q is not neue:
-                q.pop("abgabe", None)
     return neue
 
 
 def set_quelle_bindung(fach: dict, quelle: str, daten: dict | None = None) -> dict:
     """Legt eine Quellen-Bindung an oder aktualisiert sie (Merge).
 
-    Bestehende Felder bleiben erhalten, solange ``daten`` sie nicht ausdrücklich
-    überschreibt – so verliert ein Aufruf, der nur ``abgabe`` setzt, nicht
-    zufällig die Dateiendungen.
+    Bestehende Felder wie die Dateiendungen bleiben erhalten, solange
+    ``daten`` sie nicht ausdrücklich überschreibt.
     """
     bindungen = fach_quellen(fach)
     vorhanden = quelle_bindung(fach, quelle)
@@ -734,12 +463,6 @@ def set_quelle_bindung(fach: dict, quelle: str, daten: dict | None = None) -> di
         fach["quellen"] = bindungen
     for schluessel, wert in (daten or {}).items():
         vorhanden[schluessel] = wert
-    # "abgabe" gehört an genau eine Bindung: eine andere hat sie gesetzt,
-    # wird sie hier eingeschaltet.
-    if daten and daten.get("abgabe"):
-        for q in bindungen:
-            if q is not vorhanden:
-                q.pop("abgabe", None)
     return vorhanden
 
 
@@ -821,12 +544,6 @@ def add_fach(cfg: dict, fach_id, name: str, quelle: str = "ilias",
         "regeln": deepcopy(DEFAULT_REGELN),
         "ziel": deepcopy(DEFAULT_ZIEL),
         "extraktion": deepcopy(DEFAULT_EXTRAKTION),
-        # Beim Anlegen wird keine Abgabe gewählt: die Liste ist leer, aber
-        # da. Der Schlüssel unterscheidet damit auch Altbestand (ohne Schlüssel,
-        # wird migriert) von „frisch angelegt, noch nichts gewählt" – sonst
-        # füllt die Vervollständigung beim nächsten Fach-Befehl ILIAS nach,
-        # obwohl niemand es gewählt hat.
-        "abgaben": [],
     }
     bindung = {"quelle": str(quelle), "id": "0"}
     if link:
@@ -1009,7 +726,7 @@ def set_plan(cfg: dict, fach: dict, days: dict) -> dict:
 
 
 def set_extraktion(cfg: dict, fach: dict, woerter: str | None) -> dict | None:
-    """Setzt die Suchworte für die Abgabedatum-Extraktion eines Faches.
+    """Setzt die Suchworte für die Fristenerkennung eines Faches.
 
     Leere Woerter entfernen den Eintrag (der Extraktor nutzt dann wieder
     ausschließlich die globale Regex + KI). Rückgabe: geändertes Objekt
@@ -1033,7 +750,7 @@ def get_vorlage(cfg: dict) -> dict:
 
 
 def set_vorlage(cfg: dict, fach: dict) -> dict:
-    """Übernimmt Regeln + Abgabe-Stichworte + Plan des Faches als Vorlage."""
+    """Übernimmt Regeln + Fristen-Stichworte + Plan des Faches als Vorlage."""
     v = {
         "regeln": deepcopy(fach.get("regeln") or DEFAULT_REGELN),
         "extraktion": deepcopy(fach.get("extraktion")),

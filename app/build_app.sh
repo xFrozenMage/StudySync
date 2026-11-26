@@ -60,8 +60,8 @@ cat > "$CONTENT/Info.plist" <<EOF
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSDocumentsFolderUsageDescription</key><string>StudySync benötigt Zugriff auf den Projektordner in Dokumente, um die Synchronisierung zu starten und deine Einstellungen zu speichern.</string>
-    <key>NSRemindersFullAccessUsageDescription</key><string>StudySync legt deine bestätigten Abgabetermine als Erinnerung an.</string>
-    <key>NSCalendarsFullAccessUsageDescription</key><string>Für die Anlage von Abgabeterminen als Erinnerung.</string>
+    <key>NSRemindersFullAccessUsageDescription</key><string>StudySync legt deine bestätigten Fristen als Erinnerung an.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Für die Anlage von Fristen als Erinnerung.</string>
     <key>NSAppleEventsUsageDescription</key><string>Zum Öffnen der Erinnerungen-App.</string>
     <key>ILIASProjectDir</key><string>$ESCAPED</string>
 </dict>

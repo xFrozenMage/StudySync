@@ -11,8 +11,6 @@ struct QuellenBindung: Identifiable, Codable, Equatable {
     var kursId: Int?
     var link: String?
     var felder: [String: String]?
-    /// Diese Bindung ist der Abgabe-Ort des Fachs.
-    var abgabe: Bool
     /// Endungs-Auswahl und Stichwort-Ausschluss **dieser** Quelle.
     ///
     /// `endungen: nil` heißt „keine Auswahl" – dann gilt exakt, was ohne die
@@ -58,7 +56,7 @@ struct QuellenBindung: Identifiable, Codable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case kennung, quelle, link, felder, abgabe, regeln
+        case kennung, quelle, link, felder, regeln
         case kursId = "kurs_id"
     }
 
@@ -83,14 +81,13 @@ struct QuellenBindung: Identifiable, Codable, Equatable {
     }
 
     init(kennung: String, quelle: String, kursId: Int? = nil, link: String? = nil,
-         felder: [String: String]? = nil, abgabe: Bool = false,
+         felder: [String: String]? = nil,
          regeln: Dateiregeln = .standard) {
         self.kennung = kennung
         self.quelle = quelle
         self.kursId = kursId
         self.link = link
         self.felder = felder
-        self.abgabe = abgabe
         self.regeln = regeln
     }
 
@@ -105,64 +102,7 @@ struct QuellenBindung: Identifiable, Codable, Equatable {
         kursId = try c.decodeIfPresent(Int.self, forKey: .kursId)
         link = try c.decodeIfPresent(String.self, forKey: .link)
         felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
-        abgabe = (try c.decodeIfPresent(Bool.self, forKey: .abgabe)) ?? false
         regeln = (try c.decodeIfPresent(Dateiregeln.self, forKey: .regeln)) ?? .standard
-    }
-}
-
-/// Ein unabhängiger Ort, an dem ein Fach abgegeben wird.
-///
-/// Anders als `QuellenBindung` lädt er keine Dateien. Damit kann etwa ein
-/// Daphne-Kurs seine Materialien dort laden und seine Lösungen auf ILIAS
-/// abgeben. Neue Abgabe-Plugins liefern ihre Metadaten wie Quellen aus dem
-/// Backend; diese Struktur hält nur die konkrete Verbindung eines Faches.
-struct AbgabeBindung: Identifiable, Codable, Equatable {
-    let kennung: String
-    let abgabe: String
-    var kursId: Int?
-    var link: String?
-    var felder: [String: String]?
-    var aktiv: Bool
-    /// Kennung der Quellen-Bindung, über die abgegeben wird.
-    ///
-    /// Das ist die *Identität* des Abgabe-Ortes: `ilias:0` ist immer „in den
-    /// ILIAS-Kurs der Quelle 0". Ohne dieses Feld wäre ein zweites ILIAS nicht
-    /// von demselben zu unterscheiden, und jede neue Wahl hätte eine weitere
-    /// Zeile in der Schnellauswahl erzeugt.
-    var quelleBindung: String?
-
-    var id: String { kennung }
-
-    /// Entspricht dem Schlüssel, den das Backend berechnet.
-    var moeglichkeit: String {
-        quelleBindung.map { "\(abgabe):\($0)" } ?? abgabe
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case kennung, abgabe, link, felder, aktiv
-        case kursId = "kurs_id"
-        case quelleBindung = "quelle_bindung"
-    }
-
-    init(kennung: String, abgabe: String, kursId: Int? = nil, link: String? = nil,
-         felder: [String: String]? = nil, aktiv: Bool = false,
-         quelleBindung: String? = nil) {
-        self.kennung = kennung; self.abgabe = abgabe; self.kursId = kursId
-        self.link = link; self.felder = felder; self.aktiv = aktiv
-        self.quelleBindung = quelleBindung
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        abgabe = try c.decode(String.self, forKey: .abgabe)
-        kennung = (try c.decodeIfPresent(String.self, forKey: .kennung))
-            ?? (try? decoder.container(keyedBy: QuellenBindung.FremderSchluessel.self)
-                .decodeIfPresent(String.self, forKey: .init("id"))) ?? ""
-        kursId = try c.decodeIfPresent(Int.self, forKey: .kursId)
-        link = try c.decodeIfPresent(String.self, forKey: .link)
-        felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
-        aktiv = (try c.decodeIfPresent(Bool.self, forKey: .aktiv)) ?? false
-        quelleBindung = try c.decodeIfPresent(String.self, forKey: .quelleBindung)
     }
 }
 
@@ -183,9 +123,6 @@ struct Fach: Identifiable, Codable, Equatable {
     /// Die Quellen-Bindungen. Leeres Array = noch nicht migriert, dann gilt
     /// die alte Einzel-Quelle aus `quelle` (siehe `bindungen`).
     var quellen: [QuellenBindung]?
-    /// Upload-Ziele, unabhängig von den Download-Quellen.
-    var abgaben: [AbgabeBindung]?
-    var abgabeAus: Bool
 
     /// Ein selbst benannter Zielordner: Dateien, deren Name oder deren
     /// Fachordner eines der Stichworte enthält, landen direkt darin –
@@ -246,8 +183,7 @@ struct Fach: Identifiable, Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, quelle, link, pfad, plan, regeln, ziel, extraktion, felder
-        case quellen, abgaben
-        case abgabeAus = "abgabe_aus"
+        case quellen
     }
 
     /// Vorgaben für ein Fach, dessen `regeln`/`ziel` in der Datei fehlen.
@@ -265,8 +201,7 @@ struct Fach: Identifiable, Codable, Equatable {
     init(id: Int, name: String, quelle: String? = nil, link: String? = nil,
          pfad: String? = nil, plan: [String: [String]], regeln: Regeln,
          ziel: [String: String], extraktion: Extraktion?, felder: [String: String]? = nil,
-         quellen: [QuellenBindung]? = nil, abgaben: [AbgabeBindung]? = nil,
-         abgabeAus: Bool = false) {
+         quellen: [QuellenBindung]? = nil) {
         self.id = id
         self.name = name
         self.quelle = quelle
@@ -278,8 +213,6 @@ struct Fach: Identifiable, Codable, Equatable {
         self.extraktion = extraktion
         self.felder = felder
         self.quellen = quellen
-        self.abgaben = abgaben
-        self.abgabeAus = abgabeAus
     }
 
     init(from decoder: Decoder) throws {
@@ -302,8 +235,6 @@ struct Fach: Identifiable, Codable, Equatable {
         extraktion = try c.decodeIfPresent(Extraktion.self, forKey: .extraktion)
         felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
         quellen = try c.decodeIfPresent([QuellenBindung].self, forKey: .quellen)
-        abgaben = try c.decodeIfPresent([AbgabeBindung].self, forKey: .abgaben)
-        abgabeAus = (try c.decodeIfPresent(Bool.self, forKey: .abgabeAus)) ?? false
         // Bindungen ohne eigene Kennung bekommen ihre Position – sonst hätten
         // zwei von ihnen dieselbe leere ID, und die Oberfläche würde beim
         // Speichern einequelle treffen statt einer bestimmten.
@@ -312,7 +243,7 @@ struct Fach: Identifiable, Codable, Equatable {
                 b.kennung.isEmpty
                     ? QuellenBindung(kennung: "\(index)", quelle: b.quelle,
                                      kursId: b.kursId, link: b.link, felder: b.felder,
-                                     abgabe: b.abgabe, regeln: b.regeln)
+                                     regeln: b.regeln)
                     : b
             }
         }
@@ -338,8 +269,6 @@ struct Fach: Identifiable, Codable, Equatable {
         try c.encodeIfPresent(extraktion, forKey: .extraktion)
         try c.encodeIfPresent(felder, forKey: .felder)
         try c.encodeIfPresent(quellen, forKey: .quellen)
-        try c.encodeIfPresent(abgaben, forKey: .abgaben)
-        if abgabeAus { try c.encode(true, forKey: .abgabeAus) }
     }
 
     // MARK: - Quellen-Bindungen
@@ -357,51 +286,8 @@ struct Fach: Identifiable, Codable, Equatable {
             quelle: quelle ?? "ilias",
             kursId: id,
             link: link,
-            felder: felder,
-            abgabe: false
+            felder: felder
         )]
-    }
-
-    /// Selbständige Abgabeorte.
-    ///
-    /// Ein vorhandener Schlüssel gilt, **auch wenn die Liste leer ist**: ein
-    /// frisch angelegtes Fach hat noch keine Abgabe gewählt, und genau das
-    /// soll die Oberfläche in beiden Karten zeigen – Regeln „Kein Abgabe-Ort"
-    /// und Abgaben „kein Abgabe-Ort" sind dieselbe Aussage, kein Widerspruch.
-    /// ILIAS wird hier also nie erfunden, nur für echten Altbestand
-    /// vorläufig angenommen, bis das Backend ihn beim nächsten Zugriff migriert.
-    var abgabeBindungen: [AbgabeBindung] {
-        if let abgaben { return abgaben }
-        guard !abgabeAus, (quelle ?? "ilias") == "ilias" else { return [] }
-        // `quelleBindung` gehört hierher: die Zeilen im Picker sind nach
-        // `"<plattform>:<kennung>"` benannt, und ohne die Herkunft hätte der
-        // vorläufige Ort den Schlüssel „ilias" – nichts wäre markiert gewesen.
-        return [AbgabeBindung(kennung: "0", abgabe: "ilias", kursId: id,
-                              aktiv: true, quelleBindung: bindungen.first?.kennung)]
-    }
-
-    /// Der aktive Abgabeort – oder nil.
-    ///
-    /// `abgabeAus` hat Vorrang vor dem ersten Eintrag: „Kein Abgabe-Ort"
-    /// löscht nur das `aktiv`, die Bindung bleibt als Auswahl im Picker
-    /// stehen. Ohne diese Prüfung zeigte die Karte weiterhin ILIAS als
-    /// gewählt, obwohl der Nutzer gerade „keinen" gepickt hat – und mit ihr
-    /// bliebe die Fristen-Kachel auf der Übersicht stehen.
-    ///
-    /// Der Rückfall auf den ersten Eintrag gilt nur für alte Fächer ohne
-    /// `aktiv`-Markierung, bei denen das Backend den Ort noch implizit
-    /// annimmt, bis es beim nächsten Zugriff migriert.
-    var abgabeBindung: AbgabeBindung? {
-        guard !abgabeAus else { return nil }
-        guard let ziel = abgabeBindungen.first(where: { $0.aktiv })
-                ?? abgabeBindungen.first else { return nil }
-        // Ein quellengebundener Ort ohne seine Quelle ist tot: der Upload
-        // würde an einem Ziel hängen bleiben, zu dem es keine Anmeldung und
-        // keine Datei mehr gibt. Das Backend merkt das beim nächsten Zugriff
-        // per `abgabe_aus`; hier wird es sofort sichtbar, damit die Karte
-        // nicht einen Ort als gewählt anbietet, den es nicht gibt.
-        if let kennung = ziel.quelleBindung, bindung(kennung) == nil { return nil }
-        return ziel
     }
 
     func bindung(_ kennung: String) -> QuellenBindung? {

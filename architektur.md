@@ -46,14 +46,13 @@ Aufgaben sein, keine Bestandsaufnahme.
 | Quelle **vom ILIAS-Login lösen** (Formularlogin o. ä.) | §5.2, §13 | `auth` in `QUELLE` setzen, `pruefe_login` implementieren. |
 | **Oberfläche** ändern (Fenster, Panels, Dialoge) | §9 | Datei in `app/Sources/StudySync/`. Zustand nach `AppModel` oder eigenes `ObservableObject`, **nie** in die View. |
 | Dialog **„Fach hinzufügen“** | §9.4 | `FachHinzufuegenView.swift`, Zustand in `AppModel.addFach`. |
-| **Termin-Erkennung** (Abgabedatum aus PDF) | §8 | `TerminExtraktor.swift`, optional `KiTerminExtraktor.swift`. Reine Swift-Logik, kein Python. |
+| **Termin-Erkennung** (Frist aus PDF) | §8 | `TerminExtraktor.swift`, optional `KiTerminExtraktor.swift`. Reine Swift-Logik, kein Python. |
 | **Sync-Verhalten** (was geladen wird) | §1.3, §7 | `run.py: cmd_sync` → `iliascore/quellen/`. |
 | **ILIAS-Navigation beschleunigen** | `iliascore/navigationcache.py`, `run.py: _sammle_eintraege`. Endgültige Ordner-URL nach ILIAS-Weiterleitung merken. Pro Ordner frisch per HTTP prüfen; bei identischer, zuvor gegen das Browser-DOM verifizierter Liste Seitenaufbau sparen. Änderungen, leere/dynamische Listen und Fehler fallen auf Browsernavigation zurück. Nach 30 Tagen neu verifizieren (auch wöchentliche Syncs profitieren). Cache atomar pro URL in `.navigation_cache/`, überschreibbar mit `STUDYSYNC_NAVIGATION_CACHE_DIR`; keine Cookies/Passwörter. Server-Drosselung/Retry-After gilt auch für den Schnellweg. |
 | **ILIAS-Kursübersicht / langsamer Sync-Start** | `run.py: MEIN_BEREICH_URL` zeigt auf `ilMembershipOverviewGUI`; der alte PersonalDesktop-Endpunkt liefert 404. `get_courses` liest alle Titelvarianten in einem DOM-Pass, ohne Timeouts pro Kurs, mit Fallback für klassische Kurs-/Gruppenlinks. |
 | **Ordnerstruktur / Ablage** ändern | §3.2, §13 | `iliascore/organize.py` – **Achtung `ist_fachordner`**, siehe §4.1. |
 | **Klassifizierung** (Folie/Übung/Sonstiges) | §3.1 | `iliascore/classify.py`, `weekdetect.py`. Reihenfolge: Ausschluss schlägt immer. |
 | **Auto-Sync** (Zeitplan, Backoff, Login-Item) | §7 | `AppModel.swift` (`startAutoTimer`, `pruefeAutomatik`). `autosync.py` ist die CLI-Variante. |
-| **Abgabe-Upload** (Plattformwechsel) | §12.2 | Die offene Baustelle: Fähigkeit `abgabe` ist deklariert, hat aber keinen Hook. |
 | **Altklausuren / KlaDaBa** | §12.4 | `iliascore/fachschaft_db.py` (1 410 Zeilen, nicht modular), `AltklausurenPanel.swift`. |
 | **Selbstupdate** | §10.3 | `AppUpdate.swift`, `build_app.sh`. |
 | **Neues stdout-Kommando** | §6 | `run.py: main` (argparse) + Parser in `EngineClient.swift`. Beide Seiten, sonst sieht die App nichts. |
@@ -82,8 +81,7 @@ die maßgebliche.
 
 Eine macOS-App (SwiftUI), die Materialien aus Lernplattformen (ILIAS, DaphneTF,
 Nextcloud, beliebige Websites) und aus der Fachschaft-Klausurdatenbank in eine
-feste, klassifizierte Ordnerstruktur synchronisiert – inklusive Versionierung,
-Klausur-Archiv und Übungsblatt-Abgabe.
+feste, klassifizierte Ordnerstruktur synchronisiert und frühere Dateiversionen erhält.
 
 Der **Abruf** ist ein dünner SwiftUI-Wrapper: Die App startet `run.py` als
 Subprozess und parst dessen stdout. **Alles andere passiert lokal in Swift** –
@@ -92,7 +90,7 @@ und das ist der größere Teil des Codes (14 700 Swift- gegen 8 321 Python-Zeile
 | Verantwortung | Ort | Technik |
 |---|---|---|
 | PDF-Volltext für Suche, Termine, Vorschau, Diff | `SuchService.swift`, `TerminExtraktor.swift` (`pdfText`), `Timeline.swift` (`scan`), `DateiDiffView.swift` | PDFKit, offline |
-| Abgabetermin-Erkennung | `TerminExtraktor.swift`, `KiTerminExtraktor.swift` | Regex → Foundation Models |
+| Fristenerkennung | `TerminExtraktor.swift`, `KiTerminExtraktor.swift` | Regex → Foundation Models |
 | Erinnerungen in der Erinnerungen-App | `ErinnerungenStore.swift` | EventKit |
 | Benachrichtigungen | `Benachrichtigung.swift` | UserNotifications + AppleScript-Fallback |
 | Zugangsdaten | `Schluesselbund.swift` | Security, Konto `quellen.<quelle>.<benutzer>` |
@@ -102,7 +100,7 @@ und das ist der größere Teil des Codes (14 700 Swift- gegen 8 321 Python-Zeile
 
 ### 1.1 Die Trennung
 
-**Download, Klassifizierung, Versionierung und Abgabe-Upload sind Python.**
+**Download, Klassifizierung und Versionierung sind Python.**
 **Termin-Erkennung, Erinnerungen, Oberfläche, Einstellungen und Update sind
 Swift.** `run.py` kennt kein PDFKit – es prüft PDFs nur über Magic Bytes
 (`iliascore/filetypes.py`).
@@ -159,7 +157,6 @@ iliascore/quellen/ilias.py: sync_alle
             Phase 1: EIN DOM-Durchlauf        (`.il_ContainerItemTitle`)
             Phase 2: je Datei ein Thread, 60-s-Hart-Timeout
             Phase 3: in Ordner rekursieren, Tiefengrenze 20
-  └─ opportunistischer Abgabe-Scan
 ```
 
 ### 1.3 Der Normalfall: `run.py sync --faechtner`
@@ -169,8 +166,8 @@ run.py: main
   ├─ sys.stdout.reconfigure(line_buffering=True)   ← Pflicht! ohne das
   │                                                 erscheint Fortschritt
   │                                                 erst beim Prozessende
-  ├─ argparse-Baum (13 Top-Level-Kommandos, 46 inkl. aller Unterbefehle)
-  └─ Dispatch: quellen/fach/daphne/altklausuren/abgabe/autosync/sortieren
+  ├─ argparse-Baum
+  └─ Dispatch: quellen/fach/daphne/altklausuren/autosync/sortieren
        laufen OHNE Playwright-Browser; nur login/list/kurse/inspect/select
        starten sync_playwright()
 
@@ -311,7 +308,6 @@ Die Zuordnung Text → `uebung`/`folie`/`sonstiges`/`eigen` macht
 | `session_daphne.json` | `daphne.py` | Cookie-Dict, 0600 |
 | `session_fachschaft_db.json` | `fachschaft_db.py` | Cookie-Liste, 0600 |
 | `.datei_hashes.json` (+ `.lock`) | `versions.py` | **Der Besitzstand** – nicht nur ein Cache |
-| `ilias_abgaben_cache.json` | `ilias_abgabe.py` | Abgabe-Einheiten, adaptives TTL |
 | `kladaba_katalog_cache.json` | `fachschaft_db.py` | Katalog + Fingerabdruck |
 | `courses_*.json`, `lecturers_*.json` | `fachschaft_db.py` | 479 Kurse, 315 Dozenten |
 | `.autosync_ausgefuehrt.json` | **Swift `AppModel` *und* `autosync.py`** | Slot-Dedup + Backoff, gemeinsames Format (§7) |
@@ -330,8 +326,6 @@ Eine Datei liegt außerhalb des Projektordners:
 Selbstupdates, das die App beim nächsten Start einmalig zeigt (§10.3).
 
 `STUDYSYNC_CONFIG` und `STUDYSYNC_HASH_CACHE` überschreiben Pfade.
-`ABGABE_CACHE_FILE` in `ilias_abgabe.py` ist **fest verdrahtet** – Tests
-monkeypatchen es.
 
 ---
 
@@ -388,9 +382,6 @@ zurück – sonst meldet die App einen fehlgeschlagenen Login als Erfolg.
 
 ### 4.4 Fehler dürfen den Rest nie fressen
 
-- `download_course_sorted` fängt den Abgabe-Scan-Fehler mit
-  `except Exception: pass` – ein Abgabe-Problem darf den Datei-Download nie
-  beeinträchtigen.
 - `ilias.py: sync_alle`: Nur ILIAS leidet unter `AutoLoginFehler`; Link-Quellen
   laufen weiter. Trotzdem `return False`, damit die App es anzeigt.
 - Läuft die gemeinsame Session mitten im Lauf ab, wird der **Rest abgebrochen**,
@@ -481,7 +472,7 @@ QUELLE = {
     "auth": "form_login",           # keine | form_login | browser_login
     "oeffentlicher_zugriff": True,  # geht es ohne Anmeldung (auch nur teilweise)?
     "felder": [...],                # siehe unten
-    "faehigkeiten": ["download"],   # download | abgabe | kursliste
+    "faehigkeiten": ["download"],   # download | kursliste
 }
 
 def is_supported(text: str) -> bool: ...     # Pflicht, für Link-Erkennung
@@ -527,21 +518,16 @@ im Python-Code.
 |---|---|
 | `autosync.py: _host_von_fach` | eigene Host-Auflösung mit `if quelle in ("web","html")`, Registry umgangen. **Eine neue Quelle ist für den Scheduler unsichtbar.** |
 | `quellen/__init__.py: host_von`, `run.py: cmd_sync`, `cmd_fach`, `cmd_altklausuren`, `config.py`, `AppModel.swift` (4 Stellen) | `"ilias"` als universeller Default |
-| `run.py: main` | quellenbenannte CLI-Kommandos (`daphne`, `altklausuren`, `abgabe`) |
-| `ilias_abgabe.py`, `run.py`, `quellen/ilias.py`, `autosync.py` | `ilias.uni-freiburg.de` viermal |
-| `ilias_abgabe.py`, `run.py: download_course_sorted` | Abgabe-Scan nur wenn `"ilias" in url` |
+| `run.py: main` | quellenbenannte CLI-Kommandos (`daphne`, `altklausuren`) |
+| `run.py`, `quellen/ilias.py`, `autosync.py` | `ilias.uni-freiburg.de` an mehreren Stellen |
 | `QuellenModell.swift: Quellen.offline` | dupliziert alle vier `QUELLE`-Dicts |
 | `run.py` (ca. 700 Zeilen) | echte ILIAS-Logik liegt im CLI, nicht im Plugin |
-| `ilias_abgabe.py`, `fachschaft_db.py` | komplette Subsysteme außerhalb des Plugin-Systems |
+| `fachschaft_db.py` | komplettes Subsystem außerhalb des Plugin-Systems |
 
 ### 5.4 Was das System noch nicht kann
 
-- **`"abgabe"` ist deklariert, aber nicht bedienbar.** `_FAEHIGKEITEN` führt es,
-  `_validiere` verlangt dafür aber – anders als für `"kursliste" → list_eintraege`
-  – **keine** Funktion. Es gibt keinen Plugin-Hook, der sie dispatcht. Weg:
-  §12.2.
 - **Ein `fach` hat genau eine `quelle`** (ein String in `config.json`). Mehrere
-  Quellen pro Fach sind nicht darstellbar. Weg: §12.3.
+  Quellen pro Fach sind nicht darstellbar. Weg: §12.2.
 - **Nichts ist typisiert.** `cfg`, `opts`, `fach`, `QUELLE`, `fach["felder"]`
   sind überall nackte `dict`s.
 - **Die Discovery ist nicht echt getestet.** `test_quellen.py` injiziert
@@ -576,7 +562,6 @@ Leerzeichen, weil die Zeile in eine Fach-Überschrift eingerückt ist). Rund 100
 | `quellen list [--json] / fehler / test-login` | `cmd_quellen` | nur test-login | Text / JSON, rc 0/1 |
 | `fach add/list/remove/dateien/set-*/umbenennen/vorlage-*` | `cmd_fach` | nein | Text, teils `MANIFEST=` |
 | `sortieren [--fach --datei --ziel --dry-run --ausfuehren]` | `cmd_sortieren` | nein | Plan / `ERGEBNIS=` |
-| `abgabe list/upload [-c -w -f -g --dry-run --json]` | `cmd_abgabe` | ja | Text / JSON |
 | `altklausuren search/list/download` | `cmd_altklausuren` | nein | JSON / NDJSON |
 | `daphne list/login` | `cmd_daphne` | nein | Text |
 | `kurse / login / list / inspect / select` | diverse | ja | Text, teils rc |
@@ -716,7 +701,7 @@ bei einer abgelaufenen Sitzung selbst anmelden.
 
 ---
 
-## 8. Die Abgabetermin-Pipeline (Swift)
+## 8. Fristenerkennung und Erinnerungen (Swift)
 
 Sie läuft **nach jedem Sync** (`AppModel.benachrichtigeBeiNeuenAbgaben`, für die
 Liste und je Fach einzeln) und beim App-Start 4 s später über alle Fächer
@@ -815,7 +800,6 @@ dokumentiert).
 | `FachDetailView.swift` | Detailseite eines Fachs mit Tabs. Auch die Pfad-Verwaltung (`frageNachVerschieben`, `setzePfadMitOrdner`/`setzePfadOhneOrdner`). |
 | `Timeline.swift` | Wochenübersicht über alle Fächer; liest PDF-Volltext für die Vorschau. |
 | `AltklausurenPanel.swift` | KlaDaBa-Browser. Enthält das Suchfeld-mit-Trefferliste-Muster, an dem sich neue Auswahlen orientieren. |
-| `IliasAbgabePanel.swift` / `IliasAbgabeModel.swift` | Abgabe-Oberfläche (dry run, Screenshot, Upload). |
 | `EinstellungenView.swift` | Einstellungen-Fenster, 4 Tabs. |
 | `AppEinstellungen.swift` | Alle Einstellungen in `UserDefaults`; Login-Item über `SMAppService`. |
 | `WillkommenView.swift` | Onboarding-Wizard. |
@@ -981,9 +965,8 @@ Zwei Schritte, **zwei Prozesse**:
 ### 10.4 Cachelöschung aus der App
 
 `EngineClient.loescheCaches` löscht `session.json`,
-`ilias_abgaben_cache.json`, `kladaba_katalog_cache.json` und **`kurse.json`** –
-einen Namen, den es nirgends gibt. Der Besitzstand `.datei_hashes.json` und die
-Quellen-Sessions bleiben absichtlich unangetastet.
+`kladaba_katalog_cache.json` und `kurse.json`. Der Besitzstand
+`.datei_hashes.json` und die separaten Sitzungsdateien der Quellen bleiben erhalten.
 
 ---
 
@@ -1017,7 +1000,6 @@ Die Spalte *Tests* zählt **collecte Tests** aus `pytest --collect-only`, nicht
 | `test_filetypes.py` | 10 | Erweiterungen, Medien, Magic-Bytes |
 | `test_daphne.py` / `test_htmlpage.py` | 9 / 9 | Plugin-Details |
 | `test_weekdetect.py` | 7 | Wochenregexen |
-| `test_ilias_abgabe.py` | 6 | nur reine Funktionen + Cache-Roundtrip |
 | `test_tls.py` | 6 | Retry-Politik |
 
 ### `test_quellen.py` ist die Plugin-Spezifikation
@@ -1062,31 +1044,7 @@ Für eine Standardquelle: **null** Swift-Arbeit. Nur über den Vertrag hinaus: n
 Feldtyp (`Feld.Typ` + `FachHinzufuegenView`), neue Fähigkeit mit eigener UI, neue
 Auth-Art.
 
-### 12.2 Eine neue **Abgabe-Plattform** (Upload) — der offene Punkt
-
-Die Fähigkeit `"abgabe"` ist deklariert, hat aber **keinen Hook**. Der Weg dorthin:
-
-1. Neutrale Dataclasses in `iliascore/abgabe.py` (`AbgabeZiel`, `AbgabeErgebnis`)
-   statt der `Ilias*`-Klassen. Der Status-Vertrag
-   `ok | dry_run_ready | dry_run_closed` ist bereits plattformneutral.
-2. `AbgabeAdapter`-Basisklasse mit den **Stellen, an denen ILIAS heute hart
-   verdrahtet ist**: Datei-Input-Selektor (`ilias_abgabe.py`), ILIAS-Feldname
-   `deliver`, Submit-Selektor (deutsches Button-Label), CSRF-Hook (**fehlt heute
-   komplett** – es gibt kein `input[type=hidden]`-Scraping), Statuserkennung
-   (deutsche Monatsnamen und Statuswörter).
-3. `iliascore/ilias_abgabe.py` wird Plugin-Hook in `quellen/ilias.py`.
-4. Cache-Key von `kurs_id` auf `(quelle, kurs_id)` erweitern – heute kollidieren
-   zwei Quellen mit derselben Kurs-ID.
-5. `run.py: download_course_sorted` `if "ilias" in url` →
-   `if "abgabe" in mod.QUELLE["faehigkeiten"]`.
-6. `cmd_abgabe` von `--course` auf `--quelle`/`--fach-id` umstellen.
-7. Swift: `IliasAbgabePanel`/`IliasAbgabeModel` werden generisch; `kannAbgabe`
-   kommt wirklich aus der Registry statt `fach.quelle == "ilias"`.
-
-Danach kostet jede weitere Plattform **eine Datei** ohne Änderung an `run.py`,
-`config.py` oder Swift.
-
-### 12.3 Mehrere Quellen pro Fach
+### 12.2 Mehrere Quellen pro Fach
 
 Blocker: `fach["id"]` **ist** die Kurs-ID der Quelle und `fach["quelle"]` ein
 String. Nötig ist eine interne, stabile Fach-ID plus eine Liste von Bindungen:
@@ -1122,13 +1080,6 @@ Quellen ist das still, aber chaotisch. Vorschlag: Vorrang nach
 | `EinfacheSitzung` unbenutzt | `_support.py` | **toter Code** – 211 Zeilen Datei, aber kein Plugin erbt mehr davon (nur der Docstring erwähnt es). Neue Quellen bauen ihre Sitzung selbst |
 | `DaphneSession` ≈ `EinfacheSitzung` ≈ `FachschaftDBSession` | 3 Stellen | dieselbe Logik dreimal |
 | 4× kopierter Status-Block (`parallel`/`update`/`unveraendert`) | `website`, `nextcloud`, `daphne`, `run.py:_finish_download` | Änderungen an einer Stelle fehlen an den anderen |
-| `ABGABE_CACHE_FILE` fest verdrahtet | `ilias_abgabe.py` | nur per Monkeypatch umgehbar |
-| `age_seconds` wird **persistiert** | `ilias_abgabe.py` | zeitabhängiges Feld in der Datei; ein neues Feld wirft `TypeError` beim Einlesen → **ganzer Cache wird verworfen** |
-| `save_cached_abgabe_info` ohne Lock | `ilias_abgabe.py` | Read-Modify-Write-Race zwischen Sync-Scan und `abgabe list` |
-| Cache-Key nur `course_id` | `ilias_abgabe.py` | keine Quellendimension |
-| `gruppe_id`/`tutorat` nie geschrieben | in `cmd_sync` gelesen, von `add_fach` nie gesetzt | immer „erste Gruppe gewinnt" |
-| `GruppeNichtGefundenFehler` | `ilias_abgabe.py` | **wird nie geworfen** |
-| `is_member` | `ilias_abgabe.py` | geschrieben, nie `True` gesetzt, nie gelesen |
 | `subprocess` nie importiert | `run.py` (nur `launchctl` in `cmd_autosync`) | `NameError`, in `except Exception` geschluckt → `launchctl` still No-op |
 | `CONTAINER_INDICATORS`, `resolve_course_link` | `run.py` | toter Code |
 | `_host_von_fach` in `run.py` | dort | tot, verdrängt von `quellen.host_von` |

@@ -18,6 +18,18 @@ struct EngineClient {
     var runPy: URL { projectDir.appendingPathComponent("run.py") }
     var configUrl: URL { projectDir.appendingPathComponent("config.json") }
 
+    func synchronisierteDateipfade() -> Set<String> {
+        let speicher: URL
+        if let pfad = ProcessInfo.processInfo.environment["STUDYSYNC_HASH_CACHE"], !pfad.isEmpty {
+            speicher = URL(fileURLWithPath: (pfad as NSString).expandingTildeInPath, relativeTo: projectDir)
+        } else {
+            speicher = projectDir.appendingPathComponent(".datei_hashes.json")
+        }
+        guard let daten = try? Data(contentsOf: speicher),
+              let hashes = try? JSONDecoder().decode([String: String].self, from: daten) else { return [] }
+        return Set(hashes.keys.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+    }
+
     /// Startet run.py und liefert Zeile für Zeile den Output.
     ///
     /// Zustellung auf dem Main-Thread während des Laufs. Die Fortsetzung wird
@@ -91,7 +103,7 @@ struct EngineClient {
     }
 
     /// Ausschließlich Fehler VOR Ausführung von run.py wiederholen. Ein Sync
-    /// oder Upload, der bereits angefangen hat, darf nie doppelt laufen.
+    /// darf nach seinem Start nie doppelt laufen.
     static func mitStartWiederholung<T>(warte: (TimeInterval) -> Void = Thread.sleep(forTimeInterval:),
                                         aktion: () throws -> T) throws -> T {
         for versuch in 0...3 {
@@ -232,7 +244,7 @@ struct EngineClient {
         while proc.isRunning {
             if abbruch?.istAbgebrochen == true {
                 // Nur diesen Sync samt Browser-Treiber beenden; andere
-                // Engine-Aufrufe (insbesondere Uploads) bleiben unberührt.
+                // Engine-Aufrufe bleiben unberührt.
                 LaufendeProzesse.shared.beendeKinder(prozessID: proc.processIdentifier, erzwingen: true)
                 if proc.isRunning { proc.interrupt() }
                 if !warteAufEnde(proc, sekunden: 2) { proc.terminate() }
@@ -459,16 +471,6 @@ struct EngineClient {
         return await holeJSON(["quellen", "list", "--json"]) { (antwort: Antwort) in
             antwort.quellen.isEmpty ? Quellen.offline : antwort.quellen
         } ?? Quellen.offline
-    }
-
-    /// Holt die verfügbaren Abgabe-Plattformen (`run.py abgabe orte --json`).
-    ///
-    /// Fällt auf `Abgabeorte.offline` zurück – ein Fach ohne funktionierenden
-    /// Engine soll trotzdem seinen Abgabe-Reiter behalten, nur ohne Auswahl.
-    func holeAbgabeorte() async -> [AbgabeortEintrag] {
-        await holeJSON(["abgabe", "orte", "--json"]) { (orte: [AbgabeortEintrag]) in
-            orte.isEmpty ? Abgabeorte.offline : orte
-        } ?? Abgabeorte.offline
     }
 
     /// Holt die Endungen nach Typ (`run.py dateitypen --json`).
@@ -723,153 +725,6 @@ struct EngineClient {
     }
 
 
-    // MARK: - ILIAS Abgaben
-
-    /// Liest die Abgabe-Informationen direkt synchron aus ilias_abgaben_cache.json (< 1 ms).
-    /// Keinerlei Prozess-Start, keine Verzögerung beim Öffnen des Fachs!
-    /// Zuletzt gelesener Abgabe-Cache, gültig solange sich die Datei nicht
-    /// ändert. Die Datei wird beim Öffnen eines Fachs mehrfach abgefragt –
-    /// jedes Mal ein Read plus Decode umsonst.
-    private static var abgabenCache: (pfad: String, mtime: Date?, alle: [String: IliasCourseAbgabeResponse])?
-    private static let abgabenCacheLock = NSLock()
-
-    func gecachteIliasAbgabenDirekt(kursId: Int, gruppeId: Int? = nil) -> IliasCourseAbgabeResponse? {
-        let abgabenFile = projectDir.appendingPathComponent("ilias_abgaben_cache.json")
-        let mtime = (try? FileManager.default.attributesOfItem(atPath: abgabenFile.path))?[.modificationDate] as? Date
-
-        EngineClient.abgabenCacheLock.lock()
-        let zwischengespeichert = EngineClient.abgabenCache
-        EngineClient.abgabenCacheLock.unlock()
-
-        var alle: [String: IliasCourseAbgabeResponse]
-        if let alt = zwischengespeichert, alt.pfad == abgabenFile.path, alt.mtime == mtime {
-            alle = alt.alle
-        } else {
-            guard let data = try? Data(contentsOf: abgabenFile),
-                  let gelesen = try? JSONDecoder().decode([String: IliasCourseAbgabeResponse].self, from: data) else {
-                return nil
-            }
-            alle = gelesen
-            EngineClient.abgabenCacheLock.lock()
-            EngineClient.abgabenCache = (abgabenFile.path, mtime, alle)
-            EngineClient.abgabenCacheLock.unlock()
-        }
-        guard var kursInfo = alle[String(kursId)] else {
-            return nil
-        }
-        // Falls eine bestimmte Gruppe gewählt werden soll
-        if let gruppeId, !kursInfo.groups.isEmpty {
-            if let ziel = kursInfo.groups.first(where: { $0.refId == gruppeId }) {
-                kursInfo = IliasCourseAbgabeResponse(
-                    courseId: kursInfo.courseId,
-                    courseName: kursInfo.courseName,
-                    groups: kursInfo.groups,
-                    selectedGroup: ziel,
-                    exerciseRefId: kursInfo.exerciseRefId,
-                    exerciseTitle: kursInfo.exerciseTitle,
-                    assignments: kursInfo.assignments,
-                    cachedAt: kursInfo.cachedAt,
-                    ageSeconds: kursInfo.ageSeconds
-                )
-            }
-        }
-        return kursInfo
-    }
-
-    /// Prüft, ob der lokale Cache für diesen Kurs älter als das konfigurierte Intervall ist.
-    func istIliasAbgabeCacheStale(kursId: Int, maxAlterStunden: Int) -> Bool {
-        guard let info = gecachteIliasAbgabenDirekt(kursId: kursId),
-              let cachedAt = info.cachedAt, cachedAt > 0 else {
-            return true
-        }
-        let alterSekunden = Date().timeIntervalSince1970 - cachedAt
-        // Adaptive TTL: Hat der Kurs 0 Einheiten (z. B. Semesterpause),
-        // verlängern wir die Frische auf mindestens 7 Tage.
-        if info.assignments.isEmpty {
-            return alterSekunden > max(Double(maxAlterStunden * 3600), 7.0 * 86400.0)
-        }
-        return alterSekunden > Double(maxAlterStunden * 3600)
-    }
-
-    func holeIliasAbgaben(kursId: Int, gruppeId: Int? = nil, refresh: Bool = false, stdinText: String? = nil) async throws -> IliasCourseAbgabeResponse? {
-        var args = ["abgabe", "list", "--course", String(kursId), "--no-browser", "--json"]
-        if let gruppeId {
-            args += ["--group", String(gruppeId)]
-        }
-        if refresh {
-            args += ["--refresh"]
-        } else if AppEinstellungen.abgabeCacheStunden > 0 {
-            args += ["--max-age", String(AppEinstellungen.abgabeCacheStunden * 3600)]
-        }
-        // abgabeCacheStunden == 0 („bei jedem Sync") heißt hier: gar kein
-        // --max-age. Die Oberfläche liest dann nur, was der Sync geschrieben
-        // hat, und löst nie selbst einen Browser-Scan aus – genau die eine
-        // Abfrage je Sync, die diese Einstellung anstrebt. Ohne Cache übernimmt
-        // die CLI ohnehin den Live-Pfad.
-        if stdinText != nil {
-            args += ["--auto-login"]
-        }
-        var gesamt = ""
-        try await runAsync(args, stdinText: stdinText) { zeile in
-            gesamt += zeile + "\n"
-        }
-        // Bug 80: stdout/stderr mischen sich, Logzeilen enthalten „{" oder „}"
-        // und „}”-Extraktion greift daneben. Nimm stattdessen einen korrekten
-        // JSON-Ausschnitt (wie uploadIliasAbgabe schon macht).
-        for ausschnitt in Self.jsonAusschnitte(gesamt) {
-            if let data = ausschnitt.data(using: .utf8),
-               let resp = try? JSONDecoder().decode(IliasCourseAbgabeResponse.self, from: data) {
-                return resp
-            }
-        }
-        return nil
-    }
-
-    func uploadIliasAbgabe(
-        kursId: Int,
-        woche: Int,
-        dateiPfad: String,
-        gruppeId: Int? = nil,
-        dryRun: Bool = false,
-        stdinText: String? = nil,
-        onLine: @escaping (String) -> Void
-    ) async throws -> IliasUploadResult? {
-        var args = [
-            "abgabe", "upload",
-            "--course", String(kursId),
-            "--week", String(woche),
-            "--file", dateiPfad,
-            "--no-browser",
-            "--json"
-        ]
-        if let gruppeId {
-            args += ["--group", String(gruppeId)]
-        }
-        if dryRun {
-            args += ["--dry-run"]
-        }
-        if stdinText != nil {
-            args += ["--auto-login"]
-        }
-
-        var jsonOutput = ""
-        try await runAsync(args, stdinText: stdinText) { zeile in
-            onLine(zeile)
-            if zeile.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") || !jsonOutput.isEmpty {
-                jsonOutput += zeile + "\n"
-            }
-        }
-
-        // Bug 72: nicht alles ab der ersten {-Zeile stapeln und blind dekodieren –
-        // Logzeilen können nach dem JSON noch weitere Klammern enthalten. Erst
-        // den JSON-Ausschnitt extrahieren, dann dekodieren.
-        if let data = jsonAuszug(aus: jsonOutput),
-           let res = try? JSONDecoder().decode(IliasUploadResult.self, from: data) {
-            return res
-        }
-        return nil
-    }
-
     // MARK: - Einstellungen & Wartungs-Hilfen
 
     func leseDownloadOrdner() -> URL {
@@ -908,11 +763,10 @@ struct EngineClient {
     func loescheCaches() -> [String] {
         var geloescht: [String] = []
         let sessionFile = projectDir.appendingPathComponent("session.json")
-        let abgabenFile = projectDir.appendingPathComponent("ilias_abgaben_cache.json")
         let katalogFile = projectDir.appendingPathComponent("kladaba_katalog_cache.json")
         let kurseFile = projectDir.appendingPathComponent("kurse.json")
 
-        for f in [sessionFile, abgabenFile, katalogFile, kurseFile] {
+        for f in [sessionFile, katalogFile, kurseFile] {
             if FileManager.default.fileExists(atPath: f.path) {
                 if (try? FileManager.default.removeItem(at: f)) != nil {
                     geloescht.append(f.lastPathComponent)

@@ -157,7 +157,7 @@ enum Benachrichtigung {
             return
         }
         let content = UNMutableNotificationContent()
-        content.title = "Neue Abgabe: \(fach.name)"
+        content.title = "Neue Frist: \(fach.name)"
         var body = "\(termin.titel)"
         if let hinweis = termin.hinweis {
             body += "\n⚠ \(hinweis)"

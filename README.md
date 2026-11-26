@@ -1,7 +1,7 @@
 # StudySync
 
 > **Dein intelligenter Uni-Begleiter für macOS (Universität Freiburg)**  
-> Automatischer Download von Vorlesungsfolien & Übungen, Altklausuren von der Fachschaft, automatische ILIAS-Abgabe und Abgabefristen direkt in deinen Apple-Erinnerungen.
+> Automatischer Download von Vorlesungsfolien & Übungen, Altklausuren von der Fachschaft und Fristen direkt in deinen Apple-Erinnerungen.
 
 ---
 
@@ -80,32 +80,21 @@ Direkt in der Detailansicht eines Fachs kannst du die offizielle **Klausurendate
 
 ---
 
-### 📤 4. Übungsblatt-Abgabe (ILIAS-Assistent)
-Direkt aus der App deine fertigen Übungsblätter einreichen – ohne lästiges Durchklicken auf ILIAS:
-* **Akkordeon- & Gruppen-Erkennung:** Findet automatisch alle Tutoratsgruppen deines Kurses – selbst wenn sie in tief verschachtelten Klapp-Menüs liegen.
-* **Wochen-Übersicht:** Zeigt alle Aufgaben (Blatt 1 bis 11), Fristen und den aktuellen Status (`Abgegeben`, `Offen`, `Frist abgelaufen`).
-* **1-Klick Upload:** Wähle deine fertige PDF (oder lass StudySync deine `Abgabe_Blatt_04.pdf` automatisch erkennen) und lade sie per Klick hoch.
-* **Quittungs-Screenshot:** StudySync sichert bei jeder Abgabe einen Bestätigungs-Screenshot als Beleg direkt neben deiner Lösung.
-* **Direktsprung-Link:** Über das `🔗`-Symbol springst du mit einem Klick im Browser exakt auf die Abgabeseite deiner Gruppe.
-* **Trockenlauf (Dry-Run):** Testet die Navigation und das Formular risikofrei, auch in der Semesterpause.
-
----
-
-### ⏰ 5. Abgabetermine & Apple-Erinnerungen
-* **Automatische Deadline-Erkennung:** StudySync analysiert heruntergeladene Übungs-PDFs nach Datumsangaben (z. B. *„Abgabe bis Donnerstag, 14:00 Uhr“*).
+### ⏰ 4. Fristen & Apple-Erinnerungen
+* **Automatische Deadline-Erkennung:** StudySync analysiert heruntergeladene Übungs-PDFs nach Datumsangaben (z. B. *„Frist bis Donnerstag, 14:00 Uhr“*).
 * **macOS-Erinnerungen & Kalender:** Ein Klick übernimmt die Frist direkt in deine Apple-Erinnerungen-App samt Benachrichtigung vor Ablauf der Zeit.
-* **Dashboard-Countdown:** Im Dashboard siehst du immer, welche Abgaben als Nächstes fällig sind.
+* **Dashboard-Countdown:** Im Dashboard siehst du immer, welche Fristen als Nächstes anstehen.
 
 ---
 
-### 🎨 6. Pro Minimalist Glass Design
+### 🎨 5. Pro Minimalist Glass Design
 * **Native macOS SwiftUI App:** Entwickelt mit Liebe zum Detail im modernen, ruhigen Glas-Design (inspiriert von Linear, Raycast und Things 3).
 * **Menüleisten-Widget:** Sync-Status und letzte Downloads immer unauffällig im Blick.
 * **Schnelle Vorschau:** Dateien direkt in der App per Quick-Look einsehen.
 
 ---
 
-### 🔒 7. Datenschutz & Sicherheit
+### 🔒 6. Datenschutz & Sicherheit
 * **Apple Schlüsselbund (Keychain):** Deine RZ-Zugangsdaten werden nach modernsten Sicherheitsstandards im macOS-Schlüsselbund verschlüsselt gespeichert.
 * **Keine Cloud-Server:** StudySync läuft zu 100 % lokal auf deinem Mac. Es gibt keinen Zwischenserver, kein Tracking und keine Telemetrie.
 
@@ -167,7 +156,7 @@ QUELLE = {
         {"typ": "name", "platzhalter": "z. B. Algorithmentheorie"},
         {"typ": "link", "platzhalter": "https://moodle.uni-freiburg.de/c/1"},
     ],
-    "faehigkeiten": ["download"],          # download | abgabe | kursliste
+    "faehigkeiten": ["download"],          # download | kursliste
 }
 
 def is_supported(text: str) -> bool:
@@ -245,43 +234,6 @@ Für eine Standardquelle: **nichts**. Nur wenn du über den Vertrag hinauswillst
 | Wunsch | Aufwand |
 |---|---|
 | eigener Feldtyp im Formular (z. B. Semester, Dozent) | `QuellenEintrag.Feld.Typ` + Formular in `FachHinzufuegenView` |
-| neue Fähigkeit mit eigener UI (z. B. Upload zu einer Nicht-ILIAS-Plattform) | `FachDetailView` + Upload-Pfad in `run.py` |
 | neue Auth-Art | `auth` in `_AUTH_ARTEN`, Sitzungsaufbau, Keychain-Zuordnung |
 
-### Eigene Abgabe-Plattform hinzufügen
-
-Abgabe-Plattformen sind bewusst von Download-Quellen getrennt: Ein Fach kann
-Materialien etwa über DaphneTF laden und eine Lösung über ILIAS, Moodle oder
-eine spätere Plattform einreichen. Eine Plattform ist eine Datei unter
-`iliascore/abgaben/` mit einem `ABGABE`-Dict und einer `Abgabe`-Klasse, die
-von `AbgabeAdapter` erbt. Das Muster entspricht den Quellen:
-
-```python
-ABGABE = {
-    "abgabe": "moodle", "label": "Moodle",
-    "symbol": "tray.and.arrow.up.fill", "farbe": "orange",
-    "quelle": "moodle", "reihenfolge": 1,
-    "dateitypen": [".pdf"],
-    "felder": [{"typ": "kurs_id", "platzhalter": "Moodle-Kurs-ID"}],
-}
-```
-
-Implementiere dazu `einheiten(...)` und `hochladen(...)`; die Registry prüft
-den Vertrag beim Start.
-
-Beides wird in der Fachdetailansicht unter **Regeln & Sync** verwaltet, in zwei
-getrennten Karten:
-
-* **Material-Quellen** – mehrere Quellen an einem Fach, pro Quelle ihre
-  Dateiregeln. Über die Kopf-Aktion der Karte kommt eine weitere dazu.
-* **Abgabe-Ort** – eine Liste der Möglichkeiten, aus der **gewählt** wird.
-  Einen Knopf zum Hinzufügen gibt es absichtlich nicht: Eine Möglichkeit
-  wählen *ist* das Anlegen, und zwar genau einmal. Sie entsteht auf einem von
-  zwei Wegen, und welches, steht deklarativ in `ABGABE`:
-
-  | `"quelle"` in `ABGABE` | Woher die Möglichkeit kommt |
-  |---|---|
-  | `"ilias"` (ein Quellentyp) | Über eine Material-Quelle genau dieses Typs. Der Abgabe-Ort erbt deren Kurs – für ILIAS ist es damit immer der Kurs, aus dem geladen wird. Ohne passende Quelle erscheint die Plattform gar nicht erst. |
-  | `""` | Eigenständig. Die Karte fragt dafür die Felder aus `ABGABE["felder"]` ab (`--feld typ=wert` ans CLI). |
-
-  Neue Plattformen erscheinen dadurch von selbst, ohne Änderung an der App.
+Die Karte **Material-Quellen** unter **Regeln & Sync** verwaltet die Download-Quellen eines Fachs und ihre Datei-Regeln. Über **Hinzufügen** lässt sich eine weitere Quelle anbinden.

@@ -43,7 +43,7 @@ struct Abgabetermin: Identifiable, Equatable {
     var titel: String {
         let blattText = blatt.map { "Blatt \($0)" } ?? (woche.map { "Woche \($0)" } ?? "Übung")
         let zeit = zeitKurz.isEmpty ? "" : ", \(zeitKurz) Uhr"
-        return "\(blattText) · Abgabe \(datumKurz)\(zeit)"
+        return "\(blattText) · Frist \(datumKurz)\(zeit)"
     }
 
     /// Warnhinweis. Basisprüfung (Wochentag) ist pro Blatt; die Jahreszahl-Anomalie
@@ -794,7 +794,7 @@ enum TerminExtraktor {
     /// schreibung und Umlaute sind egal: Der Dateiname auf der Platte lautet
     /// „Blatt1.pdf“ oder „Übungsblatt 3.pdf“, die Muster oben aber „blatt“ bzw.
     /// „uebungsblatt“. Ohne diese Normalisierung blieb `blattAus` nil und der
-    /// Titel hieß „Übung · Abgabe …“ statt „Blatt 1 · Abgabe …“.
+    /// Titel hieß „Übung · Frist …“ statt „Blatt 1 · Frist …“.
     private static func eineFee(_ pattern: String, in s: String) -> String? {
         let text = s.lowercased()
             .replacingOccurrences(of: "ä", with: "ae")

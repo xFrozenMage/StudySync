@@ -129,6 +129,31 @@ extension TimelineTests {
                        ["Vorlesung.pptx"])
     }
 
+    func testLokaleDateienWerdenBeilagenOhneDieBlattreihenfolgeZuAendern() throws {
+        let root = try ordner().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let blatt2 = try datei(root, "Uebungen/Woche 02/Blatt2.pdf", 5)
+        let variante2 = try datei(root, "Uebungen/Woche 02/Blatt2 (1).pdf", 12)
+        let blatt3 = try datei(root, "Uebungen/Woche 03/Blatt3.pdf", 19)
+        let blatt4 = try datei(root, "Uebungen/Woche 04/Blatt4.pdf", 26)
+        let syncDateien = [blatt4, blatt3, variante2, blatt2]
+        let hashes = Dictionary(uniqueKeysWithValues: syncDateien.map { ($0.path, "test-hash") })
+        try JSONEncoder().encode(hashes).write(to: root.appendingPathComponent(".datei_hashes.json"))
+        try datei(root, "Uebungen/Woche 02/Logik Blatt 2.pdf", 29)
+        try datei(root, "Uebungen/Woche 03/Logik Blatt 3.pdf", 29)
+        try datei(root, "Uebungen/Woche 03/Scan vom Mittwoch.pdf", 29)
+
+        let engine = EngineClient(projectDir: root)
+        let pakete = TimelinePaket.gruppiere(TimelineScanner.scan(root: root),
+                                            uebungsordner: root.appendingPathComponent("Uebungen"),
+                                            syncDateipfade: engine.synchronisierteDateipfade())
+        XCTAssertEqual(pakete.map(\.hauptdatei.url.standardizedFileURL.path), syncDateien.map(\.standardizedFileURL.path))
+        XCTAssertEqual(pakete.map(\.kalenderwoche), [44, 43, 42, 41])
+        XCTAssertEqual(pakete.map(\.blattAnzahl), [1, 1, 1, 1])
+        XCTAssertEqual(pakete.map { $0.beilagen.map(\.datei.name) },
+                       [[], ["Logik Blatt 3.pdf", "Scan vom Mittwoch.pdf"], [], ["Logik Blatt 2.pdf"]])
+    }
+
     func testJeWocheUndKategorieEntstehtEinPaket() throws {
         let root = try ordner()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -209,23 +234,20 @@ extension TimelineTests {
         XCTAssertTrue(pakete.first { $0.id == .woche(.folie, 202644) }?.hatAnnotierteFolien == true)
     }
 
-    func testAbgabestatusWirdDemBlattZugeordnetUndBehältUhrzeit() throws {
+    func testPdfFristWirdDemBlattZugeordnetUndBehaeltUhrzeit() throws {
         let root = try ordner().resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }
         try datei(root, "Uebungen/Woche 04/exercise4.pdf", 26)
         let pakete = TimelinePaket.gruppiere(TimelineScanner.scan(root: root),
                                             uebungsordner: root.appendingPathComponent("Uebungen"))
-        let aufgabe = IliasAssignmentEntry(
-            assId: 1, title: "Übungsblatt 4", week: 4, deadlineStr: "27.11.2026, 14:00 Uhr",
-            statusStr: "Abgegeben", isOpen: true, submittedFiles: [], submissionUrl: ""
-        )
+        let kalender = Calendar.current
+        let datum = try XCTUnwrap(kalender.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 14)))
+        let termin = DashboardTermin(fachName: "Testfach", datum: datum, ganztags: false,
+                                    titel: "Übungsblatt 4", hinweis: "", quelle: "Woche 04/exercise4.pdf")
         let blatt = try XCTUnwrap(pakete.first)
-        let abgabe = try XCTUnwrap(TimelineAbgabe.zuordnen(pakete: pakete, termine: [], abgaben: [aufgabe])[blatt.id])
-        let frist = try XCTUnwrap(abgabe.datum)
-        XCTAssertTrue(abgabe.abgegeben)
-        XCTAssertFalse(abgabe.ganztags)
-        XCTAssertEqual(Calendar.current.component(.day, from: frist), 27)
-        XCTAssertEqual(Calendar.current.component(.hour, from: frist), 14)
+        let frist = try XCTUnwrap(TimelineFrist.zuordnen(pakete: pakete, termine: [termin])[blatt.id])
+        XCTAssertFalse(frist.ganztags)
+        XCTAssertEqual(frist.datum, datum)
     }
 
     func testRegelordnerUndEigenstaendigerVersionsnameErscheinen() throws {

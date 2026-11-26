@@ -1071,37 +1071,8 @@ def test_fach_add_mit_pfad_trägt_direkt_ein(tmp_path):
     assert not (tmp_path / "Studium").exists()
 
 
-def test_fach_add_behaelt_die_leere_abgabe(tmp_path):
-    """Ein neues Fach hat keine Abgabe – und behält das auch.
-
-    Die Vervollständigung für Altbestand darf hier nicht nachhelfen: sie sollt
-    nur Fächer füllen, deren `abgaben`-Schlüssel vor der Umstellung noch
-    fehlte. Sonst stünde unmittelbar nach dem Anlegen ILIAS als Abgabe-Ort
-    da, ohne dass jemand es gewählt hätte – und die Regeln-Karte zeigte
-    „kein Abgabe-Ort", während der Abgabe-Reiter ILIAS zeigte.
-    """
-    cfg = {"download_dir": str(tmp_path / "downloads"), "fach": []}
-    orig = cfgmod.load_config
-    cfgmod.load_config = lambda: cfg
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            run.cmd_fach(argparse.Namespace(
-                fach_cmd="add", quelle="ilias", ohne_erkennung=False,
-                id=None, kurs="4711", name="Mathe II", link=None,
-                feld=[], pfad=None, keine_endungen=True))
-    finally:
-        cfgmod.load_config = orig
-
-    fach = cfg["fach"][0]
-    assert fach["abgaben"] == []
-
-    # Der Lauf, den jeder Fach-Befehl am Anfang auslöst, bleibt ohne Änderung.
-    assert run._abgabe_orte_vervollstaendigen(cfgmod, cfg) is False
-    assert fach["abgaben"] == []
-
-
 class QuellenBindungenTest(unittest.TestCase):
-    """Die Kommandos, mit denen die Oberfläche Quellen und Abgabe-Ort pflegt."""
+    """Die Kommandos, mit denen die Oberfläche Quellen verwaltet."""
 
     def setUp(self):
         self.orig = cfgmod.load_config
@@ -1118,7 +1089,7 @@ class QuellenBindungenTest(unittest.TestCase):
     def _args(self, **kwargs):
         basis = dict(ohne_erkennung=False, id=None, kurs=None, link=None,
                      feld=[], pfad=None, name=None, quelle="auto", json=False,
-                     bindung=None, keine=False, abgabe=False, standard=False,
+                     bindung=None, standard=False,
                      endungen=None, ausschluss_stichworte=None, kurs_id=None)
         basis.update(kwargs)
         return argparse.Namespace(fach_cmd="quelle-hinzu", **basis)
@@ -1126,11 +1097,6 @@ class QuellenBindungenTest(unittest.TestCase):
     def _fach(self, *quellen):
         """Legt das Fach an und hängt jede gewünschte Bindung daran."""
         fach, _ = cfgmod.add_fach(self.cfg, 4711, "Mathe", quelle=quellen[0]["quelle"])
-        # Altbestand spielen: so sah ein Fach vor den Abgabe-Möglichkeiten aus.
-        # `add_fach` schreibt heute einen leeren `abgaben`-Schlüssel (frisch
-        # angelegt = noch keine Abgabe gewählt) – und genau der Schlüssel
-        # hält die Vervollständigung an, weil sie nur Altbestand migriert.
-        fach.pop("abgaben", None)
         for i, q in enumerate(quellen):
             daten = {k: v for k, v in q.items() if k != "quelle"}
             # Die erste Bindung legt add_fach an – sie wird nur ergänzt.
@@ -1138,11 +1104,6 @@ class QuellenBindungenTest(unittest.TestCase):
                 cfgmod.set_quelle_bindung(fach, q["quelle"], daten)
             else:
                 cfgmod.add_quelle_bindung(fach, q["quelle"], daten)
-        # Der Abgabe-Ort wird beim Anlegen vervollständigt – sonst wäre in
-        # jedem Test schon der erste Fach-Befehl ein Schreibvorgang und
-        # "nichts gespeichert" prüfte nichts mehr.
-        if run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg):
-            cfgmod.save_config(self.cfg)
         self.gespeichert.clear()
         return fach
 
@@ -1166,102 +1127,13 @@ class QuellenBindungenTest(unittest.TestCase):
         self.assertTrue(self.gespeichert)
 
     def test_quelle_hinzu_aendert_den_ilias_kurs_statt_zu_verdoppeln(self):
-        """Der Abgabe-Kurs ist der Quellkurs – zwei ILIAS-Kurse an einem Fach
-        wären eine Frage ohne Antwort. Ein erneuter ILIAS-Aufruf schreibt
-        deshalb in die vorhandene Bindung."""
+        """Ein neuer ILIAS-Kurs aktualisiert die vorhandene Bindung."""
         self._fach({"quelle": "ilias", "kurs_id": 4711})
         ausgabe = self._fuehre(self._args(id=4711, quelle="ilias", kurs_id=4712))
         quellen = self.cfg["fach"][0]["quellen"]
         self.assertIn("aktualisiert", ausgabe)
         self.assertEqual([q["kurs_id"] for q in quellen], [4712])
         self.assertTrue(self.gespeichert)
-
-    def test_neuer_ilias_kurs_zieht_den_abgabe_ort_nach(self):
-        """Wechselt die Material-Quelle den Kurs, muss der Abgabe-Ort
-        mitziehen – sonst zeigt er auf einen Kurs, aus dem nichts mehr geladen
-        wird."""
-        self._fach({"quelle": "ilias", "kurs_id": 4711})
-        self._fuehre(self._args(id=4711, quelle="ilias", kurs_id=4712))
-        fach = self.cfg["fach"][0]
-        self.assertEqual(fach["quellen"][0]["kurs_id"], 4712)
-        self.assertEqual(fach["abgaben"][0]["kurs_id"], 4712)
-
-    def test_abgabe_ort_ohne_ilias_quelle_wird_abgelehnt(self):
-        """Ein ILIAS-Abgabe-Ort ohne ILIAS-Material-Quelle hätte keinen Kurs.
-        Abgelehnt wird, statt einen Kurs zu erfinden."""
-        self._fach({"quelle": "html", "link": "https://web.example/a"})
-        ausgabe = self._fuehre(argparse.Namespace(
-            fach_cmd="abgabe-hinzu", id=4711, name=None, plattform="ilias",
-            kurs_id=None, link=None))
-        self.assertIn("ILIAS-Material-Quelle", ausgabe)
-        self.assertEqual(self.cfg["fach"][0].get("abgaben"), None)
-
-    def test_abgabe_ort_zweimal_gewahlt_bleibt_einer(self):
-        """Der Knopf im Oberflaechen-Alt holte die gleiche Bindung zweimal
-        heraus. Dieselbe Moeglichkeit darf die Liste nicht vergroessern."""
-        self._fach({"quelle": "ilias", "kurs_id": 4711})
-        fach = self.cfg["fach"][0]
-        kennung = cfgmod.quelle_bindung_id(fach, fach["quellen"][0])
-        for _ in range(3):
-            self._fuehre(argparse.Namespace(
-                fach_cmd="abgabe-hinzu", id=4711, name=None, plattform="ilias",
-                kurs_id=None, link=None, quelle_binding=kennung, feld=[], aktiv=True))
-        self.assertEqual(len(self.cfg["fach"][0]["abgaben"]), 1)
-        self.assertEqual(self.cfg["fach"][0]["abgaben"][0]["quelle_bindung"], kennung)
-        self.assertTrue(self.cfg["fach"][0]["abgaben"][0]["aktiv"])
-
-    def test_abgabe_ort_nimmt_zusatzfelder_entgegen(self):
-        """Felder einer Plattform kommen als --feld typ=wert; sie werden
-        unveraendert abgelegt, ohne dass das CLI sie erfindet."""
-        self._fach({"quelle": "ilias", "kurs_id": 4711})
-        self._fuehre(argparse.Namespace(
-            fach_cmd="abgabe-hinzu", id=4711, name=None, plattform="ilias",
-            kurs_id=None, link=None, quelle_binding=None, feld=["pfad=/moodle/"],
-            aktiv=True))
-        self.assertEqual(self.cfg["fach"][0]["abgaben"][0]["felder"],
-                         {"pfad": "/moodle/"})
-
-    def test_verwaiste_und_doppelte_abgabe_orte_werden_aufgeraeumt(self):
-        """Altbestand: Abgabe-Ort ohne Herkunft auf einem Kurs, den das Fach
-        gar nicht laedt, und dreifach derselbe darauf. Nach der Umstellung
-        bleibt einer, und zwar auf dem Kurs der Material-Quelle."""
-        fach, _ = cfgmod.add_fach(self.cfg, 4711, "Mathe", quelle="ilias")
-        cfgmod.set_quelle_bindung(fach, "ilias", {"kurs_id": 4711})
-        fach["abgaben"] = [
-            {"id": "0", "abgabe": "ilias", "kurs_id": 123, "aktiv": True},
-            {"id": "1", "abgabe": "ilias", "kurs_id": 4711},
-            {"id": "2", "abgabe": "ilias", "kurs_id": 4711},
-            {"id": "3", "abgabe": "ilias", "kurs_id": 4711},
-        ]
-        kennung = cfgmod.quelle_bindung_id(fach, fach["quellen"][0])
-        self.assertTrue(run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg))
-        ziele = self.cfg["fach"][0]["abgaben"]
-        self.assertEqual(len(ziele), 1)
-        self.assertEqual(ziele[0]["kurs_id"], 4711)
-        self.assertEqual(ziele[0]["quelle_bindung"], kennung)
-        self.assertTrue(ziele[0]["aktiv"], "aktiv wandert auf den, der es traegt")
-        # Ein zweiter Durchlauf darf daran nichts mehr aendern.
-        self.assertFalse(run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg))
-
-    def test_echte_abgabe_orte_bei_zwei_ilias_quellen_bleiben_stehen(self):
-        """Altbestand mit zwei ILIAS-Quellen: verschiedene Kurse sind zwei
-        verschiedene Moeglichkeiten. Das Aufraeumen darf sie nicht
-        zusammenlegen – auch nicht rueckwirkend."""
-        fach, _ = cfgmod.add_fach(self.cfg, 4711, "Mathe", quelle="ilias")
-        # Der zweite Kurs steht nur in der Datei – neue Bindungen lässt die
-        # Regel nicht mehr zu, dieser Altbestand aber muss lesbar bleiben.
-        cfgmod.set_quelle_bindung(fach, "ilias", {"kurs_id": 4711})
-        fach["quellen"].append({"quelle": "ilias", "kennung": "1",
-                                "kurs_id": 4712})
-        fach["abgaben"] = [
-            {"id": "0", "abgabe": "ilias", "kurs_id": 4711, "aktiv": True},
-            {"id": "1", "abgabe": "ilias", "kurs_id": 4712},
-        ]
-        run._abgabe_orte_vervollstaendigen(cfgmod, self.cfg)
-        ziele = self.cfg["fach"][0]["abgaben"]
-        self.assertEqual([z["kurs_id"] for z in ziele], [4711, 4712])
-        self.assertEqual([z["quelle_bindung"] for z in ziele], ["0", "1"])
-        self.assertTrue(ziele[0]["aktiv"])
 
     def test_quelle_hinzu_nimmt_die_regeln_mit(self):
         self._fach({"quelle": "ilias", "kurs_id": 4711})
@@ -1370,81 +1242,6 @@ class QuellenBindungenTest(unittest.TestCase):
         self.assertEqual(sorted(kennungen), ["0", "2", "3"])
         self.assertEqual(len(set(kennungen)), 3)
 
-    # --- Abgabe-Ort wird vervollständigt ---
-
-    def test_fach_ohne_abgabe_markierung_bekommt_ilias_als_abgabe_ort(self):
-        """Ein Fach aus der Zeit vor den mehreren Quellen hatte implizit seine
-        einzige Quelle als Abgabe-Ort. Ohne das Nachziehen hätte es einen
-        Abgabe-Reiter ohne Funktion."""
-        self._fach({"quelle": "ilias", "kurs_id": 4711})
-        self._fuehre(argparse.Namespace(
-            fach_cmd="quellen", id=4711, name=None, json=False))
-        self.assertTrue(self.cfg["fach"][0]["quellen"][0].get("abgabe"))
-
-    def test_quelle_ohne_abgabe_plattform_bekommt_keine_markierung(self):
-        self._fach({"quelle": "web", "link": "https://web.example/a"})
-        self._fuehre(argparse.Namespace(
-            fach_cmd="quellen", id=4711, name=None, json=False))
-        self.assertNotIn("abgabe", self.cfg["fach"][0]["quellen"][0])
-
-    def test_ausdrueckliches_kein_abgabe_ort_bleibt_stehen(self):
-        """Wer im Reiter „Kein Abgabe-Ort" wählt, meint das – der nächste
-        Fach-Beflag darf es nicht wieder umdrehen."""
-        self._fach({"quelle": "ilias", "kurs_id": 4711})
-        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
-                                        bindung=None, keine=True))
-        self.gespeichert.clear()
-        self._fuehre(argparse.Namespace(
-            fach_cmd="quellen", id=4711, name=None, json=False))
-        self.assertNotIn("abgabe", self.cfg["fach"][0]["quellen"][0])
-        self.assertFalse(self.gespeichert)
-
-    def test_neue_abgabe_quelle_hebt_die_ablehnung_auf(self):
-        self._fach({"quelle": "web", "link": "https://web.example/a"})
-        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
-                                        bindung=None, keine=True))
-        self._fuehre(self._args(id=4711, quelle="ilias", kurs_id=4711, abgabe=True))
-        fach = self.cfg["fach"][0]
-        self.assertTrue(fach["quellen"][1].get("abgabe"))
-        self.assertNotIn("abgabe_aus", fach)
-
-    # --- Abgabe-Ort ---
-
-    def test_set_abgabe_markiert_genau_eine_bindung(self):
-        """Übergang für bereits gespeicherte Fächer mit zwei ILIAS-Quellen.
-
-        Solche Konfigurationen gibt es von früher; neue kann man nicht mehr
-        anlegen. Die Kennungen meinen hier Quellen-Bindungen, also wandert
-        `abgabe` auf genau eine davon.
-        """
-        self.cfg["fach"] = [{"id": 4711, "name": "Mathe", "quellen": [
-            {"quelle": "ilias", "id": "0", "kurs_id": 4711},
-            {"quelle": "ilias", "id": "1", "kurs_id": 4712},
-        ]}]
-        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
-                                        bindung="1", keine=False))
-        bindungen = self.cfg["fach"][0]["quellen"]
-        self.assertFalse(bindungen[0].get("abgabe"))
-        self.assertTrue(bindungen[1]["abgabe"])
-        self.assertEqual(cfgmod.abgabe_quelle(self.cfg["fach"][0]), "1")
-
-    def test_set_abgabe_ohne_abgabe_plugin_wird_abgelehnt(self):
-        """Nextcloud nimmt Dateien entgegen, kann aber nicht hochladen – das
-        Fach darf diesen Abgabe-Ort trotzdem nicht speichern."""
-        self._fach({"quelle": "ilias", "kurs_id": 4711},
-                   {"quelle": "web", "link": "https://cloud.org/s/tok"})
-        ausgabe = self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711,
-                                                  name=None, bindung="1", keine=False))
-        self.assertIn("kein Abgabe-Plugin", ausgabe)
-        self.assertFalse(self.gespeichert)
-
-    def test_set_abgabe_keine_raeumt_alle_markierungen(self):
-        self._fach({"quelle": "ilias", "kurs_id": 4711, "abgabe": True})
-        self._fuehre(argparse.Namespace(fach_cmd="set-abgabe", id=4711, name=None,
-                                        bindung=None, keine=True))
-        self.assertNotIn("abgabe", self.cfg["fach"][0]["quellen"][0])
-
-    # --- Datei-Regeln ---
 
     def test_standard_entfernt_die_regeln_wieder(self):
         fach = self._fach({"quelle": "ilias", "kurs_id": 4711})
@@ -1478,14 +1275,15 @@ class QuellenBindungenTest(unittest.TestCase):
     # --- Anzeige ---
 
     def test_quellen_json_traegt_die_kennung_und_die_regeln(self):
-        self._fach({"quelle": "ilias", "kurs_id": 4711, "abgabe": True},
+        self._fach({"quelle": "ilias", "kurs_id": 4711, "abgabe": True,
+                    "regeln": {"endungen": [".pdf"]}},
                    {"quelle": "web", "link": "https://web.example/a"})
         ausgabe = self._fuehre(argparse.Namespace(fach_cmd="quellen", id=4711,
                                                   name=None, json=True))
         daten = json.loads(ausgabe)
         self.assertEqual([b["kennung"] for b in daten["quellen"]], ["0", "1"])
-        self.assertTrue(daten["quellen"][0]["abgabe"])
-        self.assertFalse(daten["quellen"][1].get("abgabe"))
+        self.assertEqual(daten["quellen"][0]["regeln"]["endungen"], [".pdf"])
+        self.assertNotIn("abgabe", daten["quellen"][0])
 
 
 class IliasEndungenSichtTest(unittest.TestCase):
@@ -1917,42 +1715,6 @@ class BedingterGetTest(unittest.TestCase):
     def test_validatoren_fehlen_vollstaendig(self):
         self.assertEqual(run._validatoren(""), ("", ""))
         self.assertEqual(run._validatoren("application/pdf;1234;x"), ("", ""))
-
-
-class AbgabeScanTtlTest(unittest.TestCase):
-    """Die Einstellung „Abgabe-Cache automatisch erneuern" bis in den Sync."""
-
-    def test_ohne_wert_gelten_zwoelf_stunden(self):
-        self.assertEqual(run._abgabe_scan_ttl(None), 12 * 3600)
-
-    def test_null_bleibt_null_und_wird_nicht_aufgezogen(self):
-        self.assertEqual(run._abgabe_scan_ttl(0), 0.0)
-
-    def test_klassische_ttls_werden_uebernommen(self):
-        self.assertEqual(run._abgabe_scan_ttl(3600), 3600.0)
-        self.assertEqual(run._abgabe_scan_ttl(24 * 3600), 24 * 3600)
-
-    def test_negativer_wert_wird_auf_null_gesetzt(self):
-        self.assertEqual(run._abgabe_scan_ttl(-5), 0.0)
-
-    def test_kurs_scan_liest_den_gleichen_wert(self):
-        quelle = inspect.getsource(run.download_course_sorted)
-        self.assertIn("max_age_seconds=_abgabe_scan_ttl(abgabe_max_age)", quelle)
-
-    def test_sync_steckt_den_wert_in_die_optionen(self):
-        quelle = inspect.getsource(run.cmd_sync)
-        self.assertIn('"abgabe_max_age": _abgabe_scan_ttl(abgabe_max_age)', quelle)
-        self.assertIn("abgabe_max_age=abgabe_max_age", quelle)
-
-    def test_sync_kommando_hat_den_schalter(self):
-        quelle = inspect.getsource(run.main)
-        self.assertIn('"--abgabe-max-age"', quelle)
-
-    def test_ilias_plugin_gibt_den_wert_durch(self):
-        from iliascore.quellen import ilias as ilias_quelle
-        quelle = inspect.getsource(ilias_quelle.sync_alle)
-        self.assertIn("abgabe_max_age=abgabe_max_age", quelle)
-        self.assertIn('get("abgabe_max_age")', quelle)
 
 
 class NavigationCacheTest(unittest.TestCase):

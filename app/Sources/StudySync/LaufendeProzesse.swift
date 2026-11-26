@@ -2,7 +2,7 @@ import Foundation
 
 /// Buchhaltung über die gerade laufenden `run.py`-Kindprozesse.
 ///
-/// Jeder Sync, jede Kursliste und jede Abgabe startet einen eigenen Python-
+/// Jeder Sync und jeder Abruf der Kursliste startet einen eigenen Python-
 /// Prozess, der wiederum einen Playwright-Chromium aufmacht. `EngineClient`
 /// registriert die Prozesse hier, damit die App sie beim Beenden wirklich
 /// einsammeln kann. Ohne das bleiben Python und Chromium als Waisen zurück:

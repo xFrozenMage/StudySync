@@ -1,42 +1,5 @@
 import SwiftUI
 
-// Die beiden Anbindungen eines Faches: Material-Quellen (Download, 1:n) und
-// Abgabe-Ort (Upload, 1:1).
-//
-// Beide stehen als eigene Karte in „Regeln & Sync" und nicht als Chips im
-// Abgaben-Reiter. Der Grund ist nicht die Trennung der Begriffe – die stimmt –
-// sondern die Erwartung: eine Zeile von ankreuzbaren Chips liest sich wie ein
-// Filter, und ein „+ Hinzufügen" rechts oben über zwei Listen lässt offen, für
-// welche es gilt. Eine Karte hat einen Kopf, eine Aktion, eine Rolle.
-//
-// Der Abgabe-Ort ist ein Picker, weil ein Übungsblatt an genau einem Ort
-// abgegeben wird. Quellen sind eine Liste mit „+", weil ein Fach beliebig viele
-// haben kann.
-
-/// Eine Möglichkeit, wohin dieses Fach abgegeben werden kann.
-///
-/// Sie ist keine gespeicherte Bindung, sondern eine Ableitung: was das Fach
-/// könnte, wenn man es wählt. Deshalb gibt es zu ihr keinen „Hinzufügen"-
-/// Knopf – sie zu wählen *ist* das Anlegen, und zwar genau einmal.
-struct AbgabeMoeglichkeit: Identifiable, Equatable {
-    let plattform: String
-    /// Kennung der Quellen-Bindung, über die abgegeben wird – nil für
-    /// eigenständige Plattformen (SVN, Jupyter, Mail).
-    let quelleBindung: String?
-    let titel: String
-    let detail: String
-    let symbol: String
-    let farbe: String
-    /// Felder, die noch abgefragt werden müssen. Leer heißt: auswählen genügt.
-    let felder: [AbgabeFeld]
-    let kursId: Int?
-
-    /// Der Schlüssel, den das Backend zur Wiedererkennung benutzt.
-    var id: String { quelleBindung.map { "\(plattform):\($0)" } ?? plattform }
-
-    var brauchtEingabe: Bool { !felder.isEmpty }
-}
-
 // MARK: - Material-Quellen (1:n)
 
 /// Die Download-Quellen des Fachs: Liste mit Reihenfolge und je Quelle ihre
@@ -150,15 +113,6 @@ private struct MaterialQuellenZeile: View {
 
     private var quelle: QuellenEintrag? { model.quelle(fur: bindung.quelle) }
 
-    /// Zeigt, dass genau diese Zeile der Abgabe-Kurs ist. Der ILIAS-Abgabe-Ort
-    /// ist keine eigene Eingabe, sondern eine Folge dieser Bindung – ohne den
-    /// Hinweis wirkt die Datei-Regeln-Zeile zufällig und der Abgabe-Ort
-    /// unabhängig.
-    private var istAbgabeZiel: Bool {
-        guard bindung.quelle == "ilias", let kurs = bindung.kursId else { return false }
-        return fach.abgabeBindungen.contains { $0.abgabe == "ilias" && $0.kursId == kurs }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -178,16 +132,6 @@ private struct MaterialQuellenZeile: View {
                 }
 
                 Spacer(minLength: 6)
-
-                if istAbgabeZiel {
-                    Label("Abgabe-Ziel", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(D.statusRot)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(D.statusRot.opacity(0.14)))
-                        .help("In diesen Kurs wird abgegeben – er hängt fest an "
-                              + "diesem ILIAS-Kurs und wird nicht erneut gefragt")
-                }
 
                 if bindung.regeln.endungen != nil || bindung.regeln.ausschlussStichworte?.isEmpty == false {
                     Text("Regeln")
@@ -242,277 +186,6 @@ private struct MaterialQuellenZeile: View {
             return link
         }
         return quelle?.label ?? bindung.quelle
-    }
-}
-
-// MARK: - Abgabe-Ort (1:1)
-
-/// Wohin dieses Fach abgegeben wird – als Liste von Möglichkeiten.
-///
-/// Der vorherige Aufbau zeigte gespeicherte Bindungen und ein „+ Hinzufügen",
-/// und beides zusammen war der Fehler: Jeder Klick auf „Hinzufügen" legte eine
-/// neue Bindung an, also wuchsen beim zweiten Mal zwei ILIAS-Zeilen in der
-/// Schnellauswahl. Eine Bindung ist aber kein Eintrag, sondern eine *Möglichkeit*
-/// – und die wird ausgewählt, nicht angelegt.
-///
-/// Darum stehen hier keine Kennungen und keine Kurseingabe, sondern Sätze:
-/// „ILIAS-Kurs · Softwaretechnik — derselbe Kurs wie beim Laden". Wer eine
-/// Plattform ohne passende Quelle wählt, bekommt deren Felder; wer eine
-/// installiert, deren Plugin das Fach kennt, sieht sie von selbst.
-struct AbgabeOrtKarte: View {
-    @EnvironmentObject var model: AppModel
-    let fach: Fach
-    /// Welche Zeile gerade ihre Felder zeigt.
-    @State private var offeneFelder: String?
-    @State private var werte: [String: String] = [:]
-
-    private var moeglichkeiten: [AbgabeMoeglichkeit] {
-        model.abgabeMoeglichkeiten(fuer: fach)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            KartenKopf(systemImage: "tray.and.arrow.up.fill",
-                       titel: "Abgabe-Ort",
-                       Untertitel: "Wohin abgegeben wird – getrennt von den Quellen oben.")
-
-            VStack(spacing: 0) {
-                ForEach(moeglichkeiten) { moeglichkeit in
-                    zeile(moeglichkeit)
-                    if moeglichkeit.id != moeglichkeiten.last?.id {
-                        Divider().opacity(0.25).padding(.leading, 10)
-                    }
-                }
-
-                Divider().opacity(0.25).padding(.leading, 10)
-
-                keineZeile
-            }
-            .liquidGlassGruppe()
-        }
-        .liquidGlassCard(padding: D.kartenInnenrand)
-    }
-
-    private var aktiveKennung: String? {
-        fach.abgabeBindung?.moeglichkeit
-    }
-
-    /// Eine Möglichkeit. Ohne Eingabefelder ist ein Klick genug – das ist der
-    /// Normalfall und soll sich auch so anfühlen.
-    @ViewBuilder
-    private func zeile(_ moeglichkeit: AbgabeMoeglichkeit) -> some View {
-        let gewaehlt = aktiveKennung == moeglichkeit.id
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                waehle(moeglichkeit)
-            } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: gewaehlt
-                          ? "largecircle.fill.circle" : "circle")
-                        .font(.system(size: 13))
-                        .foregroundStyle(gewaehlt
-                                         ? Quellen.farbe(moeglichkeit.farbe)
-                                         : Color.secondary.opacity(0.5))
-                        .frame(width: 18)
-                        .padding(.top, 1)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Image(systemName: moeglichkeit.symbol)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Quellen.farbe(moeglichkeit.farbe))
-                            Text(moeglichkeit.titel)
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .lineLimit(1)
-                            if gewaehlt {
-                                Text("aktiv")
-                                    .font(.system(size: 9, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(Quellen.farbe(moeglichkeit.farbe))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Capsule()
-                                        .fill(Quellen.farbe(moeglichkeit.farbe).opacity(0.15)))
-                            }
-                        }
-                        Text(moeglichkeit.detail)
-                            .font(.system(size: 10, design: .rounded))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .multilineTextAlignment(.leading)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(gewaehlt
-                  ? "Dieser Abgabe-Ort ist gewählt"
-                  : "In diesem Abgabe-ort abgeben")
-
-            if offeneFelder == moeglichkeit.id && moeglichkeit.brauchtEingabe {
-                Divider().opacity(0.25).padding(.leading, 12)
-                felderBereich(moeglichkeit)
-            }
-        }
-    }
-
-    /// „Kein Abgabe-Ort" ist eine Zeile wie jede andere und keine Fußnote.
-    private var keineZeile: some View {
-        let gewaehlt = fach.abgabeBindung == nil
-        return Button {
-            guard !gewaehlt else { return }
-            model.setzeAbgabeort(fach: fach, bindung: nil)
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: gewaehlt
-                      ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(gewaehlt ? Color.secondary
-                                     : Color.secondary.opacity(0.5))
-                    .frame(width: 18)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Kein Abgabe-Ort")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    Text("In diesem Fach wird nicht abgegeben.")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func felderBereich(_ moeglichkeit: AbgabeMoeglichkeit) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            ForEach(moeglichkeit.felder) { feld in
-                QuellenFeld(titel: feld.titel,
-                            platzhalter: feld.platzhalter ?? feld.typ,
-                            text: bindung(feld.typ))
-            }
-
-            HStack {
-                Spacer()
-                Button("Speichern") {
-                    model.waehleAbgabeMoeglichkeit(
-                        fach: fach, moeglichkeit: moeglichkeit,
-                        felder: werte)
-                    offeneFelder = nil
-                }
-                .controlSize(.small)
-                .buttonStyle(.borderedProminent)
-                .disabled(werte.isEmpty || unvollstaendig(moeglichkeit))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
-        .padding(.top, 2)
-    }
-
-    private func bindung(_ typ: String) -> Binding<String> {
-        Binding(
-            get: { werte[typ] ?? "" },
-            set: { werte[typ] = $0 })
-    }
-
-    private func unvollstaendig(_ moeglichkeit: AbgabeMoeglichkeit) -> Bool {
-        moeglichkeit.felder.contains { (werte[$0.typ] ?? "").trimmingCharacters(
-            in: .whitespacesAndNewlines).isEmpty }
-    }
-
-    private func waehle(_ moeglichkeit: AbgabeMoeglichkeit) {
-        if aktiveKennung == moeglichkeit.id {
-            // Schon gewählt: nichts tun. Ein zweiter Klick darf keine zweite
-            // Zeile erzeugen – das war der Fehler, den es hier zu vermeiden gilt.
-            offeneFelder = nil
-            return
-        }
-        if moeglichkeit.brauchtEingabe {
-            // Bug 90: Beim Umschalten auf eine andere Zeile dürfen die
-            // Feldwerte der vorherigen Zeile nicht stehen bleiben – sonst
-            // speichert man versehentlich einen fremden Link/Ort mit.
-            werte = [:]
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                offeneFelder = moeglichkeit.id
-            }
-            return
-        }
-        model.waehleAbgabeMoeglichkeit(fach: fach, moeglichkeit: moeglichkeit,
-                                       felder: [:])
-        offeneFelder = nil
-    }
-}
-
-// MARK: - Kurzstatus
-
-/// Die eine Zeile für die Übersicht und den Abgaben-Reiter: „lädt von X, gibt
-/// nach Y ab". Keine Bedienelemente außer einem Knopf, der in die Karten
-/// springt – auf der Übersicht soll das Ergebnis stehen, nicht die Einrichtung.
-struct FachAnbindungsStatus: View {
-    @EnvironmentObject var model: AppModel
-    let fach: Fach
-    var onKonfigurieren: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
-            ForEach(fach.bindungen.prefix(2)) { bindung in
-                plaket(
-                    systemImage: model.quelle(fur: bindung.quelle)?.symbol ?? "arrow.down.circle",
-                    text: model.quelle(fur: bindung.quelle)?.label ?? bindung.quelle,
-                    tint: Quellen.farbe(model.quelle(fur: bindung.quelle)?.farbe ?? "gray"))
-            }
-
-            Image(systemName: "arrow.right")
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
-
-            if let bindung = fach.abgabeBindung {
-                plaket(
-                    systemImage: model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.symbol
-                        ?? "tray.and.arrow.up",
-                    text: model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.label
-                        ?? bindung.abgabe,
-                    tint: Quellen.farbe(model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.farbe
-                        ?? "orange"))
-            } else {
-                Text("kein Abgabe-Ort")
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 4)
-
-            if let onKonfigurieren {
-                Button("Ändern", action: onKonfigurieren)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(D.akzent)
-                    .help("Quellen und Abgabe-Ort in „Regeln & Sync“ einrichten")
-            }
-        }
-    }
-
-    private func plaket(systemImage: String, text: String, tint: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: systemImage).font(.system(size: 10, weight: .semibold))
-            Text(text).font(.system(size: 11, design: .rounded))
-        }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(tint.opacity(0.12)))
     }
 }
 
@@ -973,9 +646,7 @@ private struct EndungsChip: View {
 /// `TextField("Kurs-ID")` ohne Trefferliste, im großen Dialog die
 /// Volltextsuche über die Kurse.
 ///
-/// Zwei Dinge fehlen hier absichtlich: der Name (der steht am Fach) und der
-/// Speicherort (der gilt für das ganze Fach). Die Abgabe ist auch weg –
-/// ein Abgabe-Ort gehört in den Abgabe-Tab, nicht unter die Quellen.
+/// Name und Speicherort gelten für das gesamte Fach.
 struct QuelleHinzufuegenSheet: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
@@ -1091,14 +762,9 @@ struct QuelleHinzufuegenSheet: View {
                     .symbolRenderingMode(.hierarchical)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(D.akzent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Weitere Quelle an „\(fach.name)“")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                        .foregroundStyle(D.text)
-                    Text("Lädt zusätzlich. Die Abgabe bleibt im Abgabe-Tab.")
-                        .font(.system(size: 11, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
+                Text("Weitere Quelle an „\(fach.name)“")
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .foregroundStyle(D.text)
                 Spacer()
             }
 
@@ -1180,8 +846,7 @@ struct QuelleHinzufuegenSheet: View {
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     model.haengeQuelleAn(fach: fach, quelle: quelle,
                                          kursId: gewaehlterKurs,
-                                         link: link.isEmpty ? nil : link,
-                                         abgabe: false)
+                                         link: link.isEmpty ? nil : link)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1245,13 +910,3 @@ struct QuelleHinzufuegenSheet: View {
         }
     }
 }
-
-/// Richtet einen Abgabe-Ort ein, ohne eine Download-Quelle zu verändern.
-///
-/// Das ist der Weg für „von Daphne laden, in ILIAS abgeben“: Die Kurs-ID
-/// gehört zum Abgabe-Ziel und nicht zu einer Download-Quelle, die der Nutzer
-/// vielleicht gar nicht braucht.
-///
-/// Die Felder kommen aus demselben Grund wie beim Hinzufügen eines Faches aus
-/// dem Quellen-Plugin: der Abgabe-Ort nennt seine Quelle, und die Registry
-/// sagt, ob dafür eine Kursliste oder ein Link nötig ist. Für ILIAS ist das

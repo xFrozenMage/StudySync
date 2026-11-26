@@ -1,6 +1,6 @@
 """ILIAS-Plugin.
 
-Die eigentliche ILIAS-Logik (Kursliste, Downloads, Abgabe-Upload) liegt in
+Die eigentliche ILIAS-Logik (Kursliste und Downloads) liegt in
 run.py, weil sie seit Projektbeginn dort gewachsen ist. Dieses Modul ist die
 dünne Plugin-Hülle: Registry-Metadaten, Kursliste als ``list_eintraege`` und
 ``sync_alle`` für den generischen Sync-Loop in run.py.
@@ -21,7 +21,7 @@ QUELLE = {
     # Ohne Anmeldung ist ILIAS komplett dicht: kein Kurs, keine Datei.
     "oeffentlicher_zugriff": False,
     "felder": [{"typ": "name"}, {"typ": "kursliste"}],
-    "faehigkeiten": ["download", "abgabe", "kursliste"],
+    "faehigkeiten": ["download", "kursliste"],
 }
 
 ILIAS_HOST = "ilias.uni-freiburg.de"
@@ -153,9 +153,6 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
     """
     r = _run()
     creds = (opts or {}).get("creds") or ("", "")
-    # Abgabe-Scan-TTL aus der Einstellung der App (Sekunden, 0 = bei jedem
-    # Sync); None = 12 h, wie früher hart verdrahtet.
-    abgabe_max_age = (opts or {}).get("abgabe_max_age")
     no_browser = bool((opts or {}).get("no_browser"))
     auto_login = bool(creds[0] and creds[1])
 
@@ -183,8 +180,7 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
                     gescheitert = True
                     continue
                 try:
-                    r.download_course_sorted(page, kurs, fach, cfg,
-                                             abgabe_max_age=abgabe_max_age)
+                    r.download_course_sorted(page, kurs, fach, cfg)
                 except r.SessionAbgelaufenFehler as e:
                     # Alle restlichen Fächer nutzen dieselbe Session – also
                     # abbrechen statt stillschweigend "unverändert" zu melden.

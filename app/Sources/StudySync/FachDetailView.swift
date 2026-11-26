@@ -12,7 +12,7 @@ final class FachEditiertState: ObservableObject {
     @Published var folieWoerter: [String] = []
     @Published var uebungWoerter: [String] = []
     @Published var ausschlussWoerter: [String] = []
-    @Published var abgabeWoerter: [String] = []
+    @Published var fristWoerter: [String] = []
     @Published var plan: [String: [String]] = [:]
     /// Selbst benannte Zielordner. Reihenfolge = Priorität, siehe Fach.EigeneRegel.
     @Published var eigene: [Fach.EigeneRegel] = []
@@ -344,7 +344,6 @@ private struct EigenordnerZeile: View {
 enum FachTab: String, CaseIterable, Identifiable {
     case uebersicht = "Übersicht"
     case dateien = "Dateien"
-    case abgaben = "Abgaben"
     case altklausuren = "Altklausuren"
     case regeln = "Regeln & Sync"
 
@@ -358,7 +357,6 @@ enum FachTab: String, CaseIterable, Identifiable {
         switch self {
         case .uebersicht: return "Übersicht"
         case .dateien: return "Dateien"
-        case .abgaben: return "Abgaben"
         case .altklausuren: return "Klausuren"
         case .regeln: return "Regeln"
         }
@@ -368,7 +366,6 @@ enum FachTab: String, CaseIterable, Identifiable {
         switch self {
         case .uebersicht: return "square.grid.2x2"
         case .dateien: return "folder"
-        case .abgaben: return "tray.and.arrow.up"
         case .altklausuren: return "graduationcap"
         case .regeln: return "slider.horizontal.3"
         }
@@ -412,7 +409,6 @@ struct FachDetailView: View {
     /// frische Ergebnis überschreibt.
     @State private var timelineTask: Task<Void, Never>?
     @State private var timelineSichtbar = AppEinstellungen.timelineAnzeigen
-    @State private var cacheUpdateTrigger = UUID()
     // Doppelklick auf die Überschrift benennt das Fach um.
     @State private var nameWirdBearbeitet = false
     @State private var neuerName: String = ""
@@ -425,32 +421,11 @@ struct FachDetailView: View {
 
     // MARK: Berechnete Werte
 
-    private var verfuegbareTabs: [FachTab] {
-        // Welche Tabs es gibt, entscheidet die Quelle selbst (Fähigkeiten aus
-        // dem Plugin) – nicht eine Liste fester Kennungen hier im Code.
-        var tabs: [FachTab] = [.uebersicht, .dateien]
-        if model.kannAbgabe(fuer: fach) { tabs.append(.abgaben) }
-        tabs += [.altklausuren, .regeln]
-        return tabs
-    }
-
     private var dateienAnzahl: Int {
         timelineWochen.reduce(0) { sum, woche in
             sum + woche.uebungen.count + woche.folien.count + woche.sonstiges.count
         }
     }
-
-    private var offeneAbgaben: [IliasAssignmentEntry] {
-        _ = cacheUpdateTrigger
-        // Nur mit eingerichtetem Ort: ohne ihn gibt es nichts abzugeben, und
-        // der Cache liefert für eine ILIAS-Kurs-ID, die gar nicht diesem Fach
-        // gehört, Fremdes.
-        guard model.hatAbgabeZiel(fuer: fach),
-              let daten = model.gecachteIliasAbgaben(fuer: fach) else { return [] }
-        return daten.assignments.filter { $0.isOpen && !$0.isAbgegeben }
-    }
-
-    
 
     private var zielText: String {
         model.fachOrdner(fuer: fach).path
@@ -616,8 +591,6 @@ struct FachDetailView: View {
                     uebersichtTab
                 case .dateien:
                     dateienTab
-                case .abgaben:
-                    abgabenTab
                 case .altklausuren:
                     altklausurenTab
                 case .regeln:
@@ -646,7 +619,7 @@ struct FachDetailView: View {
         .onChange(of: edit.folieWoerter) { _, _ in markiereDirty() }
         .onChange(of: edit.uebungWoerter) { _, _ in markiereDirty() }
         .onChange(of: edit.ausschlussWoerter) { _, _ in markiereDirty() }
-        .onChange(of: edit.abgabeWoerter) { _, _ in markiereDirty() }
+        .onChange(of: edit.fristWoerter) { _, _ in markiereDirty() }
         .onChange(of: edit.eigene) { _, _ in markiereDirty() }
         .onChange(of: edit.plan) { _, _ in markiereDirty() }
         .onChange(of: model.syncRunning) { _, laeuft in
@@ -689,9 +662,6 @@ struct FachDetailView: View {
             if timelineSichtbar {
                 ladeTimeline()
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .abgabenCacheAktualisiert)) { _ in
-            cacheUpdateTrigger = UUID()
         }
     }
 
@@ -824,8 +794,7 @@ struct FachDetailView: View {
     }
 
     /// Sammelmenü für alle sekundären Fach-Aktionen. Der Sync-Button bleibt als
-    /// einzige hervorgehobene Aktion im Kopf, der Rest ist hier gebündelt –
-    /// gleiches Rezept wie die Gruppenauswahl in IliasAbgabePanel.
+    /// einzige hervorgehobene Aktion im Kopf.
     private var aktionsMenue: some View {
         Menu {
             Button {
@@ -833,7 +802,7 @@ struct FachDetailView: View {
                     ausgewaehlterTab = .regeln
                 }
             } label: {
-                Label("Quellen & Abgabe-Ort einrichten …", systemImage: "square.stack.3d.up")
+                Label("Quellen einrichten …", systemImage: "square.stack.3d.up")
             }
 
             Divider()
@@ -942,7 +911,7 @@ struct FachDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .bottom, spacing: D.tabAbstand) {
-                    ForEach(verfuegbareTabs, id: \.self) { tab in
+                    ForEach(FachTab.allCases) { tab in
                         tabKnopf(tab)
                     }
                 }
@@ -958,44 +927,27 @@ struct FachDetailView: View {
 
     private func tabKnopf(_ tab: FachTab) -> some View {
         let aktiv = ausgewaehlterTab == tab
-        // Einmal pro Knopf, nicht zweimal: `offeneAbgaben` liest die
-        // Abgaben-Cache-Datei von der Platte und dekodiert sie vollständig,
-        // und das für jeden Tab bei jedem Rendern der Ansicht. Als `let`
-        // einmal berechnet, kostet es statt vier Datei-Reads pro Render nur
-        // noch zwei.
-        let anzahlOffen = tab == .abgaben ? offeneAbgaben.count : 0
         return Button {
             withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
                 ausgewaehlterTab = tab
             }
         } label: {
             VStack(spacing: 0) {
-                HStack(spacing: 5) {
-                    Text(tab.kurztitel)
-                        .font(.system(size: 14, weight: aktiv ? .semibold : .regular, design: .rounded))
-                        // Nur die Linie ist blau. Färbt man auch den Text, konkurriert
-                        // er mit dem Underline und der aktive Tab wirkt doppelt.
-                        .foregroundStyle(aktiv ? D.text : D.text2)
-                    if anzahlOffen > 0 {
-                        // Als Zahl im Akzent, nicht als Pille – eine Pille wäre
-                        // eine zweite Farbfläche im Kopf.
-                        Text("\(anzahlOffen)")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(D.akzent)
+                Text(tab.kurztitel)
+                    .font(.system(size: 14, weight: aktiv ? .semibold : .regular, design: .rounded))
+                    .foregroundStyle(aktiv ? D.text : D.text2)
+                    .fixedSize()
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 10)
+                    .overlay(alignment: .bottom) {
+                        // Exakt so breit wie das Wort (Overlay der Beschriftung) und
+                        // 1px in die graue Linie hinein, damit sie sie überlappt statt
+                        // darüber zu stehen.
+                        Rectangle()
+                            .fill(aktiv ? D.akzent : .clear)
+                            .frame(height: 2)
+                            .offset(y: 1)
                     }
-                }
-                .fixedSize()
-                .padding(.horizontal, 2)
-                .padding(.bottom, 10)
-                .overlay(alignment: .bottom) {
-                    // Exakt so breit wie das Wort (Overlay der Beschriftung) und
-                    // 1px in die graue Linie hinein, damit sie sie überlappt statt
-                    // darüber zu stehen.
-                    Rectangle()
-                        .fill(aktiv ? D.akzent : .clear)
-                        .frame(height: 2)
-                        .offset(y: 1)
-                }
             }
             .contentShape(Rectangle())
         }
@@ -1076,30 +1028,6 @@ struct FachDetailView: View {
                 statusZeile("Lädt von") {
                     Text(quellenText)
                         .dZeilenWert()
-                }
-
-                statusZeile("Gibt ab bei") {
-                    if let abgabeName {
-                        Text(abgabeName)
-                            .dZeilenWert()
-                    } else {
-                        // „Nicht festgelegt" ist der Zustand, „Auswählen" der
-                        // Weg dorthin – beides in einer Zeile.
-                        HStack(spacing: 4) {
-                            Text("Nicht festgelegt")
-                                .dZeilenWert()
-                            Button {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                    ausgewaehlterTab = .regeln
-                                }
-                            } label: {
-                                Text("· Auswählen")
-                                    .dLink()
-                            }
-                            .buttonStyle(.plain)
-                            .help("Abgabe-Ort in „Regeln & Sync“ festlegen")
-                        }
-                    }
                 }
 
                 statusZeile("Speicherort") {
@@ -1189,11 +1117,6 @@ struct FachDetailView: View {
         return namen.isEmpty ? "Nicht festgelegt" : namen.joined(separator: " · ")
     }
 
-    private var abgabeName: String? {
-        guard let bindung = fach.abgabeBindung else { return nil }
-        return model.abgabeorte.first { $0.abgabe == bindung.abgabe }?.label ?? bindung.abgabe
-    }
-
     /// Pfad mit `~` statt des Benutzerordners – der Name ist an keiner Stelle
     /// Information, ärgert aber, sobald er länger wird als der Rest.
     private var pfadAnzeige: String {
@@ -1272,8 +1195,6 @@ struct FachDetailView: View {
                     laedt: timelinePakete == nil,
                     sucheText: sucheText,
                     termine: model.dashboardTermine.filter { $0.fachName == fach.name },
-                    abgaben: model.hatAbgabeZiel(fuer: fach)
-                        ? model.gecachteIliasAbgaben(fuer: fach)?.assignments ?? [] : [],
                     folienNachKapitel: $timelineFolienNachKapitel
                 )
                     .padding(.horizontal, D.inhaltRand)
@@ -1295,20 +1216,8 @@ struct FachDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Tab 3: Abgaben (ILIAS)
 
-    private var abgabenTab: some View {
-        ScrollView {
-            IliasAbgabePanel(fach: fach) {
-                ausgewaehlterTab = .regeln
-            }
-                .padding(.horizontal, D.inhaltRand)
-                .padding(.top, D.inhaltRand)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    // MARK: - Tab 4: Altklausuren (KlaDaBa)
+    // MARK: - Tab 3: Altklausuren (KlaDaBa)
 
     private var altklausurenTab: some View {
         ScrollView {
@@ -1319,20 +1228,12 @@ struct FachDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Tab 5: Regeln & Einstellungen (macOS Grouped Form)
+    // MARK: - Tab 4: Regeln & Einstellungen (macOS Grouped Form)
 
     private var regelnTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // 0. Material-Quellen (1:n) und Abgabe-Ort (1:1) – zwei
-                // getrennte Bausteine in zwei getrennten Karten, oben, weil
-                // alle Regeln darunter nur auf Material einwirken, das
-                // überhaupt erst heruntergeladen wird. Die Trennung ist nicht
-                // kosmetisch: die Materialien einer Vorlesung liegen oft auf
-                // ILIAS, abgegeben wird über SVN, Daphne, Jupyter oder per
-                // Mail an das Tutorat.
                 MaterialQuellenKarte(fach: fach)
-                AbgabeOrtKarte(fach: fach)
 
                 // 1. Sortier- und Erkennungsregeln (früher zwei separate Karten)
                 VStack(alignment: .leading, spacing: 12) {
@@ -1373,9 +1274,9 @@ struct FachDetailView: View {
 
                         RegelChipsZeile(
                             icon: "calendar.badge.clock",
-                            titel: "Abgabe- & Fristenerkennung",
-                            hinweis: "Worte, nach denen das Abgabedatum im PDF steht (z. B. „Abgabe“ oder „Deadline“). Wird vor Regex und KI bevorzugt.",
-                            woerter: $edit.abgabeWoerter
+                            titel: "Fristenerkennung",
+                            hinweis: "Stichworte, nach denen eine Frist im PDF steht, etwa „Frist“ oder „Deadline“. Werden vor der allgemeinen Suche und der KI verwendet.",
+                            woerter: $edit.fristWoerter
                         )
                     }
                     .liquidGlassGruppe()
@@ -1624,7 +1525,7 @@ struct FachDetailView: View {
         edit.folieWoerter = neuerFach.regeln.folie
         edit.uebungWoerter = neuerFach.regeln.uebung
         edit.ausschlussWoerter = neuerFach.regeln.ausschluss
-        edit.abgabeWoerter = neuerFach.extraktion?.suchbegriffe ?? []
+        edit.fristWoerter = neuerFach.extraktion?.suchbegriffe ?? []
         edit.eigene = neuerFach.regeln.eigene
         edit.plan = neuerFach.plan
         // Bug 91: Die Schutzflagge muss stehen bleiben, bis SwiftUI die
@@ -1643,7 +1544,7 @@ struct FachDetailView: View {
             "--folie", edit.folieWoerter.joined(separator: ", "),
             "--uebung", edit.uebungWoerter.joined(separator: ", "),
             "--ausschluss", edit.ausschlussWoerter.joined(separator: ", "),
-            "--woerter", edit.abgabeWoerter.joined(separator: ", "),
+            "--woerter", edit.fristWoerter.joined(separator: ", "),
         ]
         // Eigene Ordner als JSON
         do {
@@ -1720,7 +1621,9 @@ struct FachDetailView: View {
             let wochen = TimelineScanner.scan(fach: fach, engine: engine)
             let ordner = TimelineScanner.fachOrdner(fach: fach, engine: engine)
                 .appendingPathComponent(fach.ziel["uebung"] ?? "Uebungen")
-            let pakete = TimelinePaket.gruppiere(wochen, uebungsordner: ordner, folienNachKapitel: folienNachKapitel)
+            let pakete = TimelinePaket.gruppiere(wochen, uebungsordner: ordner,
+                                                 syncDateipfade: engine.synchronisierteDateipfade(),
+                                                 folienNachKapitel: folienNachKapitel)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard !Task.isCancelled else { return }

@@ -9,7 +9,6 @@ from pathlib import Path
 
 import run
 from iliascore import gueltigkeit, hostlimiter, versions
-from iliascore.ilias_abgabe import _goto
 from iliascore.quellen import daphne
 
 
@@ -71,23 +70,6 @@ def test_head_429_verhindert_den_get(tmp_path, monkeypatch):
                      "Blatt.pdf", tmp_path / "Blatt.pdf")
 
     assert gets == 0
-
-
-def test_abgabe_navigation_nutzt_den_limiter(monkeypatch):
-    gewartet: list[str] = []
-    monkeypatch.setattr(hostlimiter, "wartez", lambda ziel: gewartet.append(ziel) or 0.0)
-
-    class Seite:
-        def __init__(self):
-            self.urls: list[str] = []
-
-        def goto(self, url, **kwargs):
-            self.urls.append(url)
-
-    seite = Seite()
-    _goto(seite, "https://ilias.uni-freiburg.de/ilias.php?ref_id=1", 30000)
-    assert seite.urls == ["https://ilias.uni-freiburg.de/ilias.php?ref_id=1"]
-    assert gewartet == ["https://ilias.uni-freiburg.de/ilias.php?ref_id=1"]
 
 
 def test_daphne_nutzt_304_und_schreibt_nichts(tmp_path, monkeypatch):

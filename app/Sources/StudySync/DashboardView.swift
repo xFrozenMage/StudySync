@@ -166,7 +166,7 @@ struct DashboardView: View {
             // das muss klar sein, sonst denkt der Nutzer, es läuft ja teilweise.
             return "Ohne Anmeldung laden aus \(ohneOeffentlichenZugriff.map(\.label).joined(separator: " und ")) gar keine Dateien. Passwörter landen ausschließlich im Apple Schlüsselbund."
         }
-        return "StudySync lädt aus \(fehlend.map(\.label).joined(separator: " und ")) weiterhin öffentliche Dateien. Für geschützte Altklausuren und Abgaben wird die Anmeldung gebraucht. Passwörter landen ausschließlich im Apple Schlüsselbund."
+        return "StudySync lädt aus \(fehlend.map(\.label).joined(separator: " und ")) weiterhin öffentliche Dateien. Für geschützte Kursmaterialien und Altklausuren wird die Anmeldung gebraucht. Passwörter landen ausschließlich im Apple Schlüsselbund."
     }
 
     private var header: some View {
@@ -238,10 +238,10 @@ struct DashboardView: View {
     }
 
     private var abgabenKarte: some View {
-        DashboardKarte(icon: "calendar.badge.exclamationmark", titel: "Nächste Abgabefristen") {
+        DashboardKarte(icon: "calendar.badge.exclamationmark", titel: "Nächste Fristen") {
             let termine = kommendeTermine
             if termine.isEmpty {
-                Text("Keine anstehenden Abgabefristen.")
+                Text("Keine anstehenden Fristen.")
                     .font(.system(size: 13, design: .rounded))
                     .foregroundStyle(Color.secondary)
             } else {

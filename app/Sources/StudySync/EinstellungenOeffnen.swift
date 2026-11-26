@@ -15,7 +15,6 @@ enum EinstellungenOeffnen {
     enum Reiter: Int, CaseIterable {
         case allgemein = 1
         case oberflaeche = 2
-        case abgabe = 3
         case benachrichtigungen = 4
         case anmeldungen = 5
         case wartung = 6
@@ -28,7 +27,6 @@ enum EinstellungenOeffnen {
             switch self {
             case .allgemein: return "Allgemein"
             case .oberflaeche: return "Oberfläche"
-            case .abgabe: return "Abgabe"
             case .benachrichtigungen: return "Benachrichtigungen"
             case .anmeldungen: return "Anmeldungen"
             case .wartung: return "Wartung"

@@ -22,7 +22,6 @@ struct TimelinePanel: View {
     var laedt = false
     var sucheText = ""
     var termine: [DashboardTermin] = []
-    var abgaben: [IliasAssignmentEntry] = []
     var folienNachKapitel: Binding<Bool>?
 
     @StateObject private var aktionen = TimelineDateiAktionen()
@@ -59,7 +58,7 @@ struct TimelinePanel: View {
                 let rand: CGFloat = 7
                 let abstand: CGFloat = 16
                 let spaltenbreite = min(280, max(206, (geometrie.size.width - 2 * (rand + abstand)) / 3))
-                let fristen = TimelineAbgabe.zuordnen(pakete: pakete, termine: termine, abgaben: abgaben)
+                let fristen = TimelineFrist.zuordnen(pakete: pakete, termine: termine)
                 let treffer = treffer
                 let zeigtFolienwahl = filter.zeigt(.folie) && pakete.contains(where: \.hatAnnotierteFolien)
                 ScrollView(.horizontal) {
@@ -70,7 +69,7 @@ struct TimelinePanel: View {
                                 TimelineSpalte(
                                     kategorie: kategorie,
                                     pakete: sichtbarePakete(kategorie, auswahl: auswahl),
-                                    abgaben: fristen,
+                                    fristen: fristen,
                                     jetzt: kontext.date,
                                     treffer: treffer,
                                     leerText: leerText(kategorie, auswahl: auswahl),
@@ -154,7 +153,7 @@ struct TimelinePanel: View {
 private struct TimelineSpalte: View {
     let kategorie: TimelineKategorie
     let pakete: [TimelinePaket]
-    let abgaben: [TimelinePaket.ID: TimelineAbgabe]
+    let fristen: [TimelinePaket.ID: TimelineFrist]
     let jetzt: Date
     let treffer: Set<URL>?
     let leerText: String
@@ -211,7 +210,7 @@ private struct TimelineSpalte: View {
                     } else {
                         ForEach(pakete) { paket in
                             TimelinePaketKarte(
-                                paket: paket, abgabe: abgaben[paket.id], jetzt: jetzt,
+                                paket: paket, frist: fristen[paket.id], jetzt: jetzt,
                                 treffer: treffer, folienNachKapitel: folienNachKapitel
                             )
                         }
@@ -266,7 +265,7 @@ private struct TimelinePaketKarte: View {
     static let grundhoehe: CGFloat = 292
 
     let paket: TimelinePaket
-    let abgabe: TimelineAbgabe?
+    let frist: TimelineFrist?
     let jetzt: Date
     let treffer: Set<URL>?
     let folienNachKapitel: Binding<Bool>?
@@ -318,7 +317,7 @@ private struct TimelinePaketKarte: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(paket.hauptdatei.name)
-                    TimelineMetadaten(paket: paket, abgabe: abgabe, jetzt: jetzt)
+                    TimelineMetadaten(paket: paket, frist: frist, jetzt: jetzt)
                         .frame(height: 14)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -609,7 +608,7 @@ private struct TimelineBadge: View {
 
 private struct TimelineMetadaten: View {
     let paket: TimelinePaket
-    let abgabe: TimelineAbgabe?
+    let frist: TimelineFrist?
     let jetzt: Date
 
     private static let datumFormat: DateFormatter = {
@@ -619,39 +618,29 @@ private struct TimelineMetadaten: View {
         return format
     }()
 
-    private var status: (text: String, farbe: Color, haken: Bool)? {
-        guard let abgabe else {
+    private var status: (text: String, farbe: Color)? {
+        guard let frist else {
             let datumsText = Self.datumFormat.string(from: paket.hauptdatei.datum)
-            return ("Hinzugefügt \(datumsText)", D.text2, false)
+            return ("Hinzugefügt \(datumsText)", D.text2)
         }
-        if abgabe.abgegeben {
-            return ("Abgegeben", D.statusGruen, true)
-        }
-        guard let datum = abgabe.datum else { return ("Keine Abgabefrist", D.text2, false) }
+        let datum = frist.datum
         let kalender = Calendar.autoupdatingCurrent
-        guard !abgabe.istUeberfaellig(jetzt: jetzt, kalender: kalender) else { return nil }
+        guard !frist.istUeberfaellig(jetzt: jetzt, kalender: kalender) else { return nil }
         let text = Self.datumFormat.string(from: datum)
         let tage = kalender.dateComponents([.day], from: kalender.startOfDay(for: jetzt),
                                            to: kalender.startOfDay(for: datum)).day ?? 0
         let rest = tage == 0 ? "heute" : (tage == 1 ? "morgen" : "\(tage) Tage")
-        let nah = abgabe.ganztags ? tage < 3 : datum.timeIntervalSince(jetzt) < 3 * 86_400
-        return ("Abgabe \(text) · \(rest)", nah ? Color(hex: 0xffb466) : D.text2, false)
+        let nah = frist.ganztags ? tage < 3 : datum.timeIntervalSince(jetzt) < 3 * 86_400
+        return ("Frist \(text) · \(rest)", nah ? Color(hex: 0xffb466) : D.text2)
     }
 
     var body: some View {
         if let status {
-            HStack(spacing: 4) {
-                Text(status.text)
-                    .lineLimit(1)
-                    .help(status.text)
-                if status.haken {
-                    Image(systemName: "checkmark")
-                        .fontWeight(.semibold)
-                        .accessibilityHidden(true)
-                }
-            }
-            .font(.system(size: 11, weight: .medium).monospacedDigit())
-            .foregroundStyle(status.farbe)
+            Text(status.text)
+                .lineLimit(1)
+                .help(status.text)
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(status.farbe)
         }
     }
 }

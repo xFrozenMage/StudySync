@@ -34,16 +34,6 @@ class ConfigTest(unittest.TestCase):
         fach2, created2 = config.add_fach(cfg, 1, "Mathe", quelle="ilias")
         self.assertFalse(created2)
 
-    def test_add_fach_hat_keine_abgabe(self):
-        # Beim Anlegen wird keine Abgabe gewählt. Der leere Schlüssel ist
-        # Absicht: er trennt „frisch angelegt" vom Altbestand, den die
-        # Vervollständigung mit ILIAS füllt, und er lässt beide Karten
-        # (Regeln & Abgaben) dieselbe Antwort zeigen.
-        cfg = {"fach": []}
-        fach, _ = config.add_fach(cfg, 1, "Mathe", quelle="ilias")
-        self.assertEqual(fach.get("abgaben"), [])
-        self.assertNotIn("abgabe_aus", fach)
-
     def test_add_fach_web_regeln(self):
         cfg = {"fach": []}
         fach, _ = config.add_fach(cfg, 42, "Web Test", quelle="html", link="http://x.de/kurs")
@@ -168,7 +158,7 @@ if __name__ == "__main__":
 #
 # Zwei Bindungen derselben Quelle sind der eigentliche Grund für die Kennung:
 # ohne sie wären beide Chips "ILIAS" und könneder eine nicht vom anderen
-# unterschieden werden – weder im Abgabe-Reiter noch bei den Datei-Regeln.
+# unterschieden werden, etwa bei den Datei-Regeln.
 
 def test_gleiche_quelle_zweimal_hat_zwei_kennungen():
     fach = {"name": "Mathe", "quellen": [
@@ -230,45 +220,11 @@ def test_add_quelle_bindung_haengt_an_statt_zu_ersetzen():
 
 
 def test_add_quelle_bindung_lehnt_einen_zweiten_ilias_kurs_ab():
-    """Sicherheitsnetz: ein Fach hat genau einen ILIAS-Kurs.
-
-    Es wird in ILIAS immer in den Kurs abgegeben, aus dem geladen wird. Zwei
-    ILIAS-Kurse bedeuteten nur die Frage, welcher davon gemeint ist – und die
-    Antwort wäre beim Abgleichen der Dateien zu spät.
-    """
     fach = {"name": "Mathe", "quellen": [{"quelle": "ilias", "kurs_id": 1}]}
     with pytest.raises(ValueError, match="nur eine ILIAS-Quelle"):
         config.add_quelle_bindung(fach, "ilias", {"kurs_id": 2})
     assert len(config.fach_quellen(fach)) == 1
     assert config.fach_quellen(fach)[0]["kurs_id"] == 1
-
-
-def test_ilias_kurs_kommt_aus_der_material_quelle():
-    fach = {"name": "Mathe", "quellen": [{"quelle": "ilias", "kurs_id": 4711}]}
-    assert config.kurs_id_aus_ilias_quelle(fach) == 4711
-    assert config.kurs_id_aus_ilias_quelle(
-        {"name": "x", "quellen": [{"quelle": "web", "link": "https://x"}]}) is None
-
-
-def test_ilias_abgabe_ort_uebernimmt_den_kurs_der_quelle():
-    """Auch wenn ein Aufrufer einen anderen Kurs behauptet: der Abgabe-Ort
-    zeigt auf den Quellkurs. Sonst lädt das Fach aus einem Kurs und gibt in
-    einen anderen ab."""
-    fach = {"name": "Mathe", "quellen": [{"quelle": "ilias", "kurs_id": 4711}]}
-    ziel = config.add_abgabe_bindung(fach, "ilias", {"kurs_id": 999, "link": "x"})
-    assert ziel["kurs_id"] == 4711
-
-
-def test_abgabe_ort_folgt_einem_gewechselten_ilias_kurs():
-    """Wechselt die Material-Quelle den Kurs, zieht der Abgabe-Ort nach."""
-    fach = {"name": "Mathe", "quellen": [{"quelle": "ilias", "kurs_id": 4711}]}
-    config.add_abgabe_bindung(fach, "ilias", {})
-    config.set_quelle_bindung(fach, "ilias", {"kurs_id": 4712})
-    assert config.gleiche_ilias_abgabe_aus_quelle(fach) is True
-    assert config.fach_abgaben(fach)[0]["kurs_id"] == 4712
-    # Und umgekehrt: ohne ILIAS-Quelle wird nichts erfunden.
-    ohne = {"name": "x", "quellen": [{"quelle": "web", "link": "https://x"}]}
-    assert config.gleiche_ilias_abgabe_aus_quelle(ohne) is False
 
 
 def test_set_quelle_bindung_aendert_den_ilias_kurs_statt_zu_verdoppeln():
@@ -277,40 +233,6 @@ def test_set_quelle_bindung_aendert_den_ilias_kurs_statt_zu_verdoppeln():
     config.set_quelle_bindung(fach, "ilias", {"kurs_id": 2})
     assert len(config.fach_quellen(fach)) == 1
     assert config.fach_quellen(fach)[0]["kurs_id"] == 2
-
-
-def test_add_quelle_bindung_setzt_abgabe_und_raeumt_auf():
-    """Die alte Quellen-Markierung `abgabe` gilt weiter für bereits
-    gespeicherte Konfigurationen – neue Fächer nutzen `abgaben`."""
-    fach = {"name": "Mathe", "quellen": [
-        {"quelle": "ilias", "kurs_id": 1, "abgabe": True},
-        {"quelle": "web", "link": "https://web.example/a"},
-    ]}
-    config.add_quelle_bindung(fach, "web",
-                              {"link": "https://web.example/b", "abgabe": True})
-    assert config.fach_quellen(fach)[0].get("abgabe") in (None, False)
-    assert config.fach_quellen(fach)[2]["abgabe"] is True
-
-
-def test_abgabe_quelle_zeigt_auf_die_markierte_bindung():
-    fach = {"name": "Mathe", "quellen": [
-        {"quelle": "web", "link": "https://x.org"},
-        {"quelle": "ilias", "kurs_id": 2, "abgabe": True},
-    ]}
-    assert config.abgabe_quelle(fach) == "1"
-
-
-def test_abgabe_bindung_ist_von_download_quellen_unabhaengig():
-    """Ein Daphne-Fach kann eigenständig auf ILIAS abgeben."""
-    fach = {"name": "Netze", "quellen": [
-        {"id": "0", "quelle": "daphne", "kurs_id": 11},
-    ]}
-    ziel = config.add_abgabe_bindung(fach, "ilias", {"kurs_id": 42})
-    ziel["aktiv"] = True
-
-    assert fach["quellen"][0]["quelle"] == "daphne"
-    assert config.abgabe_bindung(fach) == ziel
-    assert config.abgabe_bindung(fach)["kurs_id"] == 42
 
 
 class UnlesbareConfigTest(unittest.TestCase):
@@ -357,45 +279,3 @@ class UnlesbareConfigTest(unittest.TestCase):
         # die App ruft alle paar Sekunden nach.
         ECHTE_SAVE_CONFIG({"fach": [], "download_dir": "d"})
         config.load_config()
-
-
-def test_verschwindet_die_quelle_ist_der_abgabe_ort_weg():
-    """Der gewählte Abgabe-Ort hängt an der ILIAS-Quelle. Fällt die weg,
-    muss das Fach auf „kein Abgabe-Ort" springen – der Abgabe-Reiter darf
-    nicht auf ein Ziel zeigen, zu dem es nichts mehr herunterlädt."""
-    fach = {"name": "Mathe", "quellen": [
-        {"quelle": "ilias", "id": "0", "kurs_id": 4711},
-        {"quelle": "web", "id": "1", "link": "https://web.example/a"}],
-        "abgaben": [{"id": "0", "abgabe": "ilias", "quelle_bindung": "0",
-                     "kurs_id": 4711, "aktiv": True}]}
-    assert config.abgabe_ziel_verwaist(fach) is None
-    fach["quellen"] = [fach["quellen"][1]]
-    assert config.abgabe_ziel_verwaist(fach) is not None
-    assert config.abgabe_aus_pflegen(fach) is True
-    assert fach["abgabe_aus"] is True
-    # Ein zweiter Durchlauf ändert nichts mehr.
-    assert config.abgabe_aus_pflegen(fach) is False
-
-
-def test_eigenstaendiger_abgabe_ort_bleibt_ohne_quelle_gueltig():
-    """SVN braucht keine Material-Quelle. Ohne Herkunft ist er kein
-    verwaister Ort, sondern ein eigenständiger."""
-    fach = {"name": "Mathe", "quellen": [
-        {"quelle": "web", "id": "0", "link": "https://web.example/a"}],
-        "abgaben": [{"id": "0", "abgabe": "svn",
-                     "felder": {"url": "svn://x/aufgaben"}, "aktiv": True}]}
-    assert config.abgabe_ziel_verwaist(fach) is None
-    assert config.abgabe_aus_pflegen(fach) is False
-
-
-def test_zweiter_abgabe_ort_uebernimmt_nicht_stillschweigend():
-    """Bleibt nach dem Entfernen ein anderer Ort übrig, wird nicht auf ihn
-    umgeschaltet – der Nutzer hat den gewählten entfernt, und ein stiller
-    Wechsel ließe Dateien an ein unbekanntes Ziel gehen."""
-    fach = {"name": "Mathe", "quellen": [
-        {"quelle": "ilias", "id": "0", "kurs_id": 4711}],
-        "abgaben": [{"id": "0", "abgabe": "ilias", "quelle_bindung": "0",
-                     "kurs_id": 4711, "aktiv": True},
-                    {"id": "1", "abgabe": "svn", "link": "svn://x", "aktiv": False}]}
-    fach["abgaben"] = [fach["abgaben"][1]]
-    assert config.abgabe_aus_pflegen(fach) is False

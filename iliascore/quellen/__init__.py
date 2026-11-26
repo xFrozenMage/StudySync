@@ -19,7 +19,7 @@ Pflicht in jeder Datei ``quellen/<quelle>.py``::
         "auth":        "form_login",      # keine | form_login | browser_login
         "oeffentlicher_zugriff": True,     # geht es ohne Anmeldung (auch nur teilweise)?
         "felder":      [...],             # siehe unten
-        "faehigkeiten": ["download"],      # download | abgabe | kursliste
+        "faehigkeiten": ["download"],      # download | kursliste
     }
 
     def is_supported(text: str) -> bool: ...
@@ -92,7 +92,7 @@ _ERFORDERLICH = ("quelle", "label", "symbol", "farbe", "reihenfolge", "auth",
                 "oeffentlicher_zugriff", "felder", "faehigkeiten")
 _AUTH_ARTEN = ("keine", "form_login", "browser_login")
 _FELD_TYPEN = ("name", "link", "kursliste", "passwort")
-_FAEHIGKEITEN = ("download", "abgabe", "kursliste")
+_FAEHIGKEITEN = ("download", "kursliste")
 
 # Gecachte Plugins (Discovery läuft genau einmal pro Prozess). Schlüssel ist
 # die Kennung aus QUELLE["quelle"] – nicht der Modulname: die Datei darf

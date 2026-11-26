@@ -85,7 +85,9 @@ struct TimelinePaket: Identifiable {
         return paket
     }
 
-    static func gruppiere(_ wochen: [TimelineWoche], uebungsordner: URL, folienNachKapitel: Bool = true) -> [Self] {
+    static func gruppiere(
+        _ wochen: [TimelineWoche], uebungsordner: URL, syncDateipfade: Set<String> = [], folienNachKapitel: Bool = true
+    ) -> [Self] {
         let wochenDateien = wochen.flatMap { woche in
             TimelineKategorie.allCases.flatMap { kategorie in
                 woche.dateien(kategorie).map { (woche: woche.id, datei: $0) }
@@ -103,16 +105,15 @@ struct TimelinePaket: Identifiable {
             return TimelineScanner.istUebungsblatt($0, relativpfad: quelle)
                 && quelle.range(of: beilagenMuster, options: [.regularExpression, .caseInsensitive]) == nil
         }
-        let blattPDFs = Set(blattKandidaten.filter { $0.url.pathExtension.lowercased() == "pdf" }
-            .map { $0.url.deletingPathExtension() })
-        let blaetter = blattKandidaten.filter {
-            $0.url.pathExtension.lowercased() == "pdf" || !blattPDFs.contains($0.url.deletingPathExtension())
-        }
+        let syncIDs = Set(dateien.lazy.filter { syncDateipfade.contains($0.url.standardizedFileURL.path) }.map(\.id))
+        let syncBlaetter = mitPDFVorrang(blattKandidaten.filter { syncIDs.contains($0.id) })
+        var blattVerknuepfungen = lokaleBeilagen(dateien, quellen: quellen, syncBlaetter: syncBlaetter,
+                                                syncIDs: syncIDs)
+        let blaetter = mitPDFVorrang(blattKandidaten.filter { blattVerknuepfungen[$0.id] == nil })
         let blattIDs = Set(blaetter.map(\.id))
         let blattnummern = Dictionary(grouping: blaetter) { TerminExtraktor.blattAus(quelle: $0.name) }
         let blattOrdner = Dictionary(grouping: blaetter) { wochenordner(quellen[$0.id]) }
-        var blattVerknuepfungen: [URL: URL] = [:]
-        for datei in dateien where !blattIDs.contains(datei.id) {
+        for datei in dateien where !blattIDs.contains(datei.id) && blattVerknuepfungen[datei.id] == nil {
             if Task.isCancelled { return [] }
             blattVerknuepfungen[datei.id] = anhangZuBlatt(
                 datei, quelle: quellen[datei.id], nummern: blattnummern, ordner: blattOrdner
@@ -187,6 +188,35 @@ struct TimelinePaket: Identifiable {
             case (.woche, .woche): return neuerZuerst(links.hauptdatei, rechts.hauptdatei)
             }
         }
+    }
+
+    private static func mitPDFVorrang(_ dateien: [TimelineDatei]) -> [TimelineDatei] {
+        let pdfs = Set(dateien.filter { $0.url.pathExtension.lowercased() == "pdf" }
+            .map { $0.url.deletingPathExtension() })
+        return dateien.filter {
+            $0.url.pathExtension.lowercased() == "pdf" || !pdfs.contains($0.url.deletingPathExtension())
+        }
+    }
+
+    private static func lokaleBeilagen(
+        _ dateien: [TimelineDatei], quellen: [URL: String], syncBlaetter: [TimelineDatei], syncIDs: Set<URL>
+    ) -> [URL: URL] {
+        guard !syncBlaetter.isEmpty else { return [:] }
+        let blattPfadeOhneEndung = Set(syncBlaetter.map { $0.url.deletingPathExtension().path })
+        let originale = syncBlaetter.filter { datei in
+            // Bei „Blatt2.pdf“ und „Blatt2 (1).pdf“ ist der Basisname das Ziel für die Beilage.
+            let pfad = datei.url.deletingPathExtension().path
+            let basis = pfad.replacingOccurrences(of: #" \(\d+\)$"#, with: "", options: .regularExpression)
+            return basis == pfad || !blattPfadeOhneEndung.contains(basis)
+        }
+        let nummern = Dictionary(grouping: originale) { TerminExtraktor.blattAus(quelle: $0.name) }
+        let ordner = Dictionary(grouping: originale) { wochenordner(quellen[$0.id]) }
+        var verknuepfungen: [URL: URL] = [:]
+        for datei in dateien {
+            guard let quelle = quellen[datei.id], !syncIDs.contains(datei.id) else { continue }
+            verknuepfungen[datei.id] = anhangZuBlatt(datei, quelle: quelle, nummern: nummern, ordner: ordner)?.id
+        }
+        return verknuepfungen
     }
 
     private static func folienVarianten(
@@ -338,59 +368,20 @@ private enum TimelineVorschauen {
     }
 }
 
-struct TimelineAbgabe {
-    let datum: Date?
+struct TimelineFrist {
+    let datum: Date
     let ganztags: Bool
-    let abgegeben: Bool
 
-    static func zuordnen(
-        pakete: [TimelinePaket], termine: [DashboardTermin], abgaben: [IliasAssignmentEntry]
-    ) -> [TimelinePaket.ID: Self] {
-        let blaetter = pakete.filter { $0.uebungsquelle != nil }
-        let nummern = pakete.flatMap { $0.blattnummern.compactMap { $0 } }
-        let blaetterNachNummer = Dictionary(grouping: nummern, by: { $0 })
+    static func zuordnen(pakete: [TimelinePaket], termine: [DashboardTermin]) -> [TimelinePaket.ID: Self] {
         let termineNachQuelle = Dictionary(grouping: termine) { $0.quelle.precomposedStringWithCanonicalMapping }
-        let abgabenNachNummer = Dictionary(grouping: abgaben) {
-            TerminExtraktor.blattAus(quelle: $0.title) ?? $0.week
-        }
-        return Dictionary(uniqueKeysWithValues: blaetter.compactMap { paket in
-            guard let quelle = paket.uebungsquelle?.precomposedStringWithCanonicalMapping else { return nil }
-            let termin = termineNachQuelle[quelle]?.einziges
-            let aufgabe = paket.blatt.flatMap { nummer in
-                blaetterNachNummer[nummer]?.count == 1 ? abgabenNachNummer[nummer]?.einziges : nil
-            }
-            guard termin != nil || aufgabe != nil else { return nil }
-            let portalTermin = aufgabe.flatMap { portaldatum($0.deadlineStr) }
-            return (paket.id, Self(
-                datum: portalTermin?.datum ?? termin?.datum,
-                ganztags: portalTermin?.ganztags ?? termin?.ganztags ?? false,
-                abgegeben: aufgabe?.isAbgegeben == true
-            ))
+        return Dictionary(uniqueKeysWithValues: pakete.compactMap { paket in
+            guard let quelle = paket.uebungsquelle?.precomposedStringWithCanonicalMapping,
+                  let termin = termineNachQuelle[quelle]?.einziges else { return nil }
+            return (paket.id, Self(datum: termin.datum, ganztags: termin.ganztags))
         })
     }
 
-    private static func portaldatum(_ frist: String) -> (datum: Date, ganztags: Bool)? {
-        guard !frist.isEmpty else { return nil }
-        let text = frist.replacingOccurrences(of: #"\s*Uhr\s*$"#, with: "", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "de_DE")
-        format.calendar = Calendar(identifier: .gregorian)
-        let hatUhrzeit = text.contains(":")
-        let datumsformate = ["d.M.yyyy", "d. MMMM yyyy", "d. MMM yyyy", "d.MMMM yyyy", "d.MMM yyyy"]
-        let uhrzeitformate = hatUhrzeit ? [", H:mm", " H:mm"] : [""]
-        for datum in datumsformate {
-            for uhrzeit in uhrzeitformate {
-                format.dateFormat = datum + uhrzeit
-                if let treffer = format.date(from: text) { return (treffer, !hatUhrzeit) }
-            }
-        }
-        return nil
-    }
-
     func istUeberfaellig(jetzt: Date, kalender: Calendar) -> Bool {
-        guard let datum else { return false }
-        return ganztags ? kalender.startOfDay(for: datum) < kalender.startOfDay(for: jetzt) : datum <= jetzt
+        ganztags ? kalender.startOfDay(for: datum) < kalender.startOfDay(for: jetzt) : datum <= jetzt
     }
 }

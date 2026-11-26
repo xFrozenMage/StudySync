@@ -214,25 +214,6 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "abgabeVorwarnzeitTage") }
     }
 
-    /// Vor endgültiger Abgabe in ILIAS eine Bestätigungsabfrage einblenden.
-    static var abgabeSicherheitsabfrage: Bool {
-        get { defaults.object(forKey: "abgabeSicherheitsabfrage") == nil ? true : defaults.bool(forKey: "abgabeSicherheitsabfrage") }
-        set { defaults.set(newValue, forKey: "abgabeSicherheitsabfrage") }
-    }
-
-    /// Gültigkeitsdauer des Abgabe-Caches in Stunden.
-    ///
-    /// 12 = Standard: Der Abgabe-Scan läuft höchstens zweimal am Tag, auch
-    /// wenn die App häufiger synchronisiert. Der Sync ist ohnehin auf ILIAS
-    /// eingeloggt; ohne diese Bremse navigierte er bei jedem Lauf erneut
-    /// durch Kurs, Gruppe und Übungsobjekt.
-    /// 0 = „bei jedem Sync erneuern" (bewusste Wahl, mehr Serverlast).
-    /// 24 = der Cache darf bis zu einen Tag alt sein.
-    static var abgabeCacheStunden: Int {
-        get { defaults.object(forKey: "abgabeCacheStunden") == nil ? 12 : defaults.integer(forKey: "abgabeCacheStunden") }
-        set { defaults.set(newValue, forKey: "abgabeCacheStunden") }
-    }
-
     /// Kalender-ID der Erinnerungen-Liste, in der bestätigte Abgabe-Termine
     /// angelegt werden. nil = Systemstandard (bzw. bisheriges Verhalten:
     /// „Uni Aufgaben“ falls vorhanden).
@@ -378,6 +359,4 @@ extension Notification.Name {
     static let anmeldungGeaendert = Notification.Name("de.studysync.anmeldungGeaendert")
     /// Aus dem Tutorial heraus das „Fach hinzufügen“-Sheet öffnen.
     static let fachHinzufuegenOeffnen = Notification.Name("de.studysync.fachHinzufuegenOeffnen")
-    /// ILIAS-Abgabecache wurde aktualisiert (z. B. durch Sync oder Hintergrund-Fetch).
-    static let abgabenCacheAktualisiert = Notification.Name("de.studysync.abgabenCacheAktualisiert")
 }

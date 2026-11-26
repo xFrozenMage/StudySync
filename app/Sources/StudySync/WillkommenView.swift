@@ -88,13 +88,6 @@ struct WillkommenView: View {
                 )
 
                 featureKachel(
-                    icon: "arrow.up.doc.fill",
-                    farbe: .indigo,
-                    titel: "ILIAS-Abgabe direkt in der App",
-                    text: "Reiche wöchentliche Übungsblätter mit einem Klick ein – ganz ohne Klick-Marathon im Browser."
-                )
-
-                featureKachel(
                     icon: "graduationcap.fill",
                     farbe: .purple,
                     titel: "Altklausuren-Datenbank",
@@ -105,7 +98,7 @@ struct WillkommenView: View {
                     icon: "bell.badge.fill",
                     farbe: .orange,
                     titel: "Fristen & Apple Erinnerungen",
-                    text: "Erkennt Abgabefristen in Aufgaben-PDFs automatisch und trägt sie in deine To-Do-Liste ein."
+                    text: "Erkennt Fristen in Aufgaben-PDFs automatisch und trägt sie in deine To-Do-Liste ein."
                 )
             }
             .padding(.top, 4)
@@ -126,10 +119,10 @@ struct WillkommenView: View {
 
             VStack(spacing: 10) {
                 featureDetailZeile(
-                    icon: "arrow.up.circle.fill",
-                    farbe: .indigo,
-                    titel: "Wöchentliche Übungsblatt-Abgabe",
-                    text: "Wähle in deinem Fach einfach die Tutoratsgruppe aus. StudySync zeigt dir offene Aufgaben und lädt deine fertige PDF direkt in ILIAS hoch – inklusive Status-Rückmeldung."
+                    icon: "arrow.triangle.2.circlepath.circle.fill",
+                    farbe: .blue,
+                    titel: "Automatischer Dateisync",
+                    text: "StudySync lädt neue Vorlesungsfolien und Übungsblätter herunter und sortiert sie in die Ordner deiner Fächer."
                 )
 
                 featureDetailZeile(
@@ -143,7 +136,7 @@ struct WillkommenView: View {
                     icon: "calendar.badge.clock",
                     farbe: .orange,
                     titel: "Smarte Fristenerkennung & To-Dos",
-                    text: "Sobald ein neues Übungsblatt heruntergeladen wird, liest StudySync die Abgabefrist aus der PDF und bietet dir an, den Termin direkt in Apple Erinnerungen einzutragen."
+                    text: "Sobald ein neues Übungsblatt heruntergeladen wird, liest StudySync die Frist aus der PDF und bietet dir an, den Termin direkt in Apple Erinnerungen einzutragen."
                 )
             }
         }

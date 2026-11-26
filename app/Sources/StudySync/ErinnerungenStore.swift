@@ -74,7 +74,7 @@ final class ErinnerungenStore {
                 }
                 let er = EKReminder(eventStore: self.store)
                 er.title = "\(fachName): \(hinweisDatum)"
-                er.notes = "Abgabe-Quelle: \(termin.quelle)"
+                er.notes = "Quelle: \(termin.quelle)"
                 if let d = termin.datum {
                     let cal = Calendar.autoupdatingCurrent
                     // Vorwarnzeit aus den Einstellungen: Die Erinnerung wird um
@@ -88,7 +88,7 @@ final class ErinnerungenStore {
                     // Fälligkeits-Alarm, damit macOS zur Vorwarnzeit einen Systemalarm auslöst.
                     er.addAlarm(EKAlarm(absoluteDate: faellig))
                     if vorlauf > 0 {
-                        er.notes = "Abgabe-Quelle: \(termin.quelle)\nFrist: \(hinweisDatum) – Erinnerung \(vorlauf) Tag(e) vorher."
+                        er.notes = "Quelle: \(termin.quelle)\nFrist: \(hinweisDatum) – Erinnerung \(vorlauf) Tag(e) vorher."
                     }
                 }
                 if let kalender = self.zielKalender() {

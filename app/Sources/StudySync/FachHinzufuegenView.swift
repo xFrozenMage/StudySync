@@ -80,11 +80,8 @@ struct FachHinzufuegenView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
 
-            // Der mittlere Teil scrollt. Vor „Quellen und Abgabe-Ort“ stand hier
-            // eine feste Höhe, die genau für den alten Inhalt passte – mit einem
-            // Abschnitt mehr passte er nicht mehr, und der Knopf „Hinzufügen"
-            // war vom Bildschirm gerutscht. Scrollen löst das für jeden
-            // kommenden Abschnitt mit.
+            // Der Scrollbereich hält die Schaltfläche „Hinzufügen“ auch bei
+            // längeren Quellenformularen erreichbar.
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     QuellenChipAuswahl(quellen: quellen, auswahl: $gewaehlteQuelle)
@@ -309,7 +306,7 @@ struct FachHinzufuegenView: View {
     ///
     /// Bewusst `NSOpenPanel` und nicht der `fileImporter` von SwiftUI: Im
     /// Sheet dieses Dialogs wurde darüber gar kein Panel geöffnet – der Knopf
-    /// blieb ohne Wirkung. Die Einstellungen und die Abgabe-Panels wählen
+    /// blieb ohne Wirkung. Die Einstellungen wählen
     /// ihre Ordner seit jeher so.
     private func waehleZielordner() {
         let panel = NSOpenPanel()
@@ -382,7 +379,7 @@ struct FachHinzufuegenView: View {
                     .toggleStyle(.checkbox)
                     .font(.system(size: 11, design: .rounded))
                     .foregroundStyle(D.text2)
-                    .help("Übernimmt Regeln, Abgabe-Stichworte und Sync-Zeitplan der gespeicherten Vorlage auf das neue Fach")
+                    .help("Übernimmt Regeln, Fristen-Stichworte und Sync-Zeitplan der gespeicherten Vorlage auf das neue Fach")
             }
 
             Spacer()

@@ -484,7 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     @objc private func appBeendenFragen() {
         let alert = NSAlert()
         alert.messageText = "StudySync wirklich beenden?"
-        alert.informativeText = "Danach laufen kein Auto-Sync und keine Abgabe-Erinnerungen mehr. Beim nächsten Anmelden startet die App wieder – oder du öffnest sie jederzeit über das Menüleisten-Symbol."
+        alert.informativeText = "Danach laufen kein Auto-Sync und keine Fristenerinnerungen mehr. Beim nächsten Anmelden startet die App wieder – oder du öffnest sie jederzeit über das Menüleisten-Symbol."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Beenden").hasDestructiveAction = true
         alert.addButton(withTitle: "Abbrechen")

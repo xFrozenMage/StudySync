@@ -1,7 +1,7 @@
 import Foundation
 
 /// Ein Abbruch gehört zu genau einem Engine-Versuch, nie zu anderen Befehlen
-/// wie Uploads oder dem Speichern von Einstellungen.
+/// wie dem Speichern von Einstellungen.
 final class EngineAbbruch: @unchecked Sendable {
     private let lock = NSLock()
     private var abgebrochen = false

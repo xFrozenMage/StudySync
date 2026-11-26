@@ -7,7 +7,7 @@ Unterstützt Fächer von https://daphne.tf.uni-freiburg.de:
 - Einsammeln von Übungsblättern, Starter-Code (.zip, .tar.gz, .cpp, .py) und Materialien
 - Automatisches Verfolgen verlinkter Vorlesungswebseiten (/links/webseite, Wiki, etc.)
   zum Herunterladen der Vorlesungsfolien
-- Vollständige Integration in den Sorter, Versionierung (versions.py) und Abgabe-Erkennung
+- Vollständige Integration in den Sorter, Versionierung (versions.py) und Fristenerkennung
 """
 from __future__ import annotations
 

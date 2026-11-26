@@ -41,8 +41,7 @@ struct QuellenChipAuswahl: View {
     let quellen: [QuellenEintrag]
     @Binding var auswahl: String
     /// Quellen, die an diesem Fach schon hängen. Für ILIAS ist das der Grund,
-    /// den Chip zu sperren: ein zweiter ILIAS-Kurs hätte keine Bedeutung,
-    /// außer dass die Frage entsteht, welcher davon der Abgabe-Kurs ist.
+    /// den Chip zu sperren: Pro Fach gibt es eine ILIAS-Quelle.
     var belegteQuellen: Set<String> = []
 
     /// Gesperrt, weil die Quelle schon angehängt ist. Andere Quellen dürfen
@@ -364,7 +363,7 @@ struct QuellenHinweis: View {
     var body: some View {
         Text(quelle.brauchtAnmeldung
              ? "Lädt automatisch herunter. Die Anmeldung für \(quelle.label) steht oben im Dialog; StudySync merkt sich das Passwort im Schlüsselbund."
-             : "Lädt automatisch herunter – kein Login nötig. Regeln, Abgabe-Erkennung & Sync funktionen wie gewohnt.")
+             : "Lädt automatisch herunter – kein Login nötig. Regeln, Fristenerkennung und Sync funktionieren wie gewohnt.")
             .font(.system(size: 11, design: .rounded))
             .foregroundStyle(D.text2)
             .padding(.top, 2)

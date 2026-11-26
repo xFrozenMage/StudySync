@@ -47,10 +47,10 @@ def test_reihenfolge_sortiert_und_eindeutig():
     assert len(set(m["quelle"] for m in meta)) == len(meta)
 
 
-def test_ilias_behaelt_kursliste_und_abgabe():
+def test_ilias_behaelt_download_und_kursliste():
     ilias = quellen.plugin("ilias").QUELLE
     assert "kursliste" in ilias["faehigkeiten"]
-    assert "abgabe" in ilias["faehigkeiten"]
+    assert "download" in ilias["faehigkeiten"]
     assert {"typ": "kursliste"} in ilias["felder"]
 
 

@@ -94,10 +94,6 @@ struct EinstellungenView: View {
     @State private var dashboardStatistikKarte = AppEinstellungen.dashboardStatistikKarte
     @State private var dashboardAbgabenKarte = AppEinstellungen.dashboardAbgabenKarte
 
-    // Abgabe (ILIAS)
-    @State private var abgabeSicherheitsabfrage = AppEinstellungen.abgabeSicherheitsabfrage
-    @State private var abgabeCacheStunden = AppEinstellungen.abgabeCacheStunden
-
     // Benachrichtigungen
     @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
     @State private var abgabeAutomatischErinnerung = AppEinstellungen.abgabeAutomatischErinnerung
@@ -136,9 +132,7 @@ struct EinstellungenView: View {
             .init(titel: "Semester-Zeitstrahl", stichworte: "timeline fach woche fortschritt", reiter: 2, symbol: "chart.bar"),
             .init(titel: "Seitenleisten-Breite", stichworte: "faecher liste breite spalte sidebar", reiter: 2, symbol: "rectangle.split.2x1"),
             .init(titel: "Dashboard-Karten", stichworte: "startseite übersicht kacheln", reiter: 2, symbol: "square.grid.2x2"),
-            .init(titel: "Abgabe-Bestätigung", stichworte: "ilias upload sicherheitsabfrage dialog", reiter: 3, symbol: "checkmark.shield"),
-            .init(titel: "Abgabe-Cache", stichworte: "ilias übungsblätter erneuern abfragen", reiter: 3, symbol: "tray.full"),
-            .init(titel: "Abgabetermine vorschlagen", stichworte: "fristen erkennung benachrichtigung", reiter: 4, symbol: "bell.badge"),
+            .init(titel: "Fristen vorschlagen", stichworte: "fristen erkennung benachrichtigung", reiter: 4, symbol: "bell.badge"),
             .init(titel: "Erinnerungen automatisch anlegen", stichworte: "erinnerung automatisch bestätigen reminders neu blatt", reiter: 4, symbol: "checklist"),
             .init(titel: "Vorwarnzeit", stichworte: "erinnerung tage vorher frist aufgabe", reiter: 4, symbol: "calendar.badge.clock"),
             .init(titel: "Ton bei Hinweisen", stichworte: "sound systemton benachrichtigung", reiter: 4, symbol: "speaker.wave.2"),
@@ -174,9 +168,6 @@ struct EinstellungenView: View {
                     oberflaecheTab
                         .tabItem { Label("Oberfläche", systemImage: "paintbrush") }
                         .tag(EinstellungenOeffnen.Reiter.oberflaeche.rohwert)
-                    abgabeTab
-                        .tabItem { Label("Abgabe", systemImage: "tray.and.arrow.up") }
-                        .tag(EinstellungenOeffnen.Reiter.abgabe.rohwert)
                     benachrichtigungenTab
                         .tabItem { Label("Benachrichtigungen", systemImage: "bell") }
                         .tag(EinstellungenOeffnen.Reiter.benachrichtigungen.rohwert)
@@ -410,7 +401,7 @@ struct EinstellungenView: View {
                     .onChange(of: dashboardStatistikKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardStatistikKarte = neu) }
                     .einstellungsHilfe("Zeigt Zahlen wie synchronisierte Dateien, Fächeranzahl und lokalen Speicherverbrauch.", zustand: hilfe)
 
-                Toggle("Karte „Nächste Abgabefristen“", isOn: $dashboardAbgabenKarte)
+                Toggle("Karte „Nächste Fristen“", isOn: $dashboardAbgabenKarte)
                     .onChange(of: dashboardAbgabenKarte) { _, neu in posteDashboardEinstellung(AppEinstellungen.dashboardAbgabenKarte = neu) }
                     .einstellungsHilfe("Fasst alle anstehenden ILIAS-Übungsblätter mit Fälligkeitsdatum und Status auf dem Dashboard zusammen.", zustand: hilfe)
             } header: {
@@ -421,38 +412,14 @@ struct EinstellungenView: View {
         }
     }
 
-    // MARK: - Reiter 3: Abgabe (ILIAS)
-
-    private var abgabeTab: some View {
-        Form {
-            Section {
-                Toggle("Vor jeder Abgabe Bestätigung anfordern", isOn: $abgabeSicherheitsabfrage)
-                    .onChange(of: abgabeSicherheitsabfrage) { _, neu in AppEinstellungen.abgabeSicherheitsabfrage = neu }
-                    .einstellungsHilfe("Fragt vor jedem verbindlichen Upload auf ILIAS noch einmal nach, damit du nie aus Versehen eine falsche Datei abgibst.", zustand: hilfe)
-
-                Picker("Abgabe-Cache erneuern", selection: $abgabeCacheStunden) {
-                    Text("Alle 12 Stunden (empfohlen)").tag(12)
-                    Text("Alle 24 Stunden").tag(24)
-                    Text("Bei jedem Sync").tag(0)
-                }
-                .onChange(of: abgabeCacheStunden) { _, neu in AppEinstellungen.abgabeCacheStunden = neu }
-                .einstellungsHilfe("Legt fest, wie oft die Übungseinheiten frisch von ILIAS geholt werden. „Alle 12 Stunden“ besucht den Kurs höchstens zweimal am Tag; „bei jedem Sync“ jedes Mal, auch wenn sich nichts geändert hat.", zustand: hilfe)
-            } header: {
-                Text("Übungsblatt-Abgabe")
-            } footer: {
-                Text("Die Sicherheitsabfrage schützt vor versehentlichem Absenden. Im Abgabe-Panel steht, wann zuletzt von ILIAS abgefragt wurde.")
-            }
-        }
-    }
-
     // MARK: - Reiter 4: Benachrichtigungen
 
     private var benachrichtigungenTab: some View {
         Form {
             Section {
-                Toggle("Abgabetermine vorschlagen", isOn: $abgabenVorschlaege)
+                Toggle("Fristen vorschlagen", isOn: $abgabenVorschlaege)
                     .onChange(of: abgabenVorschlaege) { _, neu in AppEinstellungen.abgabenVorschlaege = neu }
-                    .einstellungsHilfe("Findet die App in einer neuen PDF ein Abgabedatum, schlägt sie dir per Benachrichtigung vor, den Termin mit einem Klick in deine Aufgabenliste zu übernehmen.", zustand: hilfe)
+                    .einstellungsHilfe("Findet die App in einer neuen PDF eine Frist, schlägt sie dir per Benachrichtigung vor, den Termin mit einem Klick in deine Aufgabenliste zu übernehmen.", zustand: hilfe)
 
                 if abgabenVorschlaege {
                     Toggle("Erinnerungen automatisch anlegen", isOn: $abgabeAutomatischErinnerung)
@@ -466,12 +433,12 @@ struct EinstellungenView: View {
                         Text("Genau zur Frist").tag(0)
                     }
                     .onChange(of: abgabeVorwarnzeitTage) { _, neu in AppEinstellungen.abgabeVorwarnzeitTage = neu }
-                    .einstellungsHilfe("Wie viele Tage vor der Abgabefrist die Erinnerung in deiner Aufgabenliste fällig wird, damit genug Puffer bleibt.", zustand: hilfe)
+                    .einstellungsHilfe("Wie viele Tage vor der Frist die Erinnerung in deiner Aufgabenliste fällig wird, damit genug Puffer bleibt.", zustand: hilfe)
                 }
 
                 Toggle("Ton bei Hinweisen abspielen", isOn: $benachrichtigungsTon)
                     .onChange(of: benachrichtigungsTon) { _, neu in AppEinstellungen.benachrichtigungsTon = neu }
-                    .einstellungsHilfe("Gibt einen dezenten Systemton aus, wenn neue Übungsblätter entdeckt wurden oder ein Abgabetermin bevorsteht.", zustand: hilfe)
+                    .einstellungsHilfe("Gibt einen dezenten Systemton aus, wenn neue Übungsblätter entdeckt wurden oder eine Frist bevorsteht.", zustand: hilfe)
 
                 Toggle("Sync fehlerfrei abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
                     .onChange(of: benachrichtigeSyncAbgeschlossen) { _, neu in AppEinstellungen.benachrichtigeSyncAbgeschlossen = neu }
@@ -508,7 +475,7 @@ struct EinstellungenView: View {
                 .onChange(of: erinnerungsListeId) { _, neu in
                     AppEinstellungen.erinnerungenListeId = neu.isEmpty ? nil : neu
                 }
-                .einstellungsHilfe("Wählt die Liste in Apples Erinnerungen-App, in die bestätigte Abgabetermine eingetragen werden (z. B. „Uni Aufgaben“).", zustand: hilfe)
+                .einstellungsHilfe("Wählt die Liste in Apples Erinnerungen-App, in die bestätigte Fristen eingetragen werden (z. B. „Uni Aufgaben“).", zustand: hilfe)
             } header: {
                 Text("Apple Erinnerungen")
             } footer: {
@@ -624,13 +591,13 @@ struct EinstellungenView: View {
                         }
                     }
                 } label: {
-                    Text("Abgabe- & Sitzungs-Cache")
+                    Text("Sitzungs- und Katalog-Cache")
                 }
                 .einstellungsHilfe("Löscht gespeicherte Browser-Sitzungen und gecachte Übungsblatt-Listen. Hilft, wenn ILIAS eine veraltete Ansicht zeigt.", zustand: hilfe)
             } header: {
                 Text("Wartung")
             } footer: {
-                Text("Bereinigt temporäre Sitzungs-Cookies und den Abgabe-Cache.")
+                Text("Bereinigt temporäre Sitzungs-Cookies, Kurslisten und den Altklausuren-Katalog.")
             }
 
             Section {
@@ -657,7 +624,7 @@ struct EinstellungenView: View {
                     }
                     Button("Abbrechen", role: .cancel) {}
                 } message: {
-                    Text("Die App wird vollständig beendet – danach laufen kein Auto-Sync und keine Abgabe-Erinnerungen mehr.")
+                    Text("Die App wird vollständig beendet – danach laufen kein Auto-Sync und keine Fristenerinnerungen mehr.")
                 }
             } header: {
                 Text("App beenden")
