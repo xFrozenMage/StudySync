@@ -324,9 +324,8 @@ def fuer_quelle(fach: dict, quelle) -> dict | None:
 def bindungs_regeln(bindung: dict) -> dict:
     """Die Datei-Regeln einer Quellen-Bindung, mit gesicherten Defaults.
 
-    Der Default ist wichtig: `endungen` ist **absent**, wenn nichts gewählt
-    wurde. Dann gilt das heutige Verhalten (SUPPORTED_EXTENSIONS), nicht
-    "nichts". Nur eine ausdrücklich leere Liste bedeutet "keine Dateien".
+    Fehlt `endungen`, gelten die Standardregeln der Quelle.
+    Eine ausdrücklich leere Liste bedeutet "keine Dateien".
     """
     regeln = bindung.get("regeln")
     if not isinstance(regeln, dict):

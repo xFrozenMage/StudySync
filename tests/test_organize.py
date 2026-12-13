@@ -50,6 +50,21 @@ class OrganizeTest(unittest.TestCase):
         p = organize.target_path(FACH, Path("/r"), "uebungen", "ueblatt03.pdf")
         self.assertEqual(p, Path("/r/Uebungen/Woche 03/ueblatt03.pdf"))
 
+    def test_uebung_mit_woche_null(self):
+        sorter = organize.Sorter(FACH, Path("/r"))
+        self.assertEqual(
+            sorter.final_dest("Übungen/Woche 0", "Material.zip"),
+            sorter.cdir / "Uebungen/Woche 00/Material.zip",
+        )
+        self.assertEqual(
+            sorter.final_dest("", "Blatt0.pdf"),
+            sorter.cdir / "Uebungen/Woche 00/Blatt0.pdf",
+        )
+        self.assertEqual(
+            sorter.final_dest("Übungen", "Material.zip"),
+            sorter.cdir / "Uebungen/Material.zip",
+        )
+
     def test_aussgeschlossen(self):
         p = organize.target_path(FACH, Path("/r"), "uebungen", "Musterloesung Blatt 3-Aufgabe 1.pdf")
         self.assertEqual(p, Path("/r/Sonstiges/Musterloesung Blatt 3-Aufgabe 1.pdf"))

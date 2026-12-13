@@ -721,10 +721,10 @@ class MedienFruehausstiegTest(unittest.TestCase):
         self._sync("VL02.mp4", 90_000_000, "", "")
         self.assertEqual(self.gets, 0)
 
-    def test_landauflos_eine_grosse_unbekannte_endung_wird_heruntergeladen(self):
-        """Ohne Medienhinweis wird weiter geladen – Magic-Bytes bleiben möglich."""
-        self._sync("paket.bin", 1024, "application/octet-stream", "")
+    def test_unbekannte_dateiendung_bleibt_erhalten(self):
+        self._sync("isrs_blatt5.reti", 1024, "application/octet-stream", "")
         self.assertEqual(self.gets, 1)
+        self.assertEqual((self.ziel / "isrs_blatt5.reti").read_bytes(), b"X" * 1024)
 
     def test_content_length_aus_head_meta(self):
         self.assertEqual(run._content_length("video/mp4;12345;inline"), 12345)
@@ -1260,6 +1260,14 @@ class QuellenBindungenTest(unittest.TestCase):
                                         ausschluss_stichworte=None, standard=False))
         regeln = self.cfg["fach"][0]["quellen"][0]["regeln"]
         self.assertEqual(regeln["endungen"], [])
+
+    def test_standard_endungen_lassen_stichwortregeln_zu(self):
+        self._fach({"quelle": "ilias", "kurs_id": 4711})
+        self._fuehre(argparse.Namespace(fach_cmd="set-dateiregeln", id=4711,
+                                        name=None, bindung="0", endungen=None,
+                                        ausschluss_stichworte="muster", standard=True))
+        regeln = self.cfg["fach"][0]["quellen"][0]["regeln"]
+        self.assertEqual(regeln, {"ausschluss_stichworte": ["muster"]})
 
     def test_set_dateiregeln_behaelt_die_anderen_regeln(self):
         fach = self._fach({"quelle": "ilias", "kurs_id": 4711})

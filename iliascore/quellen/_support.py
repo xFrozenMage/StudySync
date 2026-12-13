@@ -234,10 +234,7 @@ def dateiregeln(fach: dict) -> dict:
 def gewaehlte_endungen(fach: dict) -> set[str] | None:
     """Die vom Nutzer gewählten Endungen dieser Bindung – None = keine Wahl.
 
-    None heißt bewusst *nichts*, nicht „die üblichen": jedes Plugin hat seine
-    eigene Vorstellung davon, was ohnehin geladen wird (Nextcloud z. B. eine
-    feste Menge, ILIAS gar keine), und diese gehört nicht hierher. Wer None
-    bekommt, benutzt seine eigene Menge weiter.
+    Bei None gelten die Standardregeln der Quelle.
     """
     endungen = dateiregeln(fach).get("endungen")
     if endungen is None:
@@ -253,9 +250,12 @@ def ueberspringgrund(name: str, fach: dict) -> str | None:
     Der Pfad zählt mit, nicht nur der Dateiname: bei Nextcloud und Daphne
     trägt der Ordnername die Information ("Uebungsblaetter/Loesung.pdf").
     """
-    from ..filetypes import datei_ueberspringen
+    from ..filetypes import datei_ueberspringen, endung_erlaubt
 
-    return datei_ueberspringen(name, dateiregeln(fach))
+    regeln = dateiregeln(fach)
+    if regeln.get("endungen") is None and not endung_erlaubt(name):
+        return "Audio/Video im Standard abgewählt"
+    return datei_ueberspringen(name, regeln)
 
 
 def melde_uebersprungen(name: str, grund: str) -> None:

@@ -501,11 +501,9 @@ final class AppModel: ObservableObject {
         } else {
             args += ["--standard"]
         }
-        if !stichworte.isEmpty {
-            args += ["--ausschluss-stichworte", stichworte.joined(separator: ",")]
-        }
-        if let includeStichworte, includeStichworte {
-            args += ["--include-stichworte"]
+        args += ["--ausschluss-stichworte", stichworte.joined(separator: ",")]
+        if let includeStichworte {
+            args.append(includeStichworte ? "--include-stichworte" : "--no-include-stichworte")
         }
         runFach(args)
     }

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# Unterstützte Endungen (inklusive führendem Punkt, kleingeschrieben)
+# Bekannte Dateiendungen für die Erkennung anhand einer Download-URL.
 SUPPORTED_EXTENSIONS = {
     # Dokumente & Präsentationen
     ".pdf", ".pptx", ".ppt", ".docx", ".doc", ".xlsx", ".xls",
@@ -23,14 +23,18 @@ SUPPORTED_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".svg", ".gif",
 }
 
-# Medienformate: nie herunterladen. Video/Audio ist genau der Fall, in dem
-# ein nachträglicher Skip den Download nicht mehr einspart, sondern nur
-# die Ausgabe verzögert – der volle Transfer ist da schon gelaufen.
-MEDIA_EXTENSIONS = {
+# Audio und Video werden im Standard vor dem Transfer ausgeschlossen.
+VIDEO_EXTENSIONS = (
     ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".flv", ".wmv",
-    ".mpg", ".mpeg", ".3gp", ".ogv", ".mts", ".m2ts",
+    ".mpg", ".mpeg", ".3gp", ".ogv", ".mts", ".m2ts", ".3g2", ".asf",
+    ".f4v", ".m2v", ".vob",
+)
+AUDIO_EXTENSIONS = (
     ".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".opus", ".wma",
-}
+    ".aif", ".aiff", ".amr", ".au", ".ac3", ".mka", ".oga", ".mp2",
+    ".mid", ".midi",
+)
+MEDIA_EXTENSIONS = frozenset(VIDEO_EXTENSIONS + AUDIO_EXTENSIONS)
 
 MEDIA_MIME_PREFIXES = ("video/", "audio/")
 
@@ -157,21 +161,12 @@ ENDUNGEN_NACH_TYP: dict[str, tuple[str, ...]] = {
     "tabelle": (".csv", ".tsv", ".xlsx", ".xls", ".ods"),
     "bild": (".png", ".jpg", ".jpeg", ".svg", ".gif", ".bmp", ".tiff",
              ".webp", ".heic"),
-    "video": (".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".flv",
-              ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv", ".mts", ".m2ts"),
-    "audio": (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".opus",
-              ".wma"),
+    "video": VIDEO_EXTENSIONS,
+    "audio": AUDIO_EXTENSIONS,
     "archiv": (".zip", ".tar.gz", ".tgz", ".gz", ".7z", ".rar", ".bz2",
                ".xz"),
     "sonstiges": (".epub", ".mobi", ".ics", ".vcf"),
 }
-
-_ALLE_ENDUNGEN: frozenset[str] = frozenset(
-    e for gruppe in ENDUNGEN_NACH_TYP.values() for e in gruppe
-)
-# Endungen, die es in SUPPORTED_EXTENSIONS nicht gibt, aber die die App
-# anbieten darf: sie werden vorher nie geladen, sondern erst jetzt freigegeben.
-NUR_AUSWAHL = _ALLE_ENDUNGEN - SUPPORTED_EXTENSIONS
 
 # Der Vorrat, den die Oberfläche zeigt: alle bekannten Endungen, absteigend
 # nach Typ. Medien sind enthalten – sie sind genau die, die man aus Performance-
@@ -267,13 +262,7 @@ def normalisiere_endungen(endungen) -> list[str]:
 def erlaubte_endungen(erlaubt=None) -> set[str] | None:
     """Welche Endungen ein Download zulässt.
 
-    ``None`` (Vorgabe) heißt: der Nutzer hat nichts gewählt – der Aufrufer
-    entscheidet dann selbst über seinen Default (``is_supported_file`` bzw. die
-    eigene Menge des Quellen-Plugins). Bewusst *kein* stiller Default hier:
-    ein Feature darf das Verhalten vor den Datei-Regeln nicht verändern,
-    sonst hätte der erste Sync nach dem Update plötzlich alle Videos mit.
-    Eine leere Liste heißt: nichts herunterladen (die Quelle liefert dann
-    nur noch Ordnerstruktur).
+    ``None`` steht für den Standard, eine leere Liste für keine Dateien.
     """
     if erlaubt is None:
         return None
@@ -288,13 +277,11 @@ def erlaubte_endungen(erlaubt=None) -> set[str] | None:
 def endung_erlaubt(name: str, erlaubt=None) -> bool:
     """Darf genau diese Datei geladen werden?
 
-    Ohne Auswahl gilt exakt ``is_supported_file``, also das Verhalten von vor
-    den Datei-Regeln. Medien zählen bewusst nicht dazu: Videos und Audio waren
-    vorher ausgeschlossen, und eine Vorauswahl, die von selbst welche
-    mitnimmt, wäre eine Verhaltensänderung ohne Zutun des Nutzers.
+    Im Standard dürfen Dateien jeder Endung außer Audio und Video mit.
+    Eine explizite Auswahl gilt genau wie gespeichert.
     """
     if erlaubt is None:
-        return is_supported_file(name)
+        return not is_media_file(name)
     menge = erlaubte_endungen(erlaubt)
     # erlaubte_endungen liefert nur None, wenn erlaubt None ist – das ist
     # oben bereits ausgeschlossen, menge ist also immer eine Menge.

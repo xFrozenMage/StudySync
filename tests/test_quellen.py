@@ -483,11 +483,11 @@ _DAV = """<?xml version="1.0"?>
 </d:multistatus>"""
 
 
-def test_nextcloud_holt_ohne_auswahl_nur_seinen_alten_satz():
+def test_nextcloud_laesst_unbekannte_endungen_durch_und_schliesst_medien_aus():
     from iliascore.quellen import nextcloud
     baum = nextcloud.WebSession.walk(_Sitzung(_DAV))
     endungen = {p.rsplit(".", 1)[-1] for p in baum}
-    assert endungen == {"pdf"}
+    assert endungen == {"pdf", "psb"}
 
 
 def test_nextcloud_laesst_gewaehlte_endung_durch():
@@ -508,9 +508,7 @@ def test_nextcloud_sync_reicht_die_auswahl_an_walk():
 def test_nextcloud_ermittelt_ohne_filter_alle_endungen():
     """Die Discovery zeigt, was im Share liegt – nicht, was der Sync nimmt.
 
-    Der Unterschied ist der ganze Punkt: `.mp4` und `.psb` fliegen ohne Auswahl
-    raus, sind aber vorhanden. Wer sie in den Datei-Regeln ankreuzt, erwartet
-    genau sie – also müssen sie in der Liste stehen.
+    Auch das standardmäßig ausgeschlossene `.mp4` erscheint in der Auswahl.
     """
     from iliascore.quellen import nextcloud
     endungen = nextcloud.WebSession.alle_endungen(_Sitzung(_DAV))

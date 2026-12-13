@@ -47,15 +47,17 @@ class HtmlpageTest(unittest.TestCase):
           <a href="code/starter.zip">Starter Code</a>
           <a href="uebung.py">Python Skript</a>
           <a href="demo.ipynb">Jupyter Notebook</a>
+          <a href="code/isrs_blatt5.reti">RETI-Code</a>
           <a href="audio.mp3">Ignoriertes Audio</a>
         </body></html>
         """
         result = htmlpage.parse_pdf_links(html, "https://ex.org/kurs/")
-        self.assertEqual(len(result), 3)
+        self.assertEqual(len(result), 4)
         names = {name for _, name, _ in result}
         self.assertIn("starter.zip", names)
         self.assertIn("uebung.py", names)
         self.assertIn("demo.ipynb", names)
+        self.assertIn("isrs_blatt5.reti", names)
         self.assertNotIn("audio.mp3", names)
 
     def test_direct_pdf_entry(self):

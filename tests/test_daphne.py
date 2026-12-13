@@ -153,6 +153,7 @@ def test_collect_files_mock(tmp_path):
 
     mock_redirect_resp = MagicMock()
     mock_redirect_resp.__enter__.return_value = mock_redirect_resp
+    mock_redirect_resp.headers = {"Content-Type": "text/html"}
     mock_redirect_resp.geturl.return_value = "https://ac.informatik.uni-freiburg.de/teaching/ws25_26/algo.php"
     # Lesbarer als `read.return_value`: Der Body wird in Chunk-Größe
     # abgefragt (`read(65536)`), und nach dem letzten Stück kommt ein leeres

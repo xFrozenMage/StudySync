@@ -1,7 +1,7 @@
 """Allgemeine HTML-Seite: lädt verlinkte Dateien einer Website ohne Login.
 
 Die gegebene Seite (z.B. eine Wiki-Seite oder Vorlesungsseite) wird per
-GET geladen. Alle <a href="...">-Links, deren Ziel auf .pdf endet, werden
+GET geladen. Direkte Datei-Links werden
 aufgelöst (relativ wie absolut, auch auf anderen Hosts) und sortiert
 heruntergeladen. Der Ordner-Kontext für den Sorter kommt aus dem URL-Pfad
 der Datei, sodass z.B. ".../folien/vorlesung-01.pdf" nach Folien/ und
@@ -19,7 +19,6 @@ from pathlib import Path
 from .. import filetypes
 from .. import downloadlimit, gueltigkeit, hostlimiter, tls
 from .. import versions
-from ..filetypes import is_supported_file
 from ._support import melde_uebersprungen, ueberspringgrund
 
 from html.parser import HTMLParser
@@ -97,7 +96,19 @@ def _page_html(link: str, timeout: float = 60.0) -> tuple[str, str]:
     return data.decode("utf-8", "replace"), endziel[-1]
 
 
-def parse_pdf_links(html: str, base: str, endungen=None) -> list[tuple[str, str, str]]:
+def ist_web_datei(pfad: str, endungen=None, *, mit_medien: bool = False) -> bool:
+    endung = filetypes.endung_aus_name(pfad)
+    if endungen is not None:
+        return endung in endungen
+    # Bei HTML-Quellen muss der Link erst als Dateilink erkennbar sein.
+    return (bool(endung) and not pfad.endswith("/")
+            and endung not in {".htm", ".html", ".xhtml", ".shtml", ".php", ".asp",
+                               ".aspx", ".jsp", ".jspx", ".cgi", ".cfm", ".do"}
+            and (mit_medien or filetypes.endung_erlaubt(pfad)))
+
+
+def parse_pdf_links(html: str, base: str, endungen=None, *,
+                    mit_medien: bool = False) -> list[tuple[str, str, str]]:
     """Alle Download-Links im HTML als (ordner, dateiname, url), dedupliziert und sortiert."""
     gefunden: dict[str, tuple[str, str, str]] = {}
     seite = SeitenLinks(html)
@@ -111,7 +122,7 @@ def parse_pdf_links(html: str, base: str, endungen=None) -> list[tuple[str, str,
         if t.scheme not in ("http", "https") or not t.hostname:
             continue
         path = urllib.parse.unquote(t.path)
-        if not (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
+        if not ist_web_datei(path, endungen, mit_medien=mit_medien):
             continue
         name = Path(path).name
         if not name:
@@ -125,31 +136,33 @@ def parse_pdf_links(html: str, base: str, endungen=None) -> list[tuple[str, str,
 parse_file_links = parse_pdf_links
 
 
-def _direct_pdf_entry(link: str, endungen=None) -> tuple[str, str, str] | None:
+def _direct_pdf_entry(link: str, endungen=None, *, mit_medien: bool = False) -> tuple[str, str, str] | None:
     """Wenn der Link selbst direkt auf eine unterstützte Datei zeigt: (ordner, name, url)."""
     t = urllib.parse.urlparse(link or "")
     if t.scheme not in ("http", "https") or not t.netloc:
         return None
     path = urllib.parse.unquote(t.path)
-    if not (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
+    if not ist_web_datei(path, endungen, mit_medien=mit_medien):
         return None
     name = Path(path).name
     folder = path.rsplit("/", 1)[0].lstrip("/") if "/" in path else ""
     return (folder, name, _kodiere_url(link))
 
 
-def collect_pdfs(link: str, endungen=None) -> list[tuple[str, str, str]]:
+def collect_pdfs(link: str, endungen=None, *, mit_medien: bool = False) -> list[tuple[str, str, str]]:
     """Alle Dateien der Quelle als (ordner, dateiname, url).
 
     Der Link zeigt entweder direkt auf eine Datei oder auf eine Seite,
     deren direkte Download-Links eingesammelt werden (Unterseiten werden nicht
     gekrochen).
     """
-    direkt = _direct_pdf_entry(link, endungen)
+    direkt = _direct_pdf_entry(link, endungen, mit_medien=mit_medien)
     if direkt is not None:
         return [direkt]
+    if filetypes.is_media_file(urllib.parse.unquote(urllib.parse.urlparse(link).path)):
+        return []
     html, basis = _page_html(link)
-    return parse_pdf_links(html, basis, endungen)
+    return parse_pdf_links(html, basis, endungen, mit_medien=mit_medien)
 
 
 collect_files = collect_pdfs
@@ -242,7 +255,7 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
     if not link:
         raise ValueError("Website-Bindung hat keinen Link.")
     return sorted({e for e in (filetypes.endung_aus_name(name)
-                               for _, name, _ in collect_pdfs(link, filetypes.AUSWAHL_ENDUNGEN)) if e})
+                               for _, name, _ in collect_pdfs(link, mit_medien=True)) if e})
 
 
 def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
@@ -258,7 +271,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None):
     if not link:
         raise ValueError("Link-Fach hat keinen Link.")
     auswahl = (fach.get("dateiregeln") or {}).get("endungen")
-    pdfs = collect_pdfs(link) if auswahl is None else collect_pdfs(link, filetypes.erlaubte_endungen(auswahl))
+    pdfs = collect_pdfs(link, filetypes.erlaubte_endungen(auswahl), mit_medien=True)
     # Was die Seite verlinkt, gilt auch ohne Download – die Aufzählung oben
     # ist der komplette Bestand. Damit sind die Datei-Regeln dieser Bindung
     # nach jedem Sync aktuell, ohne dass die Seite ein zweites Mal gelesen

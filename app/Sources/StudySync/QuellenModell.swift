@@ -210,7 +210,7 @@ enum Quellen {
 /// und die Oberfläche würde Endungen anbieten, die der Sync nicht erkennt.
 struct DateitypAntwort: Codable {
     let typen: [DateitypGruppe]
-    /// Was ohne jede Auswahl geladen würde.
+    /// Welche der bekannten Endungen im Standard freigegeben sind.
     let standard: [String]
 
     struct DateitypGruppe: Codable, Identifiable, Equatable {

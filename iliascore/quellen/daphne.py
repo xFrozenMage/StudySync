@@ -26,7 +26,6 @@ from pathlib import Path
 from .. import downloadlimit, filetypes, gueltigkeit, hostlimiter, tls, versions
 from . import website as htmlpage
 from ._support import melde_uebersprungen, ueberspringgrund
-from ..filetypes import is_supported_file
 from ..organize import Sorter
 
 DAPHNE_HOST = "daphne.tf.uni-freiburg.de"
@@ -431,7 +430,8 @@ def _folder_fuer_daphne_datei(url_or_path: str, link_text: str = "") -> str:
     return ""
 
 
-def collect_files(course_url: str, session: DaphneSession | None = None, endungen=None) -> list[tuple[str, str, str]]:
+def collect_files(course_url: str, session: DaphneSession | None = None, endungen=None,
+                  *, mit_medien: bool = False) -> list[tuple[str, str, str]]:
     """Sammelt alle herunterladbaren Dateien eines Daphne-Kurses.
 
     Rückgabe: Liste von (ordner, dateiname, url), dedupliziert.
@@ -461,11 +461,13 @@ def collect_files(course_url: str, session: DaphneSession | None = None, endunge
 
         # Prüfe, ob es sich direkt um eine unterstützte Datei handelt
         path = urllib.parse.unquote(t.path)
-        if (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
+        if t.scheme in ("http", "https") and t.hostname and htmlpage.ist_web_datei(path, endungen, mit_medien=mit_medien):
             name = Path(path).name
             if name:
                 folder = _folder_fuer_daphne_datei(path, link_text)
                 gefundene_dateien.setdefault(target, (folder, name, target))
+            continue
+        if filetypes.is_media_file(path):
             continue
 
         # Ein Host-Name endet nie mit einem Slash. Die alte Bedingung
@@ -510,7 +512,7 @@ def collect_files(course_url: str, session: DaphneSession | None = None, endunge
                 target = urllib.parse.urljoin(subpage, href)
                 t = urllib.parse.urlparse(target)
                 path = urllib.parse.unquote(t.path)
-                if (is_supported_file(path) if endungen is None else filetypes.endung_aus_name(path) in endungen):
+                if t.scheme in ("http", "https") and t.hostname and htmlpage.ist_web_datei(path, endungen, mit_medien=mit_medien):
                     name = Path(path).name
                     if name:
                         folder = _folder_fuer_daphne_datei(path, link_text)
@@ -530,11 +532,13 @@ def collect_files(course_url: str, session: DaphneSession | None = None, endunge
             req.add_header("User-Agent", "StudySync/0.1")
             with sess._opener.open(req, timeout=15.0) as resp:
                 final_url = resp.geturl()
+                if filetypes.is_media_file("", resp.headers.get("Content-Type", "")):
+                    continue
                 ext_html = downloadlimit.lies_listung(resp).decode("utf-8", "replace")
 
             # Nur externe Webseiten durchsuchen, nicht zurück zu Daphne
             if urllib.parse.urlparse(final_url).hostname != DAPHNE_HOST:
-                ext_files = htmlpage.parse_pdf_links(ext_html, final_url, endungen)
+                ext_files = htmlpage.parse_pdf_links(ext_html, final_url, endungen, mit_medien=mit_medien)
                 for f_folder, f_name, f_url in ext_files:
                     folder = f_folder or _folder_fuer_daphne_datei(f_url, f_name)
                     gefundene_dateien.setdefault(f_url, (folder, f_name, f_url))
@@ -562,8 +566,7 @@ def sync_fach(fach: dict, target_root: Path, on_file=None, pw=None,
         raise ValueError("Daphne-Fach hat keinen Link.")
 
     auswahl = (fach.get("dateiregeln") or {}).get("endungen")
-    opts = {} if auswahl is None else {"endungen": filetypes.erlaubte_endungen(auswahl)}
-    files = collect_files(link, session=sess, **opts)
+    files = collect_files(link, session=sess, endungen=filetypes.erlaubte_endungen(auswahl), mit_medien=True)
     # `collect_files` hat den Kurs eben vollständig durchsucht (Kursseite,
     # Unterseiten, verlinkte Lehrstuhlseiten). Die Dateinamen sind damit
     # bekannt – sie nur noch in den Endungen-Cache zu schreiben kostet nichts
@@ -649,7 +652,7 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
             sess.login(creds[0], creds[1])
 
     return sorted({e for e in (filetypes.endung_aus_name(n)
-                               for _, n, _ in collect_files(link, session=sess, endungen=filetypes.AUSWAHL_ENDUNGEN))
+                               for _, n, _ in collect_files(link, session=sess, mit_medien=True))
                    if e})
 
 

@@ -92,7 +92,7 @@ def test_website_sync_callback_uebernimmt_keine_identische_nutzerdatei(tmp_path,
     dest = Sorter(fach, tmp_path).final_dest('', 'Skript.pdf')
     dest.parent.mkdir(parents=True)
     dest.write_bytes(body)
-    monkeypatch.setattr(website, 'collect_pdfs', lambda _: [('', 'Skript.pdf', 'https://example.org/a.pdf')])
+    monkeypatch.setattr(website, 'collect_pdfs', lambda *args, **kwargs: [('', 'Skript.pdf', 'https://example.org/a.pdf')])
     fetch = mock.Mock(return_value=(200, body, {'ETag': '"v1"'}))
     monkeypatch.setattr(website.tls, 'fetch', fetch)
     for _ in range(2):

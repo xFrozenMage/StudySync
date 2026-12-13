@@ -134,7 +134,7 @@ def target_path(fach: dict, cdir: Path, folder_context: str, filename: str) -> P
         custom_kw = regelen.get("uebung") or []
         week = weekdetect.detect_week(text, custom_keywords=custom_kw)
         base = cdir / kind["uebung"]
-        if week:
+        if week is not None:
             return base / f"Woche {week:02d}" / filename
         return base / filename
     return cdir / kind.get(art, kind["sonstiges"]) / filename

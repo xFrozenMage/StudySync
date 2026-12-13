@@ -204,30 +204,14 @@ private struct MaterialQuellenZeile: View {
 ///    kein Login). Mit sichtbarem Hinweis, denn das ist ein Schätzwert und
 ///    kein Befund.
 ///
-    /// Ohne Python-Backend (`model.dateitypen == nil`) fällt die Auswahl auf den
-    /// Ermittlungsstand der Bindung zurück – der ist aus derselben Engine, ist
-    /// aber der *bessere* Beleg. Erst wenn beides fehlt, wird nichts angeboten:
-    /// eine in Swift gebaute Liste könnte Endungen nennen, die der Sync nicht
-    /// kennt.
 struct DateiregelnSicht: View {
     @EnvironmentObject var model: AppModel
     let fach: Fach
     let bindung: QuellenBindung
 
-    /// Arbeitskopie: erst speichern, wenn der Nutzer „Übernehmen" drückt. Beim
-    /// localen State würde jeder Klick sofort nach config.json schreiben.
-    @State private var endungen: Set<String> = []
+    /// Erst eine Änderung an den Häkchen macht aus dem Standard eine feste Auswahl.
+    @State private var endungsauswahl: Set<String>?
     @State private var stichworte: [String] = []
-    /// true = die Bindung steht auf „Standard" (keine Auswahl gespeichert).
-    ///
-    /// Der Wert wird nirgends angezeigt und nirgends umgeschaltet – er
-    /// entscheidet nur, was beim Speichern geschrieben wird. Solange der
-    /// Nutzer nichts anfasst, bleibt er true, damit eine unberührte Liste nicht
-    /// als explizite Auswahl in config.json landet: `nil` heißt „die Dateimenge
-    /// dieser Quelle", eine Liste heißt „genau diese Endungen" – und Nextcloud
-    /// hat eine andere Grundmenge als die globale Liste.
-    @State private var standard: Bool = true
-    /// Hat der Nutzer an den Endungen etwas geändert?
     @State private var includeStichworte: Bool = false
     @State private var angefasst: Bool = false
     @State private var geladen = false
@@ -252,12 +236,9 @@ struct DateiregelnSicht: View {
         gespeichert = false
         ausstehend = true
         speichernTask?.cancel()
-        let endungen = self.endungen
+        let endungen = expliziteEndungen?.sorted()
         let stichworte = self.stichworte
         let include = self.includeStichworte
-        // nil = Standard, nicht []. Sonst hieße das leere Feld „keine Dateien"
-        // und das wäre stiller Datenverlust.
-        let alsStandard = standard && !angefasst
         speichernTask = Task {
             if !flush {
                 try? await Task.sleep(nanoseconds: 400_000_000)
@@ -265,7 +246,7 @@ struct DateiregelnSicht: View {
             guard !Task.isCancelled else { return }
             model.setzeDateiregeln(
                 fach: fach, bindung: bindung,
-                endungen: alsStandard ? nil : endungen.sorted(),
+                endungen: endungen,
                 stichworte: stichworte,
                 includeStichworte: include)
             ausstehend = false
@@ -299,9 +280,7 @@ struct DateiregelnSicht: View {
     /// nächsten Python-Update still abweichen – die Oberfläche griffe dann
     /// Endungen aus, die der Sync nicht kennt.
     private var medienEndungen: Set<String> {
-        let gruppen = ermittlung?.istErmittelt == true
-            ? (ermittlung?.typen ?? [])
-            : (model.dateitypen?.typen ?? [])
+        let gruppen = (model.dateitypen?.typen ?? []) + (ermittlung?.typen ?? [])
         return Set(gruppen
             .filter { $0.typ == "video" || $0.typ == "audio" }
             .flatMap(\.endungen))
@@ -314,20 +293,12 @@ struct DateiregelnSicht: View {
         medienEndungen.intersection(sichtbareEndungen)
     }
 
-    /// Die Vorauswahl: alles Ermittelte **ohne** Medien.
-    ///
-    /// Vorher war „alles angeklickt", und der Kurs mit einem `.mp4` und einem
-    /// `.pdf` sah damit aus, als läge das Video beim Sync neben dem Skript.
-    /// Genau das ist es aber nicht: `run.py` bricht bei Medien **vor** dem
-    /// Transfer ab („Mediendatei wird übersprungen") – ein nachträglicher
-    /// Skip spart nichts, weil die Datei dann schon gelaufen wäre. Die Kästchen
-    /// haben also etwas behauptet, was nie eintritt.
-    ///
-    /// Medien sind hier abgewählt, aber anklickbar: bei Nextcloud, Daphne und
-    /// Website führen eigene Download-Wege an diesem Skip vorbei, dort ist die
-    /// Auswahl also wirksam.
-    private var vorauswahl: Set<String> {
-        Set(sichtbareEndungen).subtracting(medienEndungen)
+    private var expliziteEndungen: Set<String>? {
+        endungsauswahl ?? bindung.regeln.endungen.map(Set.init)
+    }
+
+    private var endungen: Set<String> {
+        expliziteEndungen ?? Set(sichtbareEndungen).subtracting(medienEndungen)
     }
 
     /// Ohne Ermittlung wird die globale Liste gezeigt – das ist eine Annahme,
@@ -378,23 +349,12 @@ struct DateiregelnSicht: View {
         }
         .onAppear {
             guard !geladen else { return }
-            // Initialwerte laden, aber die .onChange-Handler (endungen?,
-            // includeStichworte, stichworte) müssen nicht sofort als
-            // „Benutzer hat was geändert" feuern (Bug 88). Verzögere laden=true.
-            standard = bindung.regeln.endungen == nil
-            endungen = bindung.regeln.endungen.map(Set.init) ?? vorauswahl
+            // Die Initialwerte der Stichwortfilter sollen nicht sofort speichern.
             stichworte = bindung.regeln.ausschlussStichworte ?? []
             includeStichworte = bindung.regeln.includeStichworte ?? false
             DispatchQueue.main.async {
                 self.geladen = true
             }
-        }
-        // Nach einer Ermittlung die Arbeitskopie nachziehen – aber nur solange
-        // der Nutzer nichts angefasst hat. Sonst würde ein Klick auf
-        // „Neu ermitteln" seine Auswahl verschieben.
-        .onChange(of: ermittlung?.geprueft ?? 0) { _, _ in
-            guard !angefasst else { return }
-            endungen = vorauswahl
         }
         // Die Stichworte kommen als Binding aus dem Chips-Feld; für den
         // Speichern brauchen sie denselben Weg wie die Endungen.
@@ -432,7 +392,7 @@ struct DateiregelnSicht: View {
                     Spacer()
                     Button(alleGewaehlt ? "Alle abwählen" : "Alle wählen") {
                         withAnimation {
-                            endungen = alleGewaehlt ? [] : Set(sichtbareEndungen)
+                            endungsauswahl = alleGewaehlt ? [] : Set(sichtbareEndungen)
                             angefasst = true
                             speichern()
                         }
@@ -473,10 +433,7 @@ struct DateiregelnSicht: View {
                 hinweis
 
                 if !sichtbareMedienEndungen.isEmpty {
-                    Label("Grau ausgewählt sind Audio und Video ("
-                          + "\(sichtbareMedienEndungen.count) von "
-                          + "\(sichtbareEndungen.count)): große Dateien, "
-                          + "die den Sync lang machen. Sie sind nicht vorgewählt.",
+                    Label("Audio und Video sind in der Standardauswahl abgewählt.",
                           systemImage: "speaker.slash")
                         .font(.system(size: 10, design: .rounded))
                         .foregroundStyle(.secondary)
@@ -496,11 +453,13 @@ struct DateiregelnSicht: View {
                                             gewaehlt: endungen.contains(endung),
                                             medien: medienEndungen.contains(endung)) {
                                     withAnimation(.easeInOut(duration: 0.12)) {
-                                        if endungen.contains(endung) {
-                                            endungen.remove(endung)
+                                        var auswahl = endungen
+                                        if auswahl.contains(endung) {
+                                            auswahl.remove(endung)
                                         } else {
-                                            endungen.insert(endung)
+                                            auswahl.insert(endung)
                                         }
+                                        endungsauswahl = auswahl
                                         angefasst = true
                                         speichern()
                                     }
@@ -558,8 +517,8 @@ struct DateiregelnSicht: View {
     /// Diese Zeile ist nur noch die Ansage, was gerade gilt.
     private var zeile: some View {
         HStack(spacing: 8) {
-            if !angefasst {
-                Text("Unverändert: es gilt exakt, was vorher galt.")
+            if expliziteEndungen == nil {
+                Text("Standardauswahl aktiv")
                     .font(.system(size: 10, design: .rounded))
                     .foregroundStyle(.secondary)
             } else if endungen.isEmpty {
@@ -571,7 +530,7 @@ struct DateiregelnSicht: View {
                 // Zähler gegen die Liste, die das Fenster zeigt – nicht gegen
                 // die globale: bei einer ermittelten Quelle wäre „3 von 90"
                 // irreführend, weil 87 davon gar nicht existieren.
-                Text("\(endungen.count) von \(sichtbareEndungen.count) "
+                Text("\(endungen.intersection(sichtbareEndungen).count) von \(sichtbareEndungen.count) "
                      + "Endungen gewählt")
                     .font(.system(size: 10, design: .rounded))
                     .foregroundStyle(.secondary)
@@ -596,12 +555,6 @@ struct DateiregelnSicht: View {
 private struct EndungsChip: View {
     let endung: String
     let gewaehlt: Bool
-    /// Ausgegraut: eine Medien-Endung, die nicht angeklickt ist. Sie bleibt
-    /// anklickbar – bei manchen Quellen ist die Auswahl wirksam –, sieht aber
-    /// aus, wie sie gemeint ist: standardmäßig läuft sie nicht mit.
-    ///
-    /// Ohne Vorgabewert: ein `let` mit Initialisierung taucht nicht im
-    /// Memberwise-Init auf, der Parameter wäre beim Aufruf nicht setzbar.
     let medien: Bool
     let onKlick: () -> Void
 
@@ -629,9 +582,7 @@ private struct EndungsChip: View {
         }
         .buttonStyle(.plain)
         .help(zurueckgestellt
-              ? "\(endung) ist Audio/Video und standardmäßig nicht ausgewählt – "
-                + "große Dateien, die den Sync lang machen. Bei ILIAS werden sie "
-                + "ohnehin nie übertragen."
+              ? "\(endung) für den Download von Audio oder Video auswählen"
               : endung)
     }
 }

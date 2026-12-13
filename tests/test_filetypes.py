@@ -108,12 +108,6 @@ class MedienSkipWirktTest(unittest.TestCase):
             set())
 
 
-# --- Vorgabe-Verhalten der Datei-Regeln -------------------------------
-#
-# Kernversprechen: wer nichts anklickt, bekommt exakt den Stand von vor den
-# Datei-Regeln. Medien gehören nicht dazu – sie waren vorher ausgeschlossen,
-# und ein Update, das sie von selbst mitnimmt, holt GB statt Übungsblätter.
-
 class TestDateiRegeln(unittest.TestCase):
 
     def test_ohne_regeln_ist_alles_wie_vorher(self):
@@ -128,6 +122,10 @@ class TestDateiRegeln(unittest.TestCase):
         for name in ("Loesung03.mp4", "vorlesung.MOV", "ton.mp3"):
             self.assertFalse(filetypes.endung_erlaubt(name))
             self.assertIsNone(filetypes.datei_ueberspringen(name, {}))
+
+    def test_unbekannte_endungen_sind_im_standard_erlaubt(self):
+        self.assertTrue(filetypes.endung_erlaubt("isrs_blatt5.reti"))
+        self.assertTrue(filetypes.endung_erlaubt("README"))
 
     def test_auswahl_schaltet_medien_ein(self):
         regeln = {"endungen": [".pdf", ".mp4"]}

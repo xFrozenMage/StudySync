@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         }
         NotificationCenter.default.addObserver(forName: .syncStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                self?.aktualisiereStatus()
+                self?.aktualisiereIcon()
                 self?.aktualisiereSyncAnimation()
             }
         }
@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         }
         NotificationCenter.default.addObserver(forName: .updateStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                self?.aktualisiereStatus()
+                self?.aktualisiereIcon()
             }
         }
         // System-Signale, mit denen sich „Nutzer drückt ⌘Q“ von „macOS fährt
@@ -563,7 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         menue.delegate = self
         item.menu = menue
         statusItem = item
-        aktualisiereStatus()
+        aktualisiereIcon()
         aktualisiereDropEinstellung()
     }
 
@@ -652,19 +652,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         "\(model.faecher.count) Fach/Fächer konfiguriert"
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        // AppKit erlaubt Änderungen an Untermenüs beim Vorbereiten des Menüs.
+        // In menuWillOpen ist das Menü bereits für die Anzeige aufgebaut.
         infoAutoSync?.title = model.autoSyncInfo
         infoLetzterSync?.title = model.letzterSyncInfo
         infoFaecher?.title = fachZeile
         AppUpdate.shared.pruefe()
-        aktualisiereStatus()
-    }
-
-    /// Icon + Fehler-/Update-Eintrag an den letzten Status anpassen. Wird beim
-    /// Menü-Öffnen und über die Notifications (`.syncStatusGeaendert`,
-    /// `.updateStatusGeaendert`) aufgerufen.
-    private func aktualisiereStatus() {
-        aktualisiereIcon()
         aktualisiereFehlerMenue()
         aktualisiereUpdateMenue()
         aktualisiereFachMenues()

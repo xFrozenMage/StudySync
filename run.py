@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -792,7 +793,11 @@ class _StoppKontext(threading.local):
 _STOOP = _StoppKontext()
 
 
-def get_pdf(opener, href: str) -> bytes | None:
+class _MediendateiUebersprungen(Exception):
+    """Die Antwort meldet Audio oder Video, bevor ihr Inhalt gelesen wird."""
+
+
+def get_pdf(opener, href: str, medien_erlaubt: bool = False) -> bytes | None:
     """GET-Request: liefert den Dateiinhalt (nur bei 200/206).
 
     Der Timeout gilt pro Socket-Operation; das globale Default-Timeout wird
@@ -821,8 +826,10 @@ def get_pdf(opener, href: str) -> bytes | None:
         hostlimiter.wartez(href)
         try:
             with opener.open(req, timeout=120) as resp:
+                if not medien_erlaubt and filetypes.is_media_file("", resp.headers.get("Content-Type", "")):
+                    raise _MediendateiUebersprungen
                 return downloadlimit.lies_mit_grenze(resp, stopp=_STOOP.stopp)
-        except downloadlimit.ZuGrossError:
+        except (downloadlimit.ZuGrossError, _MediendateiUebersprungen):
             raise
         except downloadlimit.AbgebrochenError:
             # Kein Fehler: der Aufrufer hat selbst abgebrochen und liest das
@@ -963,7 +970,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
     try:
         basis = dest
         cname = sanitize(name)
-        sfx = filetypes.get_supported_extension(cname) or erlaubte_endung
+        sfx = erlaubte_endung or filetypes.endung_aus_name(cname)
         if sfx:
             dest = _sync_ziel(versions.dokument_ziel(basis.with_name(cname), href))
             if _is_valid_file(dest) and not pruefe_version and versions.ist_sync_eigentum(dest):
@@ -984,14 +991,25 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         if "filename=" in meta:
             disp = meta.split("filename=", 1)[1].split(";")[0].strip().strip('"')
 
+        raw_ctype = ctype.split(";", 1)[0].strip().lower()
+        url_pfad = urllib.parse.unquote(urllib.parse.urlsplit(href).path)
+        if not erlaubte_endung and (
+            filetypes.is_media_file(cname, raw_ctype)
+            or filetypes.is_media_file(disp)
+            or filetypes.is_media_file(url_pfad)
+        ):
+            groesse = _content_length(meta)
+            hinweis = f" ({groesse // (1024 * 1024)} MB)" if groesse > 0 else ""
+            print(f"  [überspringen] Mediendatei{hinweis}: {disp or cname}", flush=True)
+            return True
+
         if not sfx:
             if disp:
                 cname = sanitize(disp)
-                sfx = filetypes.get_supported_extension(cname)
+                sfx = filetypes.endung_aus_name(cname)
             if not sfx:
-                sfx = filetypes.get_supported_extension(href.split("?")[0])
+                sfx = filetypes.get_supported_extension(url_pfad)
 
-        raw_ctype = ctype.split(";")[0].strip().lower()
         if not sfx and raw_ctype in filetypes.MIME_TO_EXTENSION:
             sfx = filetypes.MIME_TO_EXTENSION[raw_ctype]
 
@@ -1026,17 +1044,6 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
                 print(f"  [überspringen] unverändert (HEAD): {dest.name}", flush=True)
                 return True
 
-        # Frühausstieg für Medien: Ohne das wird das komplette Video erst
-        # heruntergeladen und danach verworfen – und zwar bei JEDEM Sync
-        # erneut, weil der "vorhanden"-Check an `if sfx` hängt und mp4 kein
-        # sfx hat. Das war der Grund, warum das Überspringen länger dauerte
-        # als der Download der PDFs daneben.
-        if not sfx and filetypes.is_media_file(cname, raw_ctype):
-            groesse = _content_length(meta)
-            hinweis = f" ({groesse // (1024 * 1024)} MB)" if groesse > 0 else ""
-            print(f"  [überspringen] Mediendatei{hinweis}: {cname}", flush=True)
-            return True
-
         # Größengrenze, bevor überhaupt übertragen wird: Ein Semester-ZIP über
         # 15 MB wird nicht geladen und nicht entpackt. Steht die Größe nicht im
         # HEAD-Antwort, entscheidet derselbe Grenzwert weiter unten beim Lesen.
@@ -1049,7 +1056,13 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             return True
 
         try:
-            body = get_pdf(opener, href)
+            if erlaubte_endung:
+                body = get_pdf(opener, href, medien_erlaubt=True)
+            else:
+                body = get_pdf(opener, href)
+        except _MediendateiUebersprungen:
+            print(f"  [überspringen] Mediendatei: {cname}", flush=True)
+            return True
         except downloadlimit.ZuGrossError:
             print(f"  [überspringen] zu groß "
                   f"(Grenze {downloadlimit.grenze() / (1024 * 1024):.0f} MB, "
@@ -1070,13 +1083,13 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
                 sfx = magic
                 if not cname.lower().endswith(sfx):
                     cname = cname + sfx
-            elif raw_ctype.startswith("text/"):
+            elif raw_ctype in ("text/html", "application/xhtml+xml") and not disp:
+                print(f"  [fehler] HTML-Seite statt Datei: {cname}", flush=True)
+                return False
+            elif raw_ctype.startswith("text/") and not disp:
                 sfx = ".txt"
                 if not cname.lower().endswith(sfx):
                     cname = cname + sfx
-            else:
-                print(f"  [überspringen] nicht unterstütztes Format: {cname or name} ({ctype or 'unbekannt'})", flush=True)
-                return True
 
         dest = _sync_ziel(versions.dokument_ziel(basis.with_name(cname), href))
         if not body or (dest.suffix.lower() == ".pdf" and not body.startswith(b"%PDF")):
@@ -2315,6 +2328,9 @@ def cmd_fach(args):
         regeln = _dateiregeln_aus_args(args)
         if getattr(args, "standard", False):
             ziel.pop("regeln", None)
+            if regeln:
+                regeln.pop("endungen", None)
+                ziel["regeln"] = regeln
         elif regeln:
             alt = cfgmod.bindungs_regeln(ziel)
             alt.update(regeln)
@@ -3364,12 +3380,12 @@ def main():
     p_fdr.add_argument("--bindung", required=True, help="Kennung der Bindung (siehe 'fach quellen')")
     p_fdr.add_argument("--endungen", help="Dateiendungen (kommagetrennt); leer = keine")
     p_fdr.add_argument("--ausschluss-stichworte", help="Nie herunterladen (kommagetrennt)")
-    p_fdr.add_argument("--include-stichworte", action="store_true", default=None,
+    p_fdr.add_argument("--include-stichworte", action=argparse.BooleanOptionalAction,
                        help="Nur Dateien mit Stichworten herunterladen (invertiert Ausschluss)")
     p_fdr.add_argument("--ausschluss-stichworte-invert", action="store_true", default=None,
                        help="Alias für --include-stichworte")
     p_fdr.add_argument("--standard", action="store_true",
-                       help="Regeln entfernen: wieder exakt das Verhalten ohne Auswahl")
+                            help="Standard-Endungen verwenden. Stichwortregeln bei Bedarf angeben.")
     p_rm = fsub.add_parser("remove", help="Fach entfernen")
     p_rm.add_argument("--id", type=int, help="Fach per ID entfernen")
     p_rm.add_argument("--name", help="Fach per Name entfernen")
@@ -3458,10 +3474,7 @@ def main():
             return 0
         print(json.dumps({
             "typen": filetypes.endungen_nach_typ(),
-            # Was heute ohne Auswahl geladen würde. Die Oberfläche braucht das
-            # für den Ausgangszustand der Kontrollkästchen – und für den
-            # Hinweis, dass eine Auswahl nur gegenüber diesem Stand etwas ändert.
-            "standard": sorted(filetypes.SUPPORTED_EXTENSIONS),
+            "standard": sorted(set(filetypes.AUSWAHL_ENDUNGEN) - filetypes.MEDIA_EXTENSIONS),
         }, ensure_ascii=False, indent=2))
         return 0
 

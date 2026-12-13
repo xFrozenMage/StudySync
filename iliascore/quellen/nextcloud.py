@@ -18,13 +18,9 @@ from pathlib import Path
 from .. import downloadlimit, gueltigkeit, hostlimiter, tls
 from .. import filetypes
 from .. import versions
-from ..filetypes import SUPPORTED_EXTENSIONS
 from ._support import gewaehlte_endungen, melde_uebersprungen, ueberspringgrund
 
 NEXTCLOUD_TOKEN_RE = re.compile(r"/(?:index\.php/)?s/([A-Za-z0-9_-]+)")
-
-# Nur diese Endungen werden heruntergeladen (kein Video, Audio, etc.)
-KEEP_EXTENSIONS = set(SUPPORTED_EXTENSIONS)
 
 # Header, die niemals an einen fremden Host mitwandern dürfen, wenn ein
 # Redirect den Host wechselt (Bug 64): Cookie und requesttoken gehören zur
@@ -210,10 +206,8 @@ class WebSession:
         sparsamer, zum anderen stabiler als rekursives Listen einzelner
         Ordner, das der Server teils mit 503 beantwortet.
 
-        ``endungen`` ist die vom Nutzer gewählte Auswahl; ohne sie gilt
-        ``KEEP_EXTENSIONS``, also exakt der Stand vor den Datei-Regeln. Der
-        Filter sitzt hier bewusst *vor* dem Download statt erst im Sync: sonst
-        liefe der Server für Dateien, die ohnehin fliegen, erst noch an.
+        ``endungen`` ist die vom Nutzer gewählte Auswahl. Im Standard werden
+        Audio und Video schon vor dem Download ausgefiltert.
 
         ``beobachte`` sammelt alle Namen, die der PROPFIND **überhaupt**
         gesehen hat – auch die, die der Filter gerade verwirft. Das kostet
@@ -225,8 +219,7 @@ class WebSession:
         entscheiden, ohne *einen* Download-Request zu senden, ob sich eine
         Datei geändert hat. Auch das kostet nichts Extraes.
         """
-        erlaubt = KEEP_EXTENSIONS if endungen is None else endungen
-        return _alle_pfade(self, lambda name: filetypes.endung_erlaubt(name, erlaubt),
+        return _alle_pfade(self, lambda name: filetypes.endung_erlaubt(name, endungen),
                            beobachte=beobachte, meta=meta)
 
     def alle_endungen(self) -> set[str]:
