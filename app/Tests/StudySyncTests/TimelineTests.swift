@@ -84,6 +84,29 @@ final class TimelineTests: XCTestCase {
         XCTAssertEqual(gefunden?.resolvingSymlinksInPath(), erwartet.resolvingSymlinksInPath())
     }
 
+    func testLetzteFolieVerwendetNeuestesDatumImKonfiguriertenOrdner() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ziel = "Vorlesungsfolien"
+        let fach = Fach(id: 1, name: "Mathe", plan: [:], regeln: Fach.defaultRegeln,
+                        ziel: ["folie": ziel], extraktion: nil)
+        try datei(root, "\(ziel)/Woche 01/Einführung.pdf", 19)
+        let erwartet = try datei(root, "\(ziel)/Woche 02/Ableitungen.pptx", 26)
+        try datei(root, "Folien/Andere Vorlesung.pdf", 28)
+
+        let gefunden = TimelineScanner.letzteFolie(fach: fach, fachOrdner: root)
+        XCTAssertEqual(gefunden?.resolvingSymlinksInPath(), erwartet.resolvingSymlinksInPath())
+    }
+
+    func testLetzteFolieOhneFolienIstNil() throws {
+        let root = try ordner()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fach = Fach(id: 1, name: "Mathe", plan: [:], regeln: Fach.defaultRegeln,
+                        ziel: [:], extraktion: nil)
+
+        XCTAssertNil(TimelineScanner.letzteFolie(fach: fach, fachOrdner: root))
+    }
+
     func testErsterZeitpunktUeberlebtErsetzenUndGiltFuerMehrereFaecher() throws {
         let root = try ordner()
         defer { try? FileManager.default.removeItem(at: root) }

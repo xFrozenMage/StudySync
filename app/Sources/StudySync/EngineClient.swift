@@ -791,8 +791,22 @@ enum EngineError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .nonZero(let out): return "run.py beendete mit Fehler:\n\(out)"
-        case .timeout(let out): return "run.py brach nach Timeout ab (Sync zu lange ohne Rückkehr):\n\(out)"
+        case .nonZero(let out):
+            if Self.istVerbindungsfehler(out) {
+                if Self.istIliasAdresse(out) {
+                    return "Verbindung zu ILIAS fehlgeschlagen. Prüfe deine Internetverbindung und ggf. das Uni-VPN und versuche es erneut."
+                }
+                return "Die Verbindung zu einem benötigten Server ist fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut."
+            }
+            if Self.istLadeTimeout(out) {
+                if Self.istIliasAdresse(out) {
+                    return "ILIAS hat beim Laden nicht rechtzeitig geantwortet. Das kann an einer langsamen oder vorübergehend nicht erreichbaren Seite liegen. Prüfe deine Internetverbindung und ggf. das Uni-VPN und versuche es erneut."
+                }
+                return "Eine Seite hat beim Laden nicht rechtzeitig geantwortet. Sie kann langsam oder vorübergehend nicht erreichbar sein."
+            }
+            return "run.py beendete mit Fehler:\n\(out)"
+        case .timeout(let out):
+            return "Die Synchronisierung dauerte zu lange und wurde abgebrochen.\n\(out)"
         case .projektZugriff(let pfad):
             return "macOS verweigert StudySync den Zugriff auf die Projektdatei „\(pfad)“. "
                 + "Starte StudySync nach einem App-Update vollständig neu und versuche es erneut. "
@@ -802,5 +816,29 @@ enum EngineError: LocalizedError {
             guard let ursache, !ursache.isEmpty else { return grund }
             return "\(grund)\n\(ursache)"
         }
+    }
+
+    private static func istVerbindungsfehler(_ ausgabe: String) -> Bool {
+        let text = ausgabe.lowercased()
+        let netzwerkfehler = [
+            "net::err_connection_",
+            "net::err_internet_disconnected",
+            "net::err_name_not_resolved",
+            "net::err_network_changed",
+            "net::err_network_unreachable",
+            "net::err_address_unreachable",
+            "net::err_tunnel_connection_failed",
+            "net::err_proxy_connection_failed",
+        ]
+        return netzwerkfehler.contains { text.contains($0) }
+    }
+
+    private static func istLadeTimeout(_ ausgabe: String) -> Bool {
+        let text = ausgabe.lowercased()
+        return text.contains("page.goto:") && text.contains("timeout")
+    }
+
+    private static func istIliasAdresse(_ ausgabe: String) -> Bool {
+        ausgabe.localizedCaseInsensitiveContains("ilias.uni-freiburg.de")
     }
 }

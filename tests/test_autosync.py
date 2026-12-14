@@ -1,6 +1,13 @@
+import json
+import subprocess
+import tempfile
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import autosync
 from autosync import (
     BACKOFF_STUFEN,
     _alle_slots,
@@ -151,6 +158,43 @@ class BackoffTest(unittest.TestCase):
         bis, versuche = _lese_backoff(state, 1, jetzt)
         self.assertEqual(versuche, 0)
         self.assertIsNotNone(bis)
+
+
+class AutosyncAusgabeTest(unittest.TestCase):
+    def test_subprozessausgabe_fuehrt_stdout_und_stderr_zusammen(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / "config.json"
+            config.write_text(json.dumps({
+                "fach": [{
+                    "id": 1,
+                    "name": "Testfach",
+                    "plan": {tag: "00:00" for tag in autosync.WOCHENTAGE},
+                }]
+            }))
+            log_dir = root / "logs"
+            log = log_dir / "autosync.log"
+            zusammengefuehrt = (
+                "stdout: Sync startet\nstderr: Traceback und Netzwerkfehler\n"
+                + "Details " * 400
+            )
+
+            with (
+                patch.object(autosync, "CONFIG", config),
+                patch.object(autosync, "STATE", root / "state.json"),
+                patch.object(autosync, "MARKER_DIR", log_dir),
+                patch.object(autosync, "LOG", log),
+                patch.object(autosync, "_holeAutoLoginDaten", return_value={}),
+                patch(
+                    "autosync.subprocess.run",
+                    return_value=SimpleNamespace(returncode=1, stdout=zusammengefuehrt),
+                ) as run,
+            ):
+                self.assertEqual(autosync.main(), 1)
+
+            self.assertEqual(run.call_args.kwargs["stderr"], subprocess.STDOUT)
+            self.assertEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
+            self.assertIn(zusammengefuehrt, log.read_text())
 
 
 if __name__ == "__main__":

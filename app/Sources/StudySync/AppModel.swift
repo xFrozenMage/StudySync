@@ -1250,6 +1250,7 @@ final class AppModel: ObservableObject {
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
         let onZeile: (String) -> Void = { [weak self] zeile in
+            Benachrichtigung.logg(zeile)
             onLine(zeile)
             self?.behandeleEngineZeile(zeile)
         }
@@ -1359,6 +1360,7 @@ final class AppModel: ObservableObject {
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
         let onZeile: (String) -> Void = { [weak self] zeile in
+            Benachrichtigung.logg(zeile)
             onLine(zeile)
             self?.behandeleEngineZeile(zeile)
         }

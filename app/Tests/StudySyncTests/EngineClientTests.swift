@@ -125,4 +125,54 @@ final class EngineClientTests: XCTestCase {
         })
         XCTAssertEqual(versuche, 1)
     }
+
+    func testPlaywrightVerbindungsfehlerIstVerstaendlich() {
+        let fehler = EngineError.nonZero("""
+        Traceback (most recent call last):
+        playwright._impl._errors.Error: Page.goto: net::ERR_CONNECTION_RESET at https://ilias.uni-freiburg.de/
+        """)
+
+        XCTAssertEqual(
+            fehler.localizedDescription,
+            "Verbindung zu ILIAS fehlgeschlagen. Prüfe deine Internetverbindung und ggf. das Uni-VPN und versuche es erneut."
+        )
+        XCTAssertFalse(fehler.localizedDescription.contains("Traceback"))
+    }
+
+    func testPlaywrightNavigationTimeoutWirdNichtAlsAbbruchBezeichnet() {
+        let fehler = EngineError.nonZero("""
+        Traceback (most recent call last):
+        playwright._impl._errors.TimeoutError: Page.goto: Timeout 45000ms exceeded at https://ilias.uni-freiburg.de/
+        """)
+
+        XCTAssertTrue(fehler.localizedDescription.contains("nicht rechtzeitig geantwortet"))
+        XCTAssertTrue(fehler.localizedDescription.contains("langsam oder vorübergehend nicht erreichbar"))
+        XCTAssertFalse(fehler.localizedDescription.contains("Verbindung zu ILIAS fehlgeschlagen"))
+    }
+
+    func testVerbindungsfehlerZuAnderemServerWirdNichtILIASZugeordnet() {
+        let fehler = EngineError.nonZero(
+            "playwright._impl._errors.Error: Page.goto: net::ERR_CONNECTION_RESET at https://example.org/"
+        )
+
+        XCTAssertEqual(
+            fehler.localizedDescription,
+            "Die Verbindung zu einem benötigten Server ist fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut."
+        )
+    }
+
+    func testUnbekannterEngineFehlerEnthaeltWeiterhinDiagnose() {
+        let ausgabe = "Traceback (most recent call last):\nValueError: ungültige Antwort"
+        let fehler = EngineError.nonZero(ausgabe)
+
+        XCTAssertTrue(fehler.localizedDescription.contains(ausgabe))
+    }
+
+    func testTimeoutmeldungEnthaeltWeiterhinDiagnose() {
+        let ausgabe = "Playwright TimeoutError: Page.wait_for_timeout"
+        let fehler = EngineError.timeout(ausgabe)
+
+        XCTAssertTrue(fehler.localizedDescription.contains("dauerte zu lange"))
+        XCTAssertTrue(fehler.localizedDescription.contains(ausgabe))
+    }
 }

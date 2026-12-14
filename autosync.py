@@ -345,13 +345,14 @@ def main() -> int:
                 args,
                 cwd=str(HERE),
                 input=stdin_text,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
                 timeout=3000,
             )
-            ausgabe = result.stdout or result.stderr
-            _log(ausgabe[-2000:])
+            ausgabe = result.stdout or ""
             ok = result.returncode == 0
+            _log(ausgabe[-2000:] if ok else ausgabe)
         except Exception as e:  # noqa: BLE001
             _log(f"Fehler bei {fach['name']}: {e}")
         # Backoff IMMER fortschreiben (Erfolg = zurücksetzen, Fehlschlag =

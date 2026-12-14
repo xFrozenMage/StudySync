@@ -94,6 +94,13 @@ enum TimelineScanner {
         }?.datei.url
     }
 
+    static func letzteFolie(fach: Fach, fachOrdner: URL) -> URL? {
+        let ordner = fachOrdner.appendingPathComponent(ordnerName(fach, .folie)).resolvingSymlinksInPath()
+        return scanneOrdner(ordner, kategorie: .folie).max { links, rechts in
+            (links.datum, links.url.path) < (rechts.datum, rechts.url.path)
+        }?.url
+    }
+
     static func istUebungsblatt(_ datei: TimelineDatei, relativpfad: String) -> Bool {
         let formate: Set<String> = ["pdf", "docx", "doc", "odt"]
         let bearbeitet = #"lösung|loesung|solution|(?:^|[^\p{L}])(?:sol|abgaben?|bearbeitung)(?:[^\p{L}]|$)"#

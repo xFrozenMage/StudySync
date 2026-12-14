@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private var syncAlleMenuItem: NSMenuItem?
     private let syncFaecherItem = NSMenuItem(title: "Fach synchronisieren", action: nil, keyEquivalent: "")
     private let letztesUebungsblattItem = NSMenuItem(title: "Letztes Übungsblatt", action: nil, keyEquivalent: "")
+    private let letzteFolieItem = NSMenuItem(title: "Letzte Folie", action: nil, keyEquivalent: "")
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
     private var statistikFenster: NSWindow?
@@ -546,7 +547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         syncAlleMenuItem = syncAlle
         menue.addItem(syncAlle)
 
-        for eintrag in [syncFaecherItem, letztesUebungsblattItem] {
+        for eintrag in [syncFaecherItem, letztesUebungsblattItem, letzteFolieItem] {
             let untermenue = NSMenu()
             untermenue.autoenablesItems = false
             eintrag.submenu = untermenue
@@ -815,6 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
         befuelleFachMenue(syncFaecherItem, faecher: faecher, aktion: #selector(einzelFachSync(_:)), aktiv: !syncLaeuft)
         befuelleFachMenue(letztesUebungsblattItem, faecher: faecher, aktion: #selector(oeffneLetztesUebungsblatt(_:)))
+        befuelleFachMenue(letzteFolieItem, faecher: faecher, aktion: #selector(oeffneLetzteFolie(_:)))
     }
 
     private func befuelleFachMenue(_ eintrag: NSMenuItem, faecher: [Fach], aktion: Selector, aktiv: Bool = true) {
@@ -854,6 +856,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             alert.messageText = datei == nil ? "Kein Übungsblatt gefunden" : "Übungsblatt konnte nicht geöffnet werden"
             alert.informativeText = datei?.lastPathComponent
                 ?? "Für „\(fach.name)“ ist kein Übungsblatt lokal gespeichert."
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+
+    @objc private func oeffneLetzteFolie(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? Int,
+              let fach = model.faecher.first(where: { $0.id == id }) else { return }
+        let fachOrdner = model.fachOrdner(fuer: fach)
+        Task {
+            let datei = await Task.detached(priority: .userInitiated) {
+                TimelineScanner.letzteFolie(fach: fach, fachOrdner: fachOrdner)
+            }.value
+            if let datei, NSWorkspace.shared.open(datei) { return }
+
+            let alert = NSAlert()
+            alert.messageText = datei == nil ? "Keine Folie gefunden" : "Folie konnte nicht geöffnet werden"
+            alert.informativeText = datei?.lastPathComponent
+                ?? "Für „\(fach.name)“ ist keine Folie lokal gespeichert."
             alert.addButton(withTitle: "OK")
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
