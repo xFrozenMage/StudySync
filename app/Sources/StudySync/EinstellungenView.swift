@@ -94,6 +94,14 @@ struct EinstellungenView: View {
     @State private var dashboardStatistikKarte = AppEinstellungen.dashboardStatistikKarte
     @State private var dashboardAbgabenKarte = AppEinstellungen.dashboardAbgabenKarte
 
+    // Dynamische Insel
+    @State private var inselAktiv = DynamicIslandEinstellungen.aktiv
+    @State private var inselPlugins: [String: Bool] = Dictionary(
+        uniqueKeysWithValues: DynamicIslandPluginKatalog.alle.map {
+            ($0.id, DynamicIslandEinstellungen.pluginAktiv($0.id))
+        }
+    )
+
     // Benachrichtigungen
     @State private var abgabenVorschlaege = AppEinstellungen.abgabenVorschlaege
     @State private var abgabeAutomatischErinnerung = AppEinstellungen.abgabeAutomatischErinnerung
@@ -132,6 +140,10 @@ struct EinstellungenView: View {
             .init(titel: "Semester-Zeitstrahl", stichworte: "timeline fach woche fortschritt", reiter: 2, symbol: "chart.bar"),
             .init(titel: "Seitenleisten-Breite", stichworte: "faecher liste breite spalte sidebar", reiter: 2, symbol: "rectangle.split.2x1"),
             .init(titel: "Dashboard-Karten", stichworte: "startseite übersicht kacheln", reiter: 2, symbol: "square.grid.2x2"),
+            .init(titel: "Dynamische Insel", stichworte: "island notch option d hotkey kurzbefehl", reiter: 3, symbol: "menubar.rectangle"),
+            .init(titel: "Ablage-Plugin", stichworte: "island tray dateien ablegen teilen menü", reiter: 3, symbol: "tray.full"),
+            .init(titel: "Dateien-Plugin", stichworte: "island suche fächer dateien", reiter: 3, symbol: "folder"),
+            .init(titel: "Sync-Ring", stichworte: "island notch sync ring anzeige", reiter: 3, symbol: "arrow.triangle.2.circlepath"),
             .init(titel: "Fristen vorschlagen", stichworte: "fristen erkennung benachrichtigung", reiter: 4, symbol: "bell.badge"),
             .init(titel: "Erinnerungen automatisch anlegen", stichworte: "erinnerung automatisch bestätigen reminders neu blatt", reiter: 4, symbol: "checklist"),
             .init(titel: "Vorwarnzeit", stichworte: "erinnerung tage vorher frist aufgabe", reiter: 4, symbol: "calendar.badge.clock"),
@@ -168,6 +180,9 @@ struct EinstellungenView: View {
                     oberflaecheTab
                         .tabItem { Label("Oberfläche", systemImage: "paintbrush") }
                         .tag(EinstellungenOeffnen.Reiter.oberflaeche.rohwert)
+                    inselTab
+                        .tabItem { Label("Insel", systemImage: "menubar.rectangle") }
+                        .tag(EinstellungenOeffnen.Reiter.insel.rohwert)
                     benachrichtigungenTab
                         .tabItem { Label("Benachrichtigungen", systemImage: "bell") }
                         .tag(EinstellungenOeffnen.Reiter.benachrichtigungen.rohwert)
@@ -410,6 +425,97 @@ struct EinstellungenView: View {
                 Text("Bestimmt, welche Info-Karten auf der Startseite („Übersicht“) erscheinen.")
             }
         }
+    }
+
+    // MARK: - Reiter 3: Insel
+
+    private var inselTab: some View {
+        Form {
+            Section {
+                Toggle("Dynamische Insel aktivieren", isOn: $inselAktiv)
+                    .onChange(of: inselAktiv) { _, neu in
+                        DynamicIslandEinstellungen.aktiv = neu
+                        sendeInselEinstellung()
+                    }
+                    .einstellungsHilfe("Mit ⌥D öffnest du die Insel am oberen Bildschirmrand. Aus: Der Kurzbefehl wird freigegeben, die Insel und der Sync-Ring bleiben verborgen.", zustand: hilfe)
+            } header: {
+                Text("Dynamische Insel")
+            } footer: {
+                Text("Die Insel erscheint nur auf Displays mit Notch. Der Menüpunkt „Dynamische Insel“ verschwindet, solange sie ausgeschaltet ist.")
+            }
+
+            Section {
+                ForEach(DynamicIslandPluginKatalog.alle) { plugin in
+                    Toggle(isOn: pluginSchalter(plugin.id)) {
+                        HStack(spacing: 9) {
+                            Image(systemName: plugin.symbol)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(D.akzent)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(plugin.titel)
+                                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                                Text(plugin.beschreibung)
+                                    .font(.system(size: 10.5, design: .rounded))
+                                    .foregroundStyle(D.text2)
+                            }
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .disabled(!inselAktiv || istLetztesPlugin(plugin.id))
+                    .einstellungsHilfe(plugin.hilfe, zustand: hilfe)
+                }
+            } header: {
+                Text("Plugins")
+            } footer: {
+                Text("Mindestens ein Plugin bleibt aktiv – zum vollständigen Abschalten den Hauptschalter oben nutzen. "
+                     + "Die Ablage auszuschalten entfernt auch „Zu Island hinzufügen“ aus dem Teilen-Menü.")
+            }
+
+            Section {
+                HStack(spacing: 9) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(D.akzent)
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Sync-Ring an der Notch")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                        Text("Erscheint automatisch, solange ein Sync läuft, und verschwindet danach.")
+                            .font(.system(size: 10.5, design: .rounded))
+                            .foregroundStyle(D.text2)
+                    }
+                }
+                .einstellungsHilfe("Zeigt den Fortschritt als drehenden Ring links und rechts der Notch – ersetzt die frühere Animation im Menüleisten-Icon. Bei geöffneter Insel dreht der Ring in der Kopfzeile.", zustand: hilfe)
+            } header: {
+                Text("Sync-Anzeige")
+            } footer: {
+                Text("Ist die Insel ausgeschaltet, bleibt auch der Sync-Ring verborgen.")
+            }
+        }
+    }
+
+    private func pluginSchalter(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { inselPlugins[id] ?? true },
+            set: { neu in
+                inselPlugins[id] = neu
+                DynamicIslandEinstellungen.setzePlugin(id, aktiv: neu)
+                sendeInselEinstellung()
+            }
+        )
+    }
+
+    /// Das letzte verbleibende Plugin lässt sich nicht abschalten – dafür gibt
+    /// es den Hauptschalter. Sonst stünde eine leere Insel ohne Inhalt da.
+    private func istLetztesPlugin(_ id: String) -> Bool {
+        let aktive = DynamicIslandPluginKatalog.alle.filter { inselPlugins[$0.id] ?? true }
+        return aktive.count == 1 && aktive.first?.id == id
+    }
+
+    private func sendeInselEinstellung() {
+        DynamicIslandEinstellungen.meldeAenderung()
+        DynamicIslandTeilen.aktualisiere()
     }
 
     // MARK: - Reiter 4: Benachrichtigungen

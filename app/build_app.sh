@@ -39,6 +39,21 @@ if [ ! -f "$APP_DIR/icon/AppIcon.icns" ]; then
 fi
 cp "$APP_DIR/icon/AppIcon.icns" "$CONTENT/Resources/"
 
+# Teilen-Erweiterung („Zu Island hinzufügen“). Liegt als .appex im PlugIns-
+# Ordner; macOS findet sie über pluginkit. Signiert wird sie in
+# install_bundle.sh – vor dem äußeren Bundle, damit ihre Sandbox-Entitlements
+# erhalten bleiben.
+APPEX="$CONTENT/PlugIns/AblageShare.appex"
+mkdir -p "$APPEX/Contents/MacOS"
+cp "$APP_DIR/AblageShare/Info.plist" "$APPEX/Contents/Info.plist"
+printf 'APPL????' > "$APPEX/Contents/PkgInfo"
+echo "   Teilen-Erweiterung bauen ..."
+swiftc -O -parse-as-library -module-name AblageShare \
+    -Xlinker -e -Xlinker _NSExtensionMain \
+    -framework AppKit \
+    "$APP_DIR/AblageShare/ShareViewController.swift" \
+    -o "$APPEX/Contents/MacOS/AblageShare"
+
 # Info.plist mit dem Projektpfad (ohne Leerzeichen-Probleme als XML escaped)
 ESCAPED="$(printf '%s' "${STUDYSYNC_PROJECT_DIR:-$PROJEKT_DIR}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g')"
 
@@ -63,6 +78,14 @@ cat > "$CONTENT/Info.plist" <<EOF
     <key>NSRemindersFullAccessUsageDescription</key><string>StudySync legt deine bestätigten Fristen als Erinnerung an.</string>
     <key>NSCalendarsFullAccessUsageDescription</key><string>Für die Anlage von Fristen als Erinnerung.</string>
     <key>NSAppleEventsUsageDescription</key><string>Zum Öffnen der Erinnerungen-App.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>de.studysync.ablage</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>studysync</string></array>
+        </dict>
+    </array>
     <key>ILIASProjectDir</key><string>$ESCAPED</string>
 </dict>
 </plist>

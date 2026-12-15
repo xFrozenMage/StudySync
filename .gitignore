@@ -63,3 +63,6 @@ build.log
 # Lokale Sperrdateien für Sync-Status und HTTP-Metadaten
 .autosync_ausgefuehrt.json.lock
 .http_meta.json.lock
+
+# JetBrains IDE
+.idea/

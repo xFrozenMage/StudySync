@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
     private var statusItem: NSStatusItem?
     private let menue = NSMenu()
+    /// URL-Aufruf aus dem Teilen-Menü, der eintraf, bevor die Insel existierte.
+    private var geteilteDateienWarten = false
     private var infoAutoSync: NSMenuItem?
     private var infoLetzterSync: NSMenuItem?
     private var infoFaecher: NSMenuItem?
@@ -21,9 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private var hauptFenster: NSWindow?
     private var willkommenFenster: NSWindow?
     private var statistikFenster: NSWindow?
-    private var syncTimer: Timer?
-    private var syncFrames: [NSImage] = []
-    private var syncFrameIndex = 0
+    /// Die dynamische Insel (⌥D). Wird einmal gebaut und nur ein-/ausgeblendet.
+    private var dynamicIsland: DynamicIslandController?
+    /// Menüpunkt „Dynamische Insel“ – wird bei abgeschalteter Insel deaktiviert.
+    private var dynamicIslandMenuItem: NSMenuItem?
 
     // Beenden-Steuerung: `systemBeendet` merkt sich, dass macOS gerade
     // herunterfährt/neustartet/abmeldet. `terminateWarteTask` hält die
@@ -70,6 +73,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         ShutdownMarke.loeschen()
         baueHauptfenster()
         baueStatusItem()
+        dynamicIsland = DynamicIslandController(model: model)
+        // Teilen-Erweiterung an den gespeicherten Zustand angleichen: Ist die
+        // Ablage oder die Insel aus, verschwindet „Zu Island hinzufügen“ aus
+        // dem macOS-Teilen-Menü – auch nach einem Neustart.
+        DynamicIslandTeilen.aktualisiere()
+        // Kam der URL-Aufruf aus dem Teilen-Menü, bevor die Insel existierte,
+        // jetzt nachholen – nach dem Event-Loop, damit er nicht verloren geht.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.geteilteDateienWarten else { return }
+            self.geteilteDateienWarten = false
+            self.dynamicIsland?.importiereGeteilteDateien()
+        }
         DispatchQueue.main.async { [weak self] in
             self?.konfiguriereHauptmenue()
         }
@@ -86,7 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         NotificationCenter.default.addObserver(forName: .syncStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.aktualisiereIcon()
-                self?.aktualisiereSyncAnimation()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: DynamicIslandEinstellungen.geaendert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.aktualisiereInselMenue()
             }
         }
         NotificationCenter.default.addObserver(forName: .configImportiert, object: nil, queue: .main) { [weak self] _ in
@@ -199,6 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             let eigen = fenster === hauptFenster
                 || fenster === willkommenFenster
                 || fenster === statistikFenster
+                || fenster === dynamicIsland?.panel
+                || fenster === dynamicIsland?.syncFenster
             if !eigen {
                 // `close()` statt `orderOut`: bei `orderOut` blieb das Fenster
                 // im Window-Server hängen – AppKit meldete `isVisible == false`,
@@ -393,6 +414,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         return false
     }
 
+    /// URL-Aufruf aus dem Teilen-Menü („Zu Island hinzufügen“). Die Erweiterung
+    /// hat die Dateien vorher in ihren Eingang kopiert.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.contains(where: { $0.scheme == "studysync" }) else { return }
+        guard let dynamicIsland else {
+            geteilteDateienWarten = true
+            return
+        }
+        dynamicIsland.importiereGeteilteDateien()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         // Letzte Gelegenheit, die gestarteten run.py-Prozesse (samt Playwright-
         // Chromium) einzusammeln, damit sie nicht als Waisen zurückbleiben und
@@ -555,6 +587,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         }
 
         menue.addItem(.separator())
+        let inselEintrag = menueEintrag(#selector(dynamicIslandUmschalten),
+                                        titel: "Dynamische Insel",
+                                        taste: "d",
+                                        optionen: [.option])
+        dynamicIslandMenuItem = inselEintrag
+        menue.addItem(inselEintrag)
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
         menue.addItem(.separator())
         // Ohne diesen Eintrag bliebe nur ⌘Q – und genau das fängt die App ab.
@@ -566,12 +604,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         statusItem = item
         aktualisiereIcon()
         aktualisiereDropEinstellung()
+        aktualisiereInselMenue()
     }
 
-    private func menueEintrag(_ sel: Selector, titel: String, taste: String) -> NSMenuItem {
+    /// Menüpunkt und ⌥D gelten nur, solange die Insel in den Einstellungen
+    /// eingeschaltet ist. Der Eintrag verschwindet bei „aus“ ganz, weil das
+    /// Menü seine Einträge beim Öffnen sonst automatisch wieder aktiviert.
+    private func aktualisiereInselMenue() {
+        let aktiv = DynamicIslandEinstellungen.aktiv
+        dynamicIslandMenuItem?.isHidden = !aktiv
+        dynamicIslandMenuItem?.isEnabled = aktiv
+    }
+
+    private func menueEintrag(_ sel: Selector, titel: String, taste: String,
+                              optionen: NSEvent.ModifierFlags? = nil) -> NSMenuItem {
         let eintrag = NSMenuItem(title: titel, action: sel, keyEquivalent: taste)
         eintrag.target = self
+        if let optionen {
+            eintrag.keyEquivalentModifierMask = optionen
+        }
         return eintrag
+    }
+
+    /// ⌥D: gleicher Weg wie der globale Hotkey. Menü und Carbon-Hotkey dürfen
+    /// nicht getrennt umschalten, sonst käme ein Zustand doppelt vor.
+    @objc private func dynamicIslandUmschalten() {
+        guard DynamicIslandEinstellungen.aktiv else { return }
+        dynamicIsland?.umschalten()
     }
 
     // MARK: - Drop & Ask (Popover)
@@ -667,11 +726,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
     private func aktualisiereIcon() {
         guard let button = statusItem?.button else { return }
-        // Bei laufendem Sync übernimmt die Rotation-Animation das Icon;
-        // Fehler-/Update-Status wird nach Sync-Ende wieder angezeigt.
-        if model.syncRunning {
-            return
-        }
         if AppSyncFehler.vorhanden,
            let rot = NSImage(systemSymbolName: "xmark.circle.fill",
                              accessibilityDescription: "Sync-Fehler")?
@@ -694,61 +748,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             bild?.isTemplate = true
             button.image = bild
             button.toolTip = "StudySync"
-        }
-    }
-
-    /// Animiert das Menüleisten-Icon, solange ein Sync läuft: Die Frames eines
-    /// rotierenden Refresh-Symbols werden im Takt gewechselt. Beendet sich der
-    /// Sync, wird der Grundzustand (Fehler/Update/normal) wiederhergestellt.
-    private func aktualisiereSyncAnimation() {
-        if model.syncRunning {
-            guard syncTimer == nil else { return }
-            syncFrames = Self.syncBilder()
-            syncFrameIndex = 0
-            let timer = Timer(timeInterval: 1.0 / 12.0, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    self?.naechsterSyncFrame()
-                }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            syncTimer = timer
-            statusItem?.button?.toolTip = "StudySync – Sync läuft"
-        } else {
-            guard syncTimer != nil else { return }
-            syncTimer?.invalidate()
-            syncTimer = nil
-            syncFrames = []
-            statusItem?.button?.toolTip = "StudySync"
-            aktualisiereIcon()
-        }
-    }
-
-    private func naechsterSyncFrame() {
-        guard let button = statusItem?.button, !syncFrames.isEmpty else { return }
-        button.image = syncFrames[syncFrameIndex % syncFrames.count]
-        syncFrameIndex += 1
-    }
-
-    /// Vorgefertigte Rotations-Frames des klassischen Refresh-SF-Symbols
-    /// (arrow.triangle.2.circlepath) – kontinuierliche 360°-Drehung, damit der
-    /// klassische „Läuft gerade“-Spinner sichtbar ist (zwei Pfeile in der Runde).
-    private static func syncBilder() -> [NSImage] {
-        guard let symbol = NSImage(systemSymbolName: "arrow.triangle.2.circlepath",
-                                   accessibilityDescription: "Sync läuft") else { return [] }
-        let winkel: [CGFloat] = stride(from: 0, to: 360, by: 30).map { CGFloat($0) }
-        return winkel.map { w in
-            let bild = NSImage(size: NSSize(width: 18, height: 18))
-            bild.lockFocus()
-            defer { bild.unlockFocus() }
-            let kontext = NSGraphicsContext.current?.cgContext
-            kontext?.saveGState()
-            kontext?.translateBy(x: 9, y: 9)
-            kontext?.rotate(by: w * .pi / 180)
-            kontext?.translateBy(x: -9, y: -9)
-            symbol.draw(in: NSRect(x: 1.5, y: 1.5, width: 15, height: 15))
-            kontext?.restoreGState()
-            bild.isTemplate = true
-            return bild
         }
     }
 

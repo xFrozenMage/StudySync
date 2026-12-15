@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 BUNDLE="$1"
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 echo "[3/3] App installieren ..."
 INSTALL="/Applications/StudySync.app"
 ALT_INSTALL="$HOME/Applications/StudySync.app"
@@ -28,20 +29,32 @@ find "$STAGING" -name ".DS_Store" -delete 2>/dev/null || true
 # system die Zustellung (UN- und EventKit/TCC-Anfragen). Bevorzugt ein
 # vorhandenes Apple-Development-Zertifikat, sonst ad-hoc.
 DEV_ZERT="$(security find-identity -v -p codesigning 2>/dev/null | grep -o '"[^"]*Apple Development[^"]*"' | head -1 | tr -d '"' || true)"
+APPEX="$STAGING/Contents/PlugIns/AblageShare.appex"
+# Erst die Teilen-Erweiterung mit ihren Sandbox-Entitlements signieren, dann das
+# äußere Bundle. Das äußere Bundle wird bewusst ohne --deep signiert: --deep
+# würde die Erweiterung neu signieren und dabei ihre Entitlements verlieren.
+signiere() {
+    local ident="$1"
+    if [ -d "$APPEX" ]; then
+        codesign --force --sign "$ident" \
+            --entitlements "$APP_DIR/AblageShare/AblageShare.entitlements" \
+            "$APPEX" >/dev/null 2>&1 || return 1
+    fi
+    codesign --force --sign "$ident" "$STAGING" >/dev/null 2>&1 || return 1
+    codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1 || return 1
+}
 if [ -n "$DEV_ZERT" ]; then
-    if codesign --force --deep --sign "$DEV_ZERT" "$STAGING" >/dev/null 2>&1 && codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1; then
+    if signiere "$DEV_ZERT"; then
         echo "   signiert mit Developer-Zertifikat"
     else
         # Bug 106: Fehler nicht mit || true verschlucken – die Signatur wird
         # danach verifiziert und ein Scheitern bricht den Build ab.
         echo "   Signatur mit Zertifikat fehlgeschlagen => ad-hoc"
-        codesign --force --deep --sign - "$STAGING" >/dev/null 2>&1
-        codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1
+        signiere - || { echo "   Signatur fehlgeschlagen"; exit 1; }
         echo "   ad-hoc signiert und verifiziert"
     fi
 else
-    codesign --force --deep --sign - "$STAGING" >/dev/null 2>&1
-    codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1
+    signiere - || { echo "   Signatur fehlgeschlagen"; exit 1; }
     echo "   kein Zertifikat => ad-hoc signiert und verifiziert"
 fi
 # Eine laufende Instanz darf ihr Bundle nicht unter den Füßen verlieren:
@@ -73,6 +86,13 @@ if [ "${STUDYSYNC_KEEP_PREVIOUS:-0}" != 1 ]; then rm -rf "$PREVIOUS"; fi
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 "$lsregister" -u "$TARGET" >/dev/null 2>&1 || true
 "$lsregister" -f "$TARGET" >/dev/null 2>&1 || true
+
+# Teilen-Erweiterung bei pluginkit anmelden und aktivieren, damit sie sofort im
+# macOS-Teilen-Menü auftaucht (ohne Umweg über die Systemeinstellungen).
+if [ -d "$TARGET/Contents/PlugIns/AblageShare.appex" ] && [ -x /usr/bin/pluginkit ]; then
+    /usr/bin/pluginkit -a "$TARGET/Contents/PlugIns/AblageShare.appex" >/dev/null 2>&1 || true
+    /usr/bin/pluginkit -e use -i "de.studysync.ablage-share" >/dev/null 2>&1 || true
+fi
 
 # Das Selbstupdate übernimmt Neustart und Health-Check selbst.
 if [ "$WAR_AKTIV" = 1 ] && [ "${STUDYSYNC_INSTALL_RESTART:-1}" = 1 ]; then

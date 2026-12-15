@@ -49,10 +49,12 @@ struct TimelinePaket: Identifiable {
         let beilagen: [TimelineBeilage]
         let vorschau: NSImage?
 
-        init(hauptdatei: TimelineDatei, beilagen: [TimelineBeilage]) {
+        init(hauptdatei: TimelineDatei, beilagen: [TimelineBeilage], vorschauLaden: Bool) {
             self.hauptdatei = hauptdatei
             self.beilagen = beilagen
-            vorschau = TimelineVorschauen.bild(hauptdatei.url)
+            // Die Insel baut die Pakete für alle Fächer auf einmal und lädt die
+            // Vorschaubilder erst, wenn eine Karte sichtbar wird.
+            vorschau = vorschauLaden ? TimelineVorschauen.bild(hauptdatei.url) : nil
         }
     }
 
@@ -86,7 +88,8 @@ struct TimelinePaket: Identifiable {
     }
 
     static func gruppiere(
-        _ wochen: [TimelineWoche], uebungsordner: URL, syncDateipfade: Set<String> = [], folienNachKapitel: Bool = true
+        _ wochen: [TimelineWoche], uebungsordner: URL, syncDateipfade: Set<String> = [],
+        folienNachKapitel: Bool = true, vorschauLaden: Bool = true
     ) -> [Self] {
         let wochenDateien = wochen.flatMap { woche in
             TimelineKategorie.allCases.flatMap { kategorie in
@@ -176,8 +179,9 @@ struct TimelinePaket: Identifiable {
                 blatt: nummer,
                 blattnummern: blaetterImPaket.map { TerminExtraktor.blattAus(quelle: $0.name) },
                 titel: titel,
-                inhalt: Inhalt(hauptdatei: hauptdatei, beilagen: beilagen),
-                folienVarianten: folienVarianten(hauptdatei: hauptdatei, beilagen: beilagen)
+                inhalt: Inhalt(hauptdatei: hauptdatei, beilagen: beilagen, vorschauLaden: vorschauLaden),
+                folienVarianten: folienVarianten(hauptdatei: hauptdatei, beilagen: beilagen,
+                                                 vorschauLaden: vorschauLaden)
             ))
         }
         return pakete.sorted { links, rechts in
@@ -220,7 +224,7 @@ struct TimelinePaket: Identifiable {
     }
 
     private static func folienVarianten(
-        hauptdatei: TimelineDatei, beilagen: [TimelineBeilage]
+        hauptdatei: TimelineDatei, beilagen: [TimelineBeilage], vorschauLaden: Bool
     ) -> [TimelineFolienAuswahl: Inhalt] {
         guard hauptdatei.kategorie == .folie,
               hauptdatei.istAnnotierteFolie || beilagen.contains(where: { $0.datei.istAnnotierteFolie }) else { return [:] }
@@ -235,7 +239,8 @@ struct TimelinePaket: Identifiable {
         var varianten: [TimelineFolienAuswahl: Inhalt] = [:]
         for (auswahl, dateien) in [(TimelineFolienAuswahl.annotiert, mit), (.unannotiert, ohne)] {
             if let erste = dateien.first {
-                varianten[auswahl] = Inhalt(hauptdatei: erste.datei, beilagen: Array(dateien.dropFirst()))
+                varianten[auswahl] = Inhalt(hauptdatei: erste.datei, beilagen: Array(dateien.dropFirst()),
+                                            vorschauLaden: vorschauLaden)
             }
         }
         return varianten
@@ -336,20 +341,20 @@ private extension Array {
     var einziges: Element? { count == 1 ? first : nil }
 }
 
-private enum TimelineVorschauen {
+enum TimelineVorschauen {
     private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
 
-    static func bild(_ url: URL) -> NSImage? {
+    static func bild(_ url: URL, maximaleKante: CGFloat = 560) -> NSImage? {
         guard url.pathExtension.lowercased() == "pdf" else { return nil }
         let attribute = try? FileManager.default.attributesOfItem(atPath: url.path)
         let mtime = (attribute?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let inode = (attribute?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
         let groesse = (attribute?[.size] as? NSNumber)?.uint64Value ?? 0
-        let schluessel = "\(url.path)#\(mtime)#\(inode)#\(groesse)" as NSString
+        let schluessel = "\(url.path)#\(mtime)#\(inode)#\(groesse)#\(Int(maximaleKante))" as NSString
         if let bild = cache.object(forKey: schluessel) { return bild }
 
         return autoreleasepool {
@@ -357,7 +362,7 @@ private enum TimelineVorschauen {
                   let seite = dokument.page(at: 0) else { return nil }
             let box = seite.bounds(for: .cropBox)
             guard box.width > 0, box.height > 0 else { return nil }
-            let faktor = 560 / max(box.width, box.height)
+            let faktor = maximaleKante / max(box.width, box.height)
             let ziel = CGSize(width: max(1, box.width * faktor), height: max(1, box.height * faktor))
             let bild = seite.thumbnail(of: ziel, for: .cropBox)
             if attribute != nil {
