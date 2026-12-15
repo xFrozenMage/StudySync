@@ -21,6 +21,10 @@ final class AppModel: ObservableObject {
     /// „kein Sync“. Die Oberfläche hängt den Spinner daran, damit beim Wechsel
     /// auf ein anderes Fach nicht fälschlich „Synchronisiert …“ erscheint.
     @Published private(set) var syncingFachId: Int?
+    /// Geschätzter Fortschritt des laufenden Syncs. `nil` beim ersten Sync
+    /// eines Fachs (noch kein Vergleichslauf) und außerhalb eines Syncs.
+    /// Die Insel macht daraus den sich füllenden Ring.
+    @Published private(set) var syncFortschritt: SyncFortschritt?
     @Published var kurseLaeuft = false
     /// Warum der letzte „Kurse aktualisieren"-Lauf gescheitert ist.
     ///
@@ -85,6 +89,10 @@ final class AppModel: ObservableObject {
     private var letzteFehlerZeile: String?
     /// Beim Sync neu geladene PDFs (für die Abschluss-Notification: "3 neue Dateien…").
     private var syncNeueDateien: [String] = []
+    /// Zähler und Schätzung des laufenden Syncs. `nil` außerhalb eines Syncs.
+    /// Der Zähler läuft auch ohne Schätzung mit, damit der erste Sync eines
+    /// Fachs seinen Vergleichslauf für den nächsten hinterlegt.
+    private var syncLauf: SyncLaufSteuerung?
 
     /// Katalog- und Detailantworten eines Kurses, pro Sitzung.
     ///
@@ -1226,6 +1234,7 @@ final class AppModel: ObservableObject {
         try await syncWiederaufnahme.ausfuehren(onWarten: {
             self.letzterSyncInfo = "Sync wartet auf Aufwachen oder Netzwerk …"
             self.letzteFehlerZeileZuruecksetzen()
+            self.pausiereSyncFortschritt()
             onLine("[i] Sync pausiert. Wird nach dem Aufwachen mit Netzwerk automatisch nachgeholt.")
         }) { abbruch in
             self.letzterSyncInfo = "Synchronisierung läuft …"
@@ -1249,6 +1258,7 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
+        starteSyncFortschritt(fachId: nil)
         let onZeile: (String) -> Void = { [weak self] zeile in
             Benachrichtigung.logg(zeile)
             onLine(zeile)
@@ -1265,6 +1275,7 @@ final class AppModel: ObservableObject {
             letzterSyncFehlgeschlagen = fehler != nil
             AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
             if let fehler { letzterSyncInfo = fehler }
+            beendeSyncFortschritt(fachId: nil, fehler: fehler)
             syncRunning = false
             syncingFachId = nil
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
@@ -1359,6 +1370,7 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
+        starteSyncFortschritt(fachId: id)
         let onZeile: (String) -> Void = { [weak self] zeile in
             Benachrichtigung.logg(zeile)
             onLine(zeile)
@@ -1375,6 +1387,7 @@ final class AppModel: ObservableObject {
             letzterSyncFehlgeschlagen = fehler != nil
             AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
             if let fehler { letzterSyncInfo = fehler }
+            beendeSyncFortschritt(fachId: id, fehler: fehler)
             syncRunning = false
             syncingFachId = nil
             ermittlungLaeuft.remove("\(id)")
@@ -1449,7 +1462,105 @@ final class AppModel: ObservableObject {
         return String(zeile[start.upperBound..<ende.lowerBound])
     }
 
+    // MARK: - Sync-Fortschritt
+
+    /// Beginnt die Fortschritts-Schätzung für einen Sync.
+    ///
+    /// Ohne Verlauf bleibt `syncFortschritt` `nil`: Der erste Sync eines Fachs
+    /// lädt den ganzen Bestand, dafür gibt es keinen Vergleichswert. Ab dem
+    /// zweiten Sync ist aus dem letzten Lauf bekannt, wie viele Datei-Zeilen
+    /// die Engine abarbeitet; die Insel zeigt dann einen sich füllenden Ring
+    /// statt eines drehenden.
+    private func starteSyncFortschritt(fachId: Int?) {
+        let jetzt = Date()
+        var fortschritt: SyncFortschritt?
+
+        if let fachId {
+            let laeufe = SyncVerlaufSpeicher.laeufe(fuer: fachId)
+            fortschritt = SyncSchaetzung.fortschritt(
+                letzter: laeufe.last,
+                rate: SyncSchaetzung.rate(laeufe),
+                jetzt: jetzt
+            )
+        } else {
+            // Sammel-Sync: zuerst die eigene Historie. Gibt es sie noch nicht
+            // (etwa weil bisher nur der Auto-Sync einzelne Fächer gezogen hat),
+            // werden die Erwartungswerte der Fächer summiert – sonst drehte der
+            // Ring beim ersten manuellen „Alle Fächer“ trotz vorhandener Daten.
+            let alle = SyncVerlaufSpeicher.laeufe(fuer: nil)
+            if let gesamt = SyncSchaetzung.fortschritt(
+                letzter: alle.last,
+                rate: SyncSchaetzung.rate(alle),
+                jetzt: jetzt
+            ) {
+                fortschritt = gesamt
+            } else {
+                var erwartet = 0
+                var dauer = 0.0
+                var geprueft = 0.0
+                for fach in faecher {
+                    let laeufe = SyncVerlaufSpeicher.laeufe(fuer: fach.id)
+                    guard let teil = SyncSchaetzung.erwartet(
+                        letzter: laeufe.last,
+                        rate: SyncSchaetzung.rate(laeufe),
+                        jetzt: jetzt
+                    ) else { continue }
+                    erwartet += teil
+                    if let letzter = laeufe.last, letzter.geprueft > 0, letzter.dauer > 0 {
+                        dauer += letzter.dauer
+                        geprueft += Double(letzter.geprueft)
+                    }
+                }
+                fortschritt = erwartet > 0
+                    ? SyncFortschritt(erwartet: erwartet, start: jetzt,
+                                      tempo: geprueft > 0 ? dauer / geprueft : nil)
+                    : nil
+            }
+        }
+
+        syncLauf = SyncLaufSteuerung(fachId: fachId, fortschritt: fortschritt, start: jetzt)
+        syncFortschritt = fortschritt
+    }
+
+    /// Schreibt einen erfolgreichen Lauf in den Verlauf. Ein abgebrochener Lauf
+    /// hat eine unbekannte Restmenge – er würde die nächste Schätzung nur
+    /// verfälschen und bleibt deshalb außen vor.
+    private func beendeSyncFortschritt(fachId: Int?, fehler: String?) {
+        defer {
+            syncFortschritt = nil
+            syncLauf = nil
+        }
+        guard fehler == nil, let lauf = syncLauf,
+              let eintrag = lauf.lauf(geladen: syncNeueDateien.count) else { return }
+        SyncVerlaufSpeicher.merke(eintrag, fuer: fachId)
+    }
+
+    /// Nach einer Sync-Pause zählt für die Restzeit nur das Tempo seit dem
+    /// Aufwachen – sonst wäre sie um die Wartezeit zu groß.
+    private func pausiereSyncFortschritt() {
+        guard var lauf = syncLauf else { return }
+        lauf.pausiere()
+        syncLauf = lauf
+        syncFortschritt = lauf.fortschritt
+    }
+
+    /// Zählt die Datei-Ergebniszeilen der Engine für die Schätzung.
+    ///
+    /// Jede Datei erzeugt genau eine dieser Zeilen – gleich ob sie geladen,
+    /// übersprungen oder ersetzt wurde. Nur so passt die Zahl zum
+    /// Erwartungswert aus dem letzten Lauf.
+    private func zaehleSyncZeile(_ zeile: String) {
+        guard var lauf = syncLauf else { return }
+        guard lauf.zaehle(zeile) else { return }
+        syncLauf = lauf
+        syncFortschritt = lauf.fortschritt
+    }
+
+    /// Restzeit des laufenden Syncs als Text („noch ca. 2 Min.“), sonst `nil`.
+    var syncRestzeitText: String? { syncLauf?.restzeitText ?? syncFortschritt?.restzeitText() }
+
     private func behandeleEngineZeile(_ zeile: String) {
+        zaehleSyncZeile(zeile)
         if zeile.contains("[fehler]") {
             // Lesbare Fehlermeldung für die Menüleisten-Anzeige festhalten
             // (z. B. "[fehler] Download 'Blatt.pdf': Netzwerkfehler").

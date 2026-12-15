@@ -11,10 +11,19 @@ import SwiftUI
 struct DateienInselView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var index: DateienIndexStore
+    @ObservedObject var einlagerung: DropFlowModel
 
     @State private var fachFilter: Int?
     @State private var suche = ""
+    /// Hält die Suche vom automatischen Fokus fern: Ohne diese Bindung macht
+    /// macOS das erste Textfeld beim Öffnen der Insel zum First Responder –
+    /// dann landen die Ziffern 1–9 in der Suche statt im Plugin-Wechsel.
+    @FocusState private var sucheFokussiert: Bool
     @State private var offeneBeilagen: Set<DynamicIslandPaket.ID> = []
+    /// Zeigt die gestrichelte Fläche, solange eine Datei über dem Plugin schwebt.
+    @State private var dropAktiv = false
+    /// Fachzeile unter dem schwebenden Drag – wird hervorgehoben.
+    @State private var dropZielFach: Int?
 
     private var suchWoerter: [Substring] {
         suche.lowercased().split(whereSeparator: \.isWhitespace)
@@ -51,6 +60,61 @@ struct DateienInselView: View {
                     kategorieSpalte(kategorie)
                 }
             }
+            // Klick in die Liste beendet die Sucheingabe: Danach gehören die
+            // Ziffern wieder dem Plugin-Wechsel.
+            .simultaneousGesture(TapGesture().onEnded { sucheFokussiert = false })
+        }
+        // Eine gezogene Datei landet entweder direkt auf einer Fachzeile
+        // (dort ist das Fach sofort klar) oder irgendwo im Plugin – dann
+        // fragt die Karte zuerst nach dem Fach und danach nach der Kategorie.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in
+            dateiAnnehmen(urls)
+        } isTargeted: { aktiv in
+            dropAktiv = aktiv
+        }
+        .overlay {
+            if einlagerung.zeigtFlow {
+                InselEinlagerungView(
+                    einlagerung: einlagerung,
+                    faecher: model.faecher,
+                    aktivesFach: fachFilter
+                )
+            }
+        }
+        .overlay {
+            if dropAktiv && !einlagerung.zeigtFlow {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(D.akzent.opacity(0.75),
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .overlay(alignment: .bottom) {
+                        Text("Datei ablegen")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(D.akzent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.black.opacity(0.75)))
+                            .padding(.bottom, 10)
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: einlagerung.zeigtFlow)
+        .onAppear {
+            // Nicht automatisch in die Suche springen – die Ziffern sollen
+            // dem Plugin-Wechsel gehören, bis der Nutzer das Feld anklickt.
+            sucheFokussiert = false
+            // Nach dem Einsortieren springt die Ansicht auf das Fach und liest
+            // den Ordner neu ein, damit die Datei sofort an ihrem Platz steht.
+            einlagerung.beiErfolg = { fach, _ in
+                fachFilter = fach.id
+                suche = ""
+                Task {
+                    await index.aktualisiereNachAblage(faecher: model.faecher,
+                                                       engine: model.engine)
+                }
+            }
         }
         .task {
             await index.aktualisiere(faecher: model.faecher, engine: model.engine)
@@ -75,6 +139,7 @@ struct DateienInselView: View {
                     .foregroundStyle(Color.white.opacity(0.4))
                 TextField("Dateien durchsuchen", text: $suche)
                     .textFieldStyle(.plain)
+                    .focused($sucheFokussiert)
                     .font(.system(size: 12, design: .rounded))
                     .foregroundStyle(Color.white)
                 if !suche.isEmpty {
@@ -133,10 +198,11 @@ struct DateienInselView: View {
 
             ScrollView {
                 VStack(spacing: 3) {
-                    fachZeile(id: nil, name: "Alle Fächer", anzahl: index.pakete.reduce(0) { $0 + $1.dateienAnzahl })
+                    fachZeile(fach: nil, name: "Alle Fächer",
+                              anzahl: index.pakete.reduce(0) { $0 + $1.dateienAnzahl })
                     ForEach(model.faecher) { fach in
                         fachZeile(
-                            id: fach.id,
+                            fach: fach,
                             name: fach.name,
                             anzahl: index.pakete.filter { $0.fachId == fach.id }
                                 .reduce(0) { $0 + $1.dateienAnzahl }
@@ -158,13 +224,17 @@ struct DateienInselView: View {
         )
     }
 
-    private func fachZeile(id: Int?, name: String, anzahl: Int) -> some View {
-        let aktiv = fachFilter == id
-        return Button {
-            fachFilter = id
+    /// Eine Zeile der Fächerspalte. Einzelne Fächer sind zugleich Drop-Ziele:
+    /// Wer die Datei direkt auf „Analysis“ zieht, spart den ersten Schritt.
+    @ViewBuilder
+    private func fachZeile(fach: Fach?, name: String, anzahl: Int) -> some View {
+        let aktiv = fachFilter == fach?.id
+        let ziel = fach != nil && dropZielFach == fach?.id
+        let zeile = Button {
+            fachFilter = fach?.id
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: id == nil ? "square.stack.3d.up" : "book.closed")
+                Image(systemName: fach == nil ? "square.stack.3d.up" : "book.closed")
                     .font(.system(size: 9.5, weight: .medium))
                     .frame(width: 13)
                 Text(name)
@@ -177,17 +247,57 @@ struct DateienInselView: View {
                     .foregroundStyle(Color.white.opacity(aktiv ? 0.55 : 0.3))
                     .monospacedDigit()
             }
-            .foregroundStyle(aktiv ? Color.white : Color.white.opacity(0.58))
+            .foregroundStyle(ziel ? D.akzent : (aktiv ? Color.white : Color.white.opacity(0.58)))
             .padding(.horizontal, 7)
             .frame(height: 26)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(aktiv ? Color.white.opacity(0.10) : Color.clear)
+                    .fill(ziel ? D.akzent.opacity(0.20)
+                          : (aktiv ? Color.white.opacity(0.10) : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(ziel ? D.akzent.opacity(0.65) : Color.clear, lineWidth: 1)
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(name)
+        .help(ziel ? "Datei in \(name) einsortieren" : name)
+
+        if let fach {
+            zeile
+                .dropDestination(for: URL.self) { urls, _ in
+                    dateiAnnehmen(urls, fach: fach)
+                } isTargeted: { aktiv in
+                    if aktiv {
+                        dropZielFach = fach.id
+                    } else if dropZielFach == fach.id {
+                        dropZielFach = nil
+                    }
+                }
+        } else {
+            zeile
+        }
+    }
+
+    /// Nimmt einen Drop an. Ohne Fach öffnet sich die Fachauswahl, mit Fach
+    /// geht es direkt zur Kategorie. Mehrere Dateien lehnt die Karte ab,
+    /// statt eine davon stillschweigend auszuwählen.
+    @discardableResult
+    private func dateiAnnehmen(_ urls: [URL], fach: Fach? = nil) -> Bool {
+        // Solange die Karte offen ist, gehört der nächste Drop ihr – ein
+        // zweiter Vorgang würde den laufenden nur überschreiben.
+        guard !einlagerung.zeigtFlow else { return false }
+        guard urls.count == 1, let url = urls.first else {
+            einlagerung.melde("Bitte genau eine Datei ablegen.")
+            return true
+        }
+        if let fach {
+            einlagerung.starte(fach: fach, datei: url)
+        } else {
+            einlagerung.starteMitDatei(url)
+        }
+        return true
     }
 
     // MARK: - Kategoriespalten

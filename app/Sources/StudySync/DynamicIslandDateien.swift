@@ -88,4 +88,18 @@ final class DateienIndexStore: ObservableObject {
         letzteKennung = kennung
         laedt = false
     }
+
+    /// Nach dem Einsortieren einer Datei: erst einen laufenden Scan abwarten,
+    /// dann erneut einlesen. Ohne das Warten würde `aktualisiere` den Aufruf
+    /// verwerfen, weil `laedt` noch true ist – die neue Datei fehlte dann.
+    func aktualisiereNachAblage(faecher: [Fach], engine: EngineClient) async {
+        while laedt {
+            do {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            } catch {
+                return
+            }
+        }
+        await aktualisiere(faecher: faecher, engine: engine, erzwingen: true)
+    }
 }

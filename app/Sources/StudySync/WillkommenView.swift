@@ -151,7 +151,7 @@ struct WillkommenView: View {
                 .foregroundStyle(Color.blue)
 
             VStack(spacing: 4) {
-                Text("Immer griffbereit in der Menüleiste")
+                Text("Immer griffbereit an der Notch")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                 Text("StudySync läuft leise im Hintergrund und hält deine Daten aktuell.")
                     .font(.system(size: 12, design: .rounded))
@@ -170,7 +170,7 @@ struct WillkommenView: View {
                     icon: "arrow.down.doc.fill",
                     farbe: .teal,
                     titel: "Drop & Ask",
-                    text: "Ziehe eine beliebige PDF-Datei einfach auf das StudySync-Icon in deiner macOS-Menüleiste – ein kleines Popover fragt dich kurz und legt sie im passenden Fachordner ab."
+                    text: "Öffne die dynamische Insel mit ⌥D und ziehe eine beliebige PDF in das Dateien-Plugin – StudySync fragt nach Fach und Kategorie und legt sie im passenden Ordner ab."
                 )
             }
 

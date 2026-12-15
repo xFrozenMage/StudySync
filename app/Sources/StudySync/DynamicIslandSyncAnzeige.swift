@@ -12,18 +12,56 @@ final class DynamicIslandSyncInfo: ObservableObject {
     @Published var laeuft = false
     @Published var titel = "Alle Fächer"
     @Published var zeigtNamen = false
+    /// Geschätzter Anteil des laufenden Syncs (0…1). `nil` heißt „noch keine
+    /// Schätzung“ – dann dreht der Ring, statt sich zu füllen.
+    @Published var fortschritt: Double?
+    /// Restzeit als fertiger Text („noch ca. 2 Min.“), sofern schätzbar.
+    @Published var restzeit: String?
+
+    /// Text für Tooltip/Hilfe: Fachname und – wenn bekannt – die Restzeit.
+    var beschreibung: String {
+        guard let restzeit, !restzeit.isEmpty else { return titel }
+        return "\(titel) · \(restzeit)"
+    }
 }
 
-/// Der kleine Ring, der sich während eines Syncs dreht.
+/// Der kleine Ring an der Notch.
 ///
-/// Bewusst über `TimelineView` statt über eine Endlos-SwiftUI-Animation: Die
-/// Rotation wird pro Frame aus der Uhrzeit berechnet und kann deshalb nicht
-/// mit Layout-Änderungen (Einblenden, Größenwechsel) verschmelzen und dabei
-/// seitlich verrutschen. Der Ring bleibt exakt an seinem Platz.
+/// Mit Schätzung füllt er sich entsprechend dem Fortschritt; ohne Schätzung
+/// (erster Sync eines Fachs) dreht er weiter. Die Rotation wird bewusst pro
+/// Frame aus der Uhrzeit berechnet statt über eine Endlos-SwiftUI-Animation:
+/// So kann sie nicht mit Layout-Änderungen (Einblenden, Größenwechsel)
+/// verschmelzen und dabei seitlich verrutschen.
 struct DynamicIslandSyncRing: View {
     var groesse: CGFloat = 13
+    /// Geschätzter Anteil (0…1). `nil` = unbekannt.
+    var fortschritt: Double?
+
+    private var strich: CGFloat { max(1.4, groesse * 0.14) }
 
     var body: some View {
+        Group {
+            if let fortschritt {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.18), lineWidth: strich)
+                    Circle()
+                        .trim(from: 0, to: max(0.03, min(1, fortschritt)))
+                        .stroke(
+                            Color.white.opacity(0.92),
+                            style: StrokeStyle(lineWidth: strich, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.25), value: fortschritt)
+                }
+            } else {
+                dreher
+            }
+        }
+        .frame(width: groesse, height: groesse)
+    }
+
+    private var dreher: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { kontext in
             let phase = kontext.date.timeIntervalSinceReferenceDate
                 .truncatingRemainder(dividingBy: 0.9) / 0.9
@@ -32,13 +70,12 @@ struct DynamicIslandSyncRing: View {
                 .stroke(
                     Color.white.opacity(0.9),
                     style: StrokeStyle(
-                        lineWidth: max(1.4, groesse * 0.14),
+                        lineWidth: strich,
                         lineCap: .round
                     )
                 )
                 .rotationEffect(.degrees(phase * 360))
         }
-        .frame(width: groesse, height: groesse)
     }
 }
 
@@ -65,7 +102,7 @@ struct DynamicIslandSyncAnzeige: View {
                 form.fill(Color.black)
 
                 HStack(spacing: 0) {
-                    DynamicIslandSyncRing(groesse: 14)
+                    DynamicIslandSyncRing(groesse: 14, fortschritt: info.fortschritt)
                         .frame(width: erweiterung, alignment: .center)
 
                     // Die eigentliche Notch: hier darf nichts stehen.
@@ -85,7 +122,7 @@ struct DynamicIslandSyncAnzeige: View {
             ZStack(alignment: .top) {
                 Color.clear
                 if info.zeigtNamen {
-                    Text(info.titel)
+                    Text(info.beschreibung)
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .foregroundStyle(Color.white.opacity(0.95))
                         .lineLimit(1)

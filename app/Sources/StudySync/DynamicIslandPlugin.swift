@@ -48,9 +48,9 @@ enum DynamicIslandPluginKatalog {
         DynamicIslandPluginInfo(
             id: "dateien",
             titel: "Dateien",
-            beschreibung: "Alle Fächerdateien durchsuchen und direkt öffnen.",
+            beschreibung: "Alle Fächerdateien durchsuchen und neue Dateien einsortieren.",
             symbol: "folder.fill",
-            hilfe: "Zeigt die kompakte Suche über alle heruntergeladenen Fächerdateien – ohne das Hauptfenster zu öffnen."
+            hilfe: "Zeigt die kompakte Suche über alle heruntergeladenen Fächerdateien – ohne das Hauptfenster zu öffnen. Ziehe eine Datei auf die Insel, um sie einem Fach und einer Kategorie zuzuordnen."
         ),
     ]
 }
@@ -80,8 +80,10 @@ struct DateienPlugin: DynamicIslandPlugin {
 
     let model: AppModel
     let index: DateienIndexStore
+    let einlagerung: DropFlowModel
 
     func inhalt() -> AnyView {
-        AnyView(DateienInselView(model: model, index: index))
+        AnyView(DateienInselView(model: model, index: index,
+                                 einlagerung: einlagerung))
     }
 }

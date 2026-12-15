@@ -37,11 +37,6 @@ struct DynamicIslandView: View {
     @ObservedObject var sync: DynamicIslandSyncInfo
     var schliessen: () -> Void
 
-    /// Plugins werden erst gebaut, wenn sie einmal gewählt wurden. Sonst würde
-    /// der Datei-Scan aller Fächer schon beim ersten Öffnen der Ablage laufen,
-    /// obwohl niemand die Dateien-Ansicht sehen will.
-    @State private var geladenePlugins: Set<String> = []
-
     private var aktiveId: String {
         plugins.contains { $0.id == auswahl.aktivesPlugin }
             ? auswahl.aktivesPlugin
@@ -64,13 +59,14 @@ struct DynamicIslandView: View {
 
                 kopf
 
+                // Nur das aktive Plugin liegt in der Ansicht. Ausgeblendete
+                // Plugin-Views würden sonst weiterhin Drop-Ziele anbieten –
+                // ein Drop im Dateien-Plugin landete in der Ablage, weil deren
+                // Fläche die ganze Insel ausfüllt. Der Datei-Index wird nur
+                // gebaut, wenn die Dateien-Ansicht tatsächlich gewählt ist.
                 ZStack {
-                    ForEach(plugins, id: \.id) { plugin in
-                        if geladenePlugins.contains(plugin.id) {
-                            plugin.inhalt()
-                                .opacity(plugin.id == aktiveId ? 1 : 0)
-                                .allowsHitTesting(plugin.id == aktiveId)
-                        }
+                    if let plugin = plugins.first(where: { $0.id == aktiveId }) {
+                        plugin.inhalt()
                     }
                 }
                 .padding(.horizontal, 12)
@@ -83,12 +79,6 @@ struct DynamicIslandView: View {
         .overlay(
             inselForm.strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
         )
-        .onAppear {
-            geladenePlugins.insert(aktiveId)
-        }
-        .onChange(of: auswahl.aktivesPlugin) { _, _ in
-            geladenePlugins.insert(aktiveId)
-        }
     }
 
     // MARK: - Aufbau
@@ -119,9 +109,9 @@ struct DynamicIslandView: View {
                 .padding(.leading, 3)
 
             if sync.laeuft {
-                DynamicIslandSyncRing(groesse: 12)
+                DynamicIslandSyncRing(groesse: 12, fortschritt: sync.fortschritt)
                     .padding(.leading, 2)
-                    .help("Sync läuft: \(sync.titel)")
+                    .help("Sync läuft: \(sync.beschreibung)")
             }
 
             Spacer(minLength: 10)

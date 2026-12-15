@@ -12,6 +12,19 @@ import SwiftUI
 final class DynamicIslandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// Beim Key-Werden soll kein Textfeld den Fokus erben. Die Dateien-Suche
+    /// würde sonst die Ziffern 1–9 schlucken, statt den Plugin-Wechsel
+    /// auszulösen. `becomeKey` ist der früheste Punkt, an dem das Fenster
+    /// den Fokus verteilt – danach noch einmal im nächsten Runloop, weil
+    /// AppKit den ersten Key-View gern nachträglich einsetzt.
+    override func becomeKey() {
+        super.becomeKey()
+        makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak self] in
+            self?.makeFirstResponder(nil)
+        }
+    }
 }
 
 /// Steuert Sichtbarkeit, Position und Lebenszyklus der Insel.
@@ -26,6 +39,9 @@ final class DynamicIslandController: NSObject {
     private let geometrie = DynamicIslandGeometrie()
     private let ablage = AblageStore()
     private let index = DateienIndexStore()
+    /// Einlagern von Dateien im Dateien-Plugin. Der Zustand lebt im Controller,
+    /// damit ein Schließen der Insel den Vorgang sauber beenden kann.
+    private let einlagerung: DropFlowModel
     private let hotkey = DynamicIslandHotkey()
     private let auswahl = DynamicIslandAuswahl(fallback: "ablage")
     private let kopfHoehe: CGFloat = 40
@@ -40,6 +56,7 @@ final class DynamicIslandController: NSObject {
     /// geöffnete Insel nicht doppelt beschriftet.
     private let syncInfo = DynamicIslandSyncInfo()
     private var syncBeobachter: AnyCancellable?
+    private var fortschrittBeobachter: AnyCancellable?
     private var syncPanel: NSPanel?
     private var syncSichtbar = false
     private var syncNotchBreite: CGFloat = -1
@@ -51,6 +68,7 @@ final class DynamicIslandController: NSObject {
 
     init(model: AppModel) {
         self.model = model
+        einlagerung = DropFlowModel(engine: model.engine)
         panel = DynamicIslandPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -88,9 +106,18 @@ final class DynamicIslandController: NSObject {
         // Auswahl liegt außerhalb der View, damit der Controller sie sieht.
         auswahlBeobachter = auswahl.$aktivesPlugin
             .dropFirst()
-            .sink { [weak self] _ in
+            .sink { [weak self] id in
                 Task { @MainActor in
-                    self?.passeGroesseAn()
+                    guard let self else { return }
+                    // Ein angefangenes Einlagern gehört zum Dateien-Plugin;
+                    // beim Wechsel wäre die Karte über einem fremden Inhalt.
+                    if id != "dateien" { self.einlagerung.reset() }
+                    // Versteckte Plugins behalten sonst ihren Tastaturfokus:
+                    // Nach einem Klick in die Dateien-Suche würde jedes
+                    // weitere Zeichen dort landen – auch Ziffern, die
+                    // längst wieder das Plugin wechseln sollen.
+                    if self.istOffen { self.fokusZuruecksetzen() }
+                    self.passeGroesseAn()
                 }
             }
 
@@ -99,6 +126,17 @@ final class DynamicIslandController: NSObject {
             .sink { [weak self] laeuft, fachId in
                 Task { @MainActor in
                     self?.aktualisiereSyncAnzeige(laeuft: laeuft, fachId: fachId)
+                }
+            }
+
+        // Die Schätzung kommt zeilenweise aus dem Modell; der Ring übernimmt
+        // nur den Anteil. Ohne Schätzung (erster Sync eines Fachs) bleibt der
+        // Wert `nil` und der Ring dreht weiter.
+        fortschrittBeobachter = model.$syncFortschritt
+            .sink { [weak self] fortschritt in
+                Task { @MainActor in
+                    self?.syncInfo.fortschritt = fortschritt?.anteil
+                    self?.syncInfo.restzeit = fortschritt.flatMap { $0.restzeitText() }
                 }
             }
 
@@ -136,7 +174,8 @@ final class DynamicIslandController: NSObject {
             liste.append(AblagePlugin(store: ablage))
         }
         if DynamicIslandEinstellungen.pluginAktiv("dateien") {
-            liste.append(DateienPlugin(model: model, index: index))
+            liste.append(DateienPlugin(model: model, index: index,
+                                       einlagerung: einlagerung))
         }
         return liste
     }
@@ -218,6 +257,10 @@ final class DynamicIslandController: NSObject {
         panel.setFrame(start, display: false)
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
+        // Der Fokus gehört beim Öffnen dem Fenster, nicht dem ersten
+        // Textfeld eines Plugins. Sonst steht die Dateien-Suche sofort im
+        // Eingabemodus und schluckt die Ziffern für den Plugin-Wechsel.
+        fokusZuruecksetzen()
         istOffen = true
         versteckeSyncAnzeige()
         installiereEscape()
@@ -234,6 +277,7 @@ final class DynamicIslandController: NSObject {
         guard istOffen else { return }
         istOffen = false
         entferneEscape()
+        einlagerung.reset()
 
         let ziel = panel.frame.offsetBy(dx: 0, dy: 16)
         NSAnimationContext.runAnimationGroup { kontext in
@@ -426,6 +470,9 @@ final class DynamicIslandController: NSObject {
         let innen = syncHoverRect.contains(NSEvent.mouseLocation)
         if syncInfo.zeigtNamen != innen {
             syncInfo.zeigtNamen = innen
+            // Beim Aufklappen die Restzeit frisch rechnen – zwischen zwei
+            // Engine-Zeilen kann die letzte Schätzung schon veraltet sein.
+            if innen { syncInfo.restzeit = model.syncRestzeitText }
         }
     }
 
@@ -457,7 +504,15 @@ final class DynamicIslandController: NSObject {
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
             if event.keyCode == 53 {
-                self.schliesse()
+                // Esc löst zuerst die Texteingabe, dann den Einlagern-Dialog
+                // und erst zuletzt die Insel selbst.
+                if self.istTexteingabeAktiv {
+                    self.fokusZuruecksetzen()
+                } else if self.einlagerung.zeigtFlow {
+                    self.einlagerung.abbrechen()
+                } else {
+                    self.schliesse()
+                }
                 return nil
             }
             // 1–9 wechseln das Plugin. In einem Textfeld (z. B. der Suche der
@@ -477,6 +532,17 @@ final class DynamicIslandController: NSObject {
         if panel.firstResponder is NSTextView { return true }
         if let feld = panel.firstResponder as? NSTextField, feld.isEditable { return true }
         return false
+    }
+
+    /// Nimmt dem Inhalt den Tastaturfokus. SwiftUI macht beim ersten Layout
+    /// gern das Suchfeld zum First Responder; deshalb wird zusätzlich im
+    /// nächsten Runloop-Durchlauf erneut zurückgesetzt.
+    private func fokusZuruecksetzen() {
+        panel.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.istOffen else { return }
+            self.panel.makeFirstResponder(nil)
+        }
     }
 
     private func waehlePlugin(_ index: Int) {

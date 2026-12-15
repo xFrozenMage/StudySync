@@ -86,7 +86,6 @@ struct EinstellungenView: View {
     @State private var pruefIntervallStunden = AppEinstellungen.pruefIntervallStunden
 
     // Oberfläche
-    @State private var dropAndAskAktiv = AppEinstellungen.dropAndAskAktiv
     @State private var timelineAnzeigen = AppEinstellungen.timelineAnzeigen
     @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
     @State private var dashboardSyncKarte = AppEinstellungen.dashboardSyncKarte
@@ -136,13 +135,12 @@ struct EinstellungenView: View {
             .init(titel: "Automatischer Sync", stichworte: "hintergrund zeitplan automatisch sync", reiter: 1, symbol: "arrow.triangle.2.circlepath"),
             .init(titel: "Server-Schonung", stichworte: "netz abstand drossel last server schonen", reiter: 1, symbol: "tortoise"),
             .init(titel: "Prüf-Intervall", stichworte: "netz prüfabstand nachschauen stunden", reiter: 1, symbol: "clock"),
-            .init(titel: "Drop & Ask", stichworte: "menüleiste icon ziehen pdf ablegen", reiter: 2, symbol: "hand.draw"),
             .init(titel: "Semester-Zeitstrahl", stichworte: "timeline fach woche fortschritt", reiter: 2, symbol: "chart.bar"),
             .init(titel: "Seitenleisten-Breite", stichworte: "faecher liste breite spalte sidebar", reiter: 2, symbol: "rectangle.split.2x1"),
             .init(titel: "Dashboard-Karten", stichworte: "startseite übersicht kacheln", reiter: 2, symbol: "square.grid.2x2"),
             .init(titel: "Dynamische Insel", stichworte: "island notch option d hotkey kurzbefehl", reiter: 3, symbol: "menubar.rectangle"),
             .init(titel: "Ablage-Plugin", stichworte: "island tray dateien ablegen teilen menü", reiter: 3, symbol: "tray.full"),
-            .init(titel: "Dateien-Plugin", stichworte: "island suche fächer dateien", reiter: 3, symbol: "folder"),
+            .init(titel: "Dateien-Plugin", stichworte: "island suche fächer dateien einlagern ziehen ablegen", reiter: 3, symbol: "folder"),
             .init(titel: "Sync-Ring", stichworte: "island notch sync ring anzeige", reiter: 3, symbol: "arrow.triangle.2.circlepath"),
             .init(titel: "Fristen vorschlagen", stichworte: "fristen erkennung benachrichtigung", reiter: 4, symbol: "bell.badge"),
             .init(titel: "Erinnerungen automatisch anlegen", stichworte: "erinnerung automatisch bestätigen reminders neu blatt", reiter: 4, symbol: "checklist"),
@@ -369,13 +367,6 @@ struct EinstellungenView: View {
     private var oberflaecheTab: some View {
         Form {
             Section {
-                Toggle("Drop & Ask (Menüleisten-Icon)", isOn: $dropAndAskAktiv)
-                    .onChange(of: dropAndAskAktiv) { _, neu in
-                        AppEinstellungen.dropAndAskAktiv = neu
-                        NotificationCenter.default.post(name: .dropAndAskEinstellungGeaendert, object: nil)
-                    }
-                    .einstellungsHilfe("Ziehe eine PDF auf das StudySync-Symbol in der Menüleiste, um sie sofort dem richtigen Fachordner zuzuordnen.", zustand: hilfe)
-
                 Toggle("Semester-Zeitstrahl in Fächern zeigen", isOn: $timelineAnzeigen)
                     .onChange(of: timelineAnzeigen) { _, neu in
                         AppEinstellungen.timelineAnzeigen = neu
@@ -481,12 +472,12 @@ struct EinstellungenView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Sync-Ring an der Notch")
                             .font(.system(size: 13, weight: .medium, design: .rounded))
-                        Text("Erscheint automatisch, solange ein Sync läuft, und verschwindet danach.")
+                        Text("Füllt sich mit dem geschätzten Fortschritt des laufenden Syncs und verschwindet danach.")
                             .font(.system(size: 10.5, design: .rounded))
                             .foregroundStyle(D.text2)
                     }
                 }
-                .einstellungsHilfe("Zeigt den Fortschritt als drehenden Ring links und rechts der Notch – ersetzt die frühere Animation im Menüleisten-Icon. Bei geöffneter Insel dreht der Ring in der Kopfzeile.", zustand: hilfe)
+                .einstellungsHilfe("Zeigt den Fortschritt als Ring links und rechts der Notch – ersetzt die frühere Animation im Menüleisten-Icon. Ab dem zweiten Sync eines Fachs füllt er sich: Die erwartete Arbeit stammt aus dem letzten Lauf, die Wochenrate der neuen Blätter aus dem Sync-Verlauf. Beim allerersten Sync gibt es noch keinen Vergleichswert, dann dreht der Ring. Fachname und Restzeit erscheinen beim Überfahren.", zustand: hilfe)
             } header: {
                 Text("Sync-Anzeige")
             } footer: {

@@ -59,7 +59,7 @@ Aufgaben sein, keine Bestandsaufnahme.
 | **Neues `config.json`-Feld am Fach** | §3.1, §6.4 | `Models.swift` (tolerant dekodieren!), `iliascore/config.py`, ggf. `run.py: cmd_fach`. |
 | **Neue Zustandsdatei** | §3.3 | `atomic_write_text` benutzen, Pfad über `STUDYSYNC_*` überschreibbar. |
 | **Benachrichtigung / Erinnerung** | §8.2 | `Benachrichtigung.swift`, `ErinnerungenStore.swift`. |
-| **Drag & Drop** | §9.5 | `DropFlow.swift` – Zustandsmaschine, nicht ad hoc erweitern. |
+| **Drag & Drop / Einlagern** | §9.5 | `DropFlow.swift` – Zustandsmaschine, nicht ad hoc erweitern. |
 | **Tests** | §11 | Bestehende Datei erweitern statt neue anlegen. |
 
 ### Wo die Wahrheit über ein Thema liegt
@@ -95,7 +95,7 @@ und das ist der größere Teil des Codes (14 700 Swift- gegen 8 321 Python-Zeile
 | Benachrichtigungen | `Benachrichtigung.swift` | UserNotifications + AppleScript-Fallback |
 | Zugangsdaten | `Schluesselbund.swift` | Security, Konto `quellen.<quelle>.<benutzer>` |
 | Automatischer Sync | `AppModel.swift` (`startAutoTimer`), `AppEinstellungen.swift` (`stellSicherLoginItem`) | 30-s-`Timer` + `SMAppService`-Login-Item |
-| Drag & Drop auf das Status-Item | `DropFlow.swift` | `NSView`-Overlay + Popover-Zustandsmaschine |
+| Dateien im Dateien-Plugin einsortieren | `DropFlow.swift` | SwiftUI-Drop-Ziel + Zustandsmaschine |
 | Selbstupdate inkl. Rollback | `AppUpdate.swift` | `git fetch`/`pull` + `build_app.sh` + `reset --hard` |
 
 ### 1.1 Die Trennung
@@ -804,10 +804,10 @@ dokumentiert).
 | `AppEinstellungen.swift` | Alle Einstellungen in `UserDefaults`; Login-Item über `SMAppService`. |
 | `WillkommenView.swift` | Onboarding-Wizard. |
 | `EinstellungenOeffnen.swift` | Öffnet das Einstellungen-Fenster (Menubefehl → Fenster). |
-| `AppEntry.swift` | `@main`, `AppDelegate`: Menüleiste (Status-Item), Einladungs-Popover, `UNUserNotificationCenterDelegate`, `ShutdownMarke`. CLI-Flags `--login-item-unregister`, `--simulate-shutdown`. |
+| `AppEntry.swift` | `@main`, `AppDelegate`: Menüleiste (Status-Item), `UNUserNotificationCenterDelegate`, `ShutdownMarke`. CLI-Flags `--login-item-unregister`, `--simulate-shutdown`. |
 | `FachListeView.swift` | Seitenleiste/Liste, öffnet den Dialog „Fach hinzufügen". |
 | `FachHinzufuegenView.swift` | Dialog „Fach hinzufügen" (§9.4). |
-| `DropFlow.swift` | Drag-&-Drop auf dem Status-Item (§9.5). |
+| `DropFlow.swift` | Einlagern im Dateien-Plugin der Insel (§9.5). |
 | `DashboardView.swift` | Startseite mit anstehenden Terminen. |
 | `DateiDiffView.swift` | Textdiff zweier PDF-Versionen. |
 | `RegelChips.swift` | Darstellung der Sortierregeln + `FlowLayout` (das umbrechende Chip-Layout, das auch „Quelle" im Dialog benutzt). |
@@ -866,13 +866,22 @@ Ablauf:
 unterschiedlich hohe Inhalte; ohne festen Rahmen springt der Dialog beim Wechsel
 der Chips.
 
-### 9.5 Drag & Drop
+### 9.5 Drag & Drop (Einlagern)
 
-`DropFlowModel` ist eine Zustandsmaschine: `dragGesehen` → `fangDropAb` →
-`fachGewaehlt` → `waehleZiel` → `reset`. `DropZielView` ist ein `NSView`-Overlay
-(kein SwiftUI-View) für das Status-Item. Der Watchdog darf das Popover nur in
-den Zuständen B–D automatisch schließen – `fangDropAb` ist der einzige Moment,
-in dem das Overlay aktiv ist, aber noch kein Ziel steht.
+`DropFlowModel` ist die Zustandsmaschine des Dateien-Plugins in der Insel:
+`inaktiv` → `starteMitDatei` / `starte(fach:datei:)` → `auswahlFach` bzw.
+`analysiere` → `bestaetigen` → `ausfuehren` → `erledigt` → `inaktiv`.
+
+Das Fach kommt auf zwei Wegen: direkt von der Fachzeile, auf die die Datei
+gezogen wurde, oder aus der Fächerwahl der Karte. Die Kategorie wird immer
+gefragt – der Trockenlauf-Vorschlag ist markiert, daneben stehen die beiden
+anderen Ziele (bei einem eigenen Ordner zusätzlich „eigen“). `--ziel eigen`
+wird nicht an `run.py` gegeben; dort bleibt der ermittelte Ordner stehen.
+
+Nach Erfolg liest `DateienIndexStore.aktualisiereNachAblage` den Ordner neu ein
+und die Ansicht springt auf das Fach, sodass die Datei sofort an ihrem Platz
+steht. Esc und das Schließen der Insel brechen den Vorgang ab. Das frühere
+Drop-Ziel am Status-Item samt Popover und Einstellung gibt es nicht mehr.
 
 ---
 

@@ -72,13 +72,6 @@ enum AppEinstellungen {
         ]
     }
 
-    /// „Drop & Ask“: Dateien aufs Menüleisten-Icon ziehen, um sie einem Fach
-    /// zuzuordnen. Standard: an (wirkt nur, solange ein Status-Item existiert).
-    static var dropAndAskAktiv: Bool {
-        get { defaults.object(forKey: "dropAndAskAktiv") == nil ? true : defaults.bool(forKey: "dropAndAskAktiv") }
-        set { defaults.set(newValue, forKey: "dropAndAskAktiv") }
-    }
-
     /// Semester-Zeitstrahl (Timeline) in den Fach-Details anzeigen.
     static var timelineAnzeigen: Bool {
         get { defaults.object(forKey: "timelineAnzeigen") == nil ? true : defaults.bool(forKey: "timelineAnzeigen") }
@@ -345,8 +338,6 @@ extension Notification.Name {
     static let updateStatusGeaendert = Notification.Name("de.studysync.updateStatusGeaendert")
     /// Seitenleisten-Breite in den Einstellungen geändert → offene Fenster anpassen.
     static let seitenleistenBreiteGeaendert = Notification.Name("de.studysync.seitenleistenBreiteGeaendert")
-    /// Drop & Ask wurde ein-/ausgeschaltet → Status-Item-Ziel registrieren/abmelden.
-    static let dropAndAskEinstellungGeaendert = Notification.Name("de.studysync.dropAndAskEinstellungGeaendert")
     /// Timeline-Sichtbarkeit wurde umgeschaltet → offene Fach-Details anpassen.
     static let timelineAnzeigenGeaendert = Notification.Name("de.studysync.timelineAnzeigenGeaendert")
     /// Dashboard-Karten wurden umgeschaltet → Dashboard neu aufbauen.
