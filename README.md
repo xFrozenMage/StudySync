@@ -20,7 +20,7 @@ cd StudySync
 2. Kompiliert die native macOS-App und installiert sie im systemweiten oder persönlichen Programme-Ordner.
 3. Nennt bei der Erstinstallation den Befehl zum Öffnen. Eine zuvor laufende App wird neu gestartet.
 
-> **Voraussetzung:** Ein Mac mit macOS 14+ und installierten Apple Command Line Tools (`xcode-select --install`).
+> **Voraussetzung:** Ein Mac mit macOS 14+, den Apple Command Line Tools (`xcode-select --install`) und Python 3.10 oder neuer. Eine Schritt-für-Schritt-Anleitung für einen frischen Mac steht in **[INSTALL.md](INSTALL.md)**.
 
 ---
 
