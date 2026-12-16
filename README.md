@@ -59,7 +59,9 @@ Ablage, Dateien und Sync-Status direkt an der Notch, ohne das Hauptfenster.
 
 **Menüleiste**
 Klick auf das StudySync-Symbol: „Letztes Übungsblatt“ und „Letzte Folie“ (jeweils
-als Untermenü mit deinen Fächern), „App öffnen“ und „App schließen“.
+als Untermenü mit deinen Fächern), „App öffnen“ und „App schließen“. Liegt ein
+Update aus dem Repository bereit, steht es als grüner Eintrag ganz oben und
+installiert es auf Klick.
 
 ## Dynamic Island
 

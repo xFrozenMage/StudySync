@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private let menue = NSMenu()
     /// URL-Aufruf aus dem Teilen-Menü, der eintraf, bevor die Insel existierte.
     private var geteilteDateienWarten = false
+    /// Update-Eintrag ganz oben – nur sichtbar, wenn ein Update bereitliegt.
+    private var updateMenuItem: NSMenuItem?
+    /// Trennlinie unter dem Update-Eintrag; aus, solange der Eintrag fehlt.
+    private var updateTrenner: NSMenuItem?
     private let letztesUebungsblattItem = NSMenuItem(title: "Letztes Übungsblatt", action: nil, keyEquivalent: "")
     private let letzteFolieItem = NSMenuItem(title: "Letzte Folie", action: nil, keyEquivalent: "")
     private var hauptFenster: NSWindow?
@@ -96,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         NotificationCenter.default.addObserver(forName: .updateStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.aktualisiereIcon()
+                self?.aktualisiereUpdateMenue()
             }
         }
         // System-Signale, mit denen sich „Nutzer drückt ⌘Q“ von „macOS fährt
@@ -518,8 +523,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             button.toolTip = "StudySync"
         }
 
-        // Menü nur mit diesen Einträgen: Sync-Status, Updates und der
-        // Insel-Schalter stehen in der App selbst bzw. in den Einstellungen.
+        // Update-Eintrag ganz oben: erscheint nur, wenn ein Update zum
+        // Herunterladen bereitliegt.
+        let update = NSMenuItem(title: "", action: #selector(fuehreUpdateAus), keyEquivalent: "")
+        update.target = self
+        update.isHidden = true
+        updateMenuItem = update
+        menue.addItem(update)
+        let trenner = NSMenuItem.separator()
+        trenner.isHidden = true
+        updateTrenner = trenner
+        menue.addItem(trenner)
+
+        // Sonst nur diese Einträge: Sync-Status, Fehler und der Insel-Schalter
+        // stehen in der App selbst bzw. in den Einstellungen.
         for eintrag in [letztesUebungsblattItem, letzteFolieItem] {
             let untermenue = NSMenu()
             untermenue.autoenablesItems = false
@@ -551,7 +568,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         // AppKit erlaubt Änderungen an Untermenüs beim Vorbereiten des Menüs.
         // In menuWillOpen ist das Menü bereits für die Anzeige aufgebaut.
         AppUpdate.shared.pruefe()
+        aktualisiereUpdateMenue()
         aktualisiereFachMenues()
+    }
+
+    /// Update-Eintrag ganz oben im Menü: sichtbar nur, solange ein Update
+    /// bereitliegt oder gerade installiert wird. Hinweise wie „kein Git-Repo“
+    /// oder „Prüfung fehlgeschlagen“ bleiben bewusst draußen – die gehören
+    /// nicht ins Alltagsmenü und das Icon zeigt Fehler ohnehin rot.
+    private func aktualisiereUpdateMenue() {
+        guard let updateMenuItem, let updateTrenner else { return }
+        let appUpdate = AppUpdate.shared
+        if appUpdate.laeuft {
+            updateMenuItem.isEnabled = false
+            updateMenuItem.attributedTitle = NSAttributedString(string: "Update läuft …")
+            updateMenuItem.isHidden = false
+            updateTrenner.isHidden = false
+            return
+        }
+        guard appUpdate.verfuegbar, !appUpdate.blockiert,
+              let meldung = appUpdate.meldung, !meldung.isEmpty else {
+            updateMenuItem.isHidden = true
+            updateTrenner.isHidden = true
+            return
+        }
+        let commits = appUpdate.anzahlNeueCommits
+        let text = "Update verfügbar: „\(meldung)“ (\(commits) \(commits == 1 ? "Commit" : "Commits"))"
+        let attr = NSMutableAttributedString(string: text)
+        attr.addAttribute(.foregroundColor, value: NSColor.systemGreen,
+                           range: NSRange(location: 0, length: (text as NSString).length))
+        updateMenuItem.isEnabled = true
+        updateMenuItem.attributedTitle = attr
+        updateMenuItem.isHidden = false
+        updateTrenner.isHidden = false
     }
 
     private func aktualisiereIcon() {
@@ -670,6 +719,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 return
             }
             stapel.append(contentsOf: view.subviews.reversed())
+        }
+    }
+
+    /// Klick auf den Update-Eintrag: Bestätigen, dann Pull + Build + Neustart.
+    @objc private func fuehreUpdateAus() {
+        guard !AppUpdate.shared.laeuft else { return }
+        // Sync-Guard: Ein laufender Sync würde durch pkill mitten im Download
+        // abgebrochen – den Nutzer ausdrücklich warnen, bevor es passiert.
+        if model.syncRunning {
+            let sync = NSAlert()
+            sync.messageText = "Update während laufendem Sync?"
+            sync.informativeText = "Es läuft gerade ein Sync (Fächer werden heruntergeladen). Ein Update jetzt würde ihn abbrechen. Bitte warte, bis er fertig ist – oder führe das Update trotzdem aus."
+            sync.addButton(withTitle: "Abbrechen")
+            sync.addButton(withTitle: "Trotzdem aktualisieren")
+            if sync.runModal() != .alertSecondButtonReturn { return }
+        }
+        let alert = NSAlert()
+        alert.messageText = "App-Update installieren?"
+        alert.informativeText = "StudySync bereitet das Update in einer eigenen Arbeitskopie vor und startet die App nach der Installation neu. Speichere offene Einstellungen vor dem Update."
+        alert.addButton(withTitle: "Jetzt aktualisieren")
+        alert.addButton(withTitle: "Abbrechen")
+        if alert.runModal() == .alertFirstButtonReturn {
+            // „Update läuft“ ist bewusst nicht abschaltbar – der Nutzer soll immer
+            // sehen, dass die App im Hintergrund aktualisiert wird.
+            Benachrichtigung.senden(
+                titel: "Update läuft",
+                body: "StudySync wird aktualisiert und neu gestartet …"
+            )
+            AppUpdate.shared.ladeHerunterUndStarteNeu()
         }
     }
 
