@@ -151,6 +151,14 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("pfad", fach)
 
 
+    def test_archivieren_und_entarchivieren(self):
+        cfg = {"fach": [{"id": 1, "name": "A"}]}
+        fach = cfg["fach"][0]
+        config.set_archiviert(cfg, fach, True)
+        self.assertTrue(fach["archiviert"])
+        config.set_archiviert(cfg, fach, False)
+        self.assertNotIn("archiviert", fach)
+
 if __name__ == "__main__":
     unittest.main()
 

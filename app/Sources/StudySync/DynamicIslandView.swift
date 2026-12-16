@@ -35,6 +35,7 @@ struct DynamicIslandView: View {
     @ObservedObject var geometrie: DynamicIslandGeometrie
     @ObservedObject var auswahl: DynamicIslandAuswahl
     @ObservedObject var sync: DynamicIslandSyncInfo
+    @ObservedObject var download: DynamicIslandDownloadInfo
     var schliessen: () -> Void
 
     private var aktiveId: String {
@@ -108,10 +109,14 @@ struct DynamicIslandView: View {
                 .foregroundStyle(Color.white.opacity(0.42))
                 .padding(.leading, 3)
 
-            if sync.laeuft {
-                DynamicIslandSyncRing(groesse: 12, fortschritt: sync.fortschritt)
+            if sync.zustand != nil {
+                kopfSyncAnzeige
                     .padding(.leading, 2)
-                    .help("Sync läuft: \(sync.beschreibung)")
+                    .help(sync.beschreibung)
+            } else if download.laeuft {
+                DynamicIslandSyncRing(groesse: 12, fortschritt: download.fortschritt)
+                    .padding(.leading, 2)
+                    .help("Download läuft: \(download.beschreibung)")
             }
 
             Spacer(minLength: 10)
@@ -139,6 +144,46 @@ struct DynamicIslandView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
+    }
+
+    @ViewBuilder
+    private var kopfSyncAnzeige: some View {
+        switch sync.zustand {
+        case .laeuft:
+            DynamicIslandSyncRing(groesse: 12, fortschritt: sync.fortschritt)
+        case .wartet:
+            HStack(spacing: 4) {
+                Image(systemName: "pause.circle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.78))
+                Text(sync.kurzText)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .lineLimit(1)
+            }
+        case .fehlgeschlagen:
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.36))
+                Text(sync.kurzText)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 1.0, green: 0.5, blue: 0.44))
+                    .lineLimit(1)
+            }
+        case .dateien:
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.down.doc.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.48, green: 0.9, blue: 0.65))
+                Text(sync.kurzText)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color(red: 0.58, green: 0.92, blue: 0.72))
+                    .lineLimit(1)
+            }
+        case nil:
+            EmptyView()
+        }
     }
 
     private func pluginKnopf(_ plugin: any DynamicIslandPlugin) -> some View {

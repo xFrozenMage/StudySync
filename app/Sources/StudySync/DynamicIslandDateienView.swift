@@ -78,7 +78,7 @@ struct DateienInselView: View {
             if einlagerung.zeigtFlow {
                 InselEinlagerungView(
                     einlagerung: einlagerung,
-                    faecher: model.faecher,
+                    faecher: model.aktiveFaecher,
                     aktivesFach: fachFilter
                 )
             }
@@ -111,17 +111,17 @@ struct DateienInselView: View {
                 fachFilter = fach.id
                 suche = ""
                 Task {
-                    await index.aktualisiereNachAblage(faecher: model.faecher,
+                    await index.aktualisiereNachAblage(faecher: model.aktiveFaecher,
                                                        engine: model.engine)
                 }
             }
         }
         .task {
-            await index.aktualisiere(faecher: model.faecher, engine: model.engine)
+            await index.aktualisiere(faecher: model.aktiveFaecher, engine: model.engine)
         }
         .onChange(of: model.faecher) { _, neue in
             Task {
-                await index.aktualisiere(faecher: neue, engine: model.engine)
+                await index.aktualisiere(faecher: neue.filter { !$0.archiviert }, engine: model.engine)
             }
         }
         .onReceive(index.$pakete) { neue in
@@ -171,7 +171,7 @@ struct DateienInselView: View {
 
             Button {
                 Task {
-                    await index.aktualisiere(faecher: model.faecher, engine: model.engine, erzwingen: true)
+                    await index.aktualisiere(faecher: model.aktiveFaecher, engine: model.engine, erzwingen: true)
                 }
             } label: {
                 Image(systemName: "arrow.clockwise")
@@ -200,7 +200,7 @@ struct DateienInselView: View {
                 VStack(spacing: 3) {
                     fachZeile(fach: nil, name: "Alle Fächer",
                               anzahl: index.pakete.reduce(0) { $0 + $1.dateienAnzahl })
-                    ForEach(model.faecher) { fach in
+                    ForEach(model.aktiveFaecher) { fach in
                         fachZeile(
                             fach: fach,
                             name: fach.name,

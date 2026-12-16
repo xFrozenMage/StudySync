@@ -320,6 +320,8 @@ def main() -> int:
             _log("Ungültiger Fächer-Eintrag ohne ID.")
             fehler = True
             continue
+        if fach.get("archiviert"):
+            continue
         occ = offener_slot(fach, state, now)
         if occ is None:
             continue

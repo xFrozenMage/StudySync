@@ -123,6 +123,9 @@ struct Fach: Identifiable, Codable, Equatable {
     /// Die Quellen-Bindungen. Leeres Array = noch nicht migriert, dann gilt
     /// die alte Einzel-Quelle aus `quelle` (siehe `bindungen`).
     var quellen: [QuellenBindung]?
+    /// Ausgeblendet, aber nicht gelöscht: bleibt im Ordner, wird nicht mehr
+    /// automatisch synchronisiert und in der Seitenleiste eingeklappt gezeigt.
+    var archiviert: Bool
 
     /// Ein selbst benannter Zielordner: Dateien, deren Name oder deren
     /// Fachordner eines der Stichworte enthält, landen direkt darin –
@@ -183,7 +186,7 @@ struct Fach: Identifiable, Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, quelle, link, pfad, plan, regeln, ziel, extraktion, felder
-        case quellen
+        case quellen, archiviert
     }
 
     /// Vorgaben für ein Fach, dessen `regeln`/`ziel` in der Datei fehlen.
@@ -201,7 +204,7 @@ struct Fach: Identifiable, Codable, Equatable {
     init(id: Int, name: String, quelle: String? = nil, link: String? = nil,
          pfad: String? = nil, plan: [String: [String]], regeln: Regeln,
          ziel: [String: String], extraktion: Extraktion?, felder: [String: String]? = nil,
-         quellen: [QuellenBindung]? = nil) {
+         quellen: [QuellenBindung]? = nil, archiviert: Bool = false) {
         self.id = id
         self.name = name
         self.quelle = quelle
@@ -213,6 +216,7 @@ struct Fach: Identifiable, Codable, Equatable {
         self.extraktion = extraktion
         self.felder = felder
         self.quellen = quellen
+        self.archiviert = archiviert
     }
 
     init(from decoder: Decoder) throws {
@@ -235,6 +239,7 @@ struct Fach: Identifiable, Codable, Equatable {
         extraktion = try c.decodeIfPresent(Extraktion.self, forKey: .extraktion)
         felder = try c.decodeIfPresent([String: String].self, forKey: .felder)
         quellen = try c.decodeIfPresent([QuellenBindung].self, forKey: .quellen)
+        archiviert = (try c.decodeIfPresent(Bool.self, forKey: .archiviert)) ?? false
         // Bindungen ohne eigene Kennung bekommen ihre Position – sonst hätten
         // zwei von ihnen dieselbe leere ID, und die Oberfläche würde beim
         // Speichern einequelle treffen statt einer bestimmten.
@@ -269,6 +274,7 @@ struct Fach: Identifiable, Codable, Equatable {
         try c.encodeIfPresent(extraktion, forKey: .extraktion)
         try c.encodeIfPresent(felder, forKey: .felder)
         try c.encodeIfPresent(quellen, forKey: .quellen)
+        if archiviert { try c.encode(true, forKey: .archiviert) }
     }
 
     // MARK: - Quellen-Bindungen

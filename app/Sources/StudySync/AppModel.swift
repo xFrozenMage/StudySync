@@ -25,6 +25,10 @@ final class AppModel: ObservableObject {
     /// eines Fachs (noch kein Vergleichslauf) und außerhalb eines Syncs.
     /// Die Insel macht daraus den sich füllenden Ring.
     @Published private(set) var syncFortschritt: SyncFortschritt?
+    /// Zustand des laufenden bzw. zuletzt beendeten Syncs für die Insel.
+    @Published private(set) var syncZustand: SyncZustand = .bereit
+    /// Kurzlebige Zusammenfassung neuer/aktualisierter Dateien nach einem Sync.
+    @Published private(set) var syncDateiMeldung: SyncDateiMeldung?
     @Published var kurseLaeuft = false
     /// Warum der letzte „Kurse aktualisieren"-Lauf gescheitert ist.
     ///
@@ -87,8 +91,14 @@ final class AppModel: ObservableObject {
     /// Letzte lesbare "[fehler]"-Zeile des laufenden Syncs (für die Menüleiste).
     /// Wird bei jedem Sync zurückgesetzt und bei Erfolg gelöscht.
     private var letzteFehlerZeile: String?
-    /// Beim Sync neu geladene PDFs (für die Abschluss-Notification: "3 neue Dateien…").
+    /// Beim Sync neu geladene PDFs ("3 neue Dateien…") und still ersetzte
+    /// Blätter – Grundlage für die kurze Zusammenfassung an der Notch.
     private var syncNeueDateien: [String] = []
+    private var syncAktualisierteDateien: [String] = []
+    private var dateiMeldungTask: Task<Void, Never>?
+    /// Blendet einen Fehler nach kurzer Zeit wieder aus – anders als das rote
+    /// X der Menüleiste bleibt er an der Notch nicht stehen.
+    private var fehlerMeldungTask: Task<Void, Never>?
     /// Zähler und Schätzung des laufenden Syncs. `nil` außerhalb eines Syncs.
     /// Der Zähler läuft auch ohne Schätzung mit, damit der erste Sync eines
     /// Fachs seinen Vergleichslauf für den nächsten hinterlegt.
@@ -176,7 +186,8 @@ final class AppModel: ObservableObject {
     private func vorschlageTermineFuerAlleFaecher() {
         let engine = self.engine
         let speicher = AbgabenSpeicher(projektDir: engine.projectDir)
-        let faecher = self.faecher
+        // Archivierte Fächer sollen keine neuen Fristen vorschlagen.
+        let faecher = self.faecher.filter { !$0.archiviert }
         Benachrichtigung.logg("Start-Scan beginnt (Fächer: \(faecher.count))")
         Task.detached(priority: .utility) {
             var dashboard: [DashboardTermin] = []
@@ -576,7 +587,7 @@ final class AppModel: ObservableObject {
         // bliebe z. B. ein ILIAS-Zugang unentdeckt, wenn er als zweite Quelle
         // gebunden ist.
         var genutzt = Set<String>()
-        for fach in faecher {
+        for fach in faecher where !fach.archiviert {
             for bindung in fach.bindungen {
                 genutzt.insert(bindung.quelle)
             }
@@ -850,6 +861,17 @@ final class AppModel: ObservableObject {
         Benachrichtigung.logg("ermittleEndungenNachAnlegen fach=\(fachId)"
                               + " -> \(neu.count) Eintrag/Einträge")
         await ladeEndungen()
+    }
+
+    /// Legt ein Fach ins Archiv oder holt es zurück. Der Eintrag und der Ordner
+    /// bleiben bestehen; nur Sync und Fristen-Scan lassen es aus.
+    func setzeArchiviert(_ fach: Fach, _ archiviert: Bool) {
+        runFach(["fach", archiviert ? "archivieren" : "entarchivieren", "--id", "\(fach.id)"])
+    }
+
+    /// Nur aktive Fächer – für Auto-Sync, Fristen-Scan, Menüs und Insel.
+    var aktiveFaecher: [Fach] {
+        faecher.filter { !$0.archiviert }
     }
 
     /// Benennt ein Fach um. Der Name ist zugleich Ordnername, deshalb wandert
@@ -1233,11 +1255,13 @@ final class AppModel: ObservableObject {
                                       onLine: @escaping (String) -> Void) async throws {
         try await syncWiederaufnahme.ausfuehren(onWarten: {
             self.letzterSyncInfo = "Sync wartet auf Aufwachen oder Netzwerk …"
+            self.syncZustand = .wartet
             self.letzteFehlerZeileZuruecksetzen()
             self.pausiereSyncFortschritt()
             onLine("[i] Sync pausiert. Wird nach dem Aufwachen mit Netzwerk automatisch nachgeholt.")
         }) { abbruch in
             self.letzterSyncInfo = "Synchronisierung läuft …"
+            self.syncZustand = .laeuft
             try await self.engine.runAsync(self.syncArgumente(fachId: fachId),
                                            stdinText: self.stdinZugangsdaten(), abbruch: abbruch) { zeile in
                 // Bereits eingeplante UI-Zeilen des alten Versuchs können erst
@@ -1255,9 +1279,13 @@ final class AppModel: ObservableObject {
         }
         syncRunning = true
         syncingFachId = nil
+        loescheDateiMeldung()
+        loescheFehlerMeldung()
+        syncZustand = .laeuft
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
+        syncAktualisierteDateien = []
         starteSyncFortschritt(fachId: nil)
         let onZeile: (String) -> Void = { [weak self] zeile in
             Benachrichtigung.logg(zeile)
@@ -1276,11 +1304,11 @@ final class AppModel: ObservableObject {
             AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
             if let fehler { letzterSyncInfo = fehler }
             beendeSyncFortschritt(fachId: nil, fehler: fehler)
+            benachrichtigeSync(id: nil, fehler: fehler)
             syncRunning = false
             syncingFachId = nil
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
             completion()
-            benachrichtigeSync(id: nil, fehler: fehler)
             if fehler == nil {
                 letzterSyncInfo = "Letzter Sync: \(Self.jetztZeitString())"
                 benachrichtigeBeiNeuenAbgaben(fuer: faecher)
@@ -1361,6 +1389,9 @@ final class AppModel: ObservableObject {
         }
         syncRunning = true
         syncingFachId = id
+        loescheDateiMeldung()
+        loescheFehlerMeldung()
+        syncZustand = .laeuft
         // Der erste Sync eines Faches ermittelt dessen Endungen mit – der
         // Kursbaum wird dabei sowieso durchlaufen. Ohne diese Sperre läge der
         // Knopf „Neu ermitteln" im Regel-Fenster aktiv da, während ILIAS für
@@ -1370,6 +1401,7 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
         letzteFehlerZeileZuruecksetzen()
         syncNeueDateien = []
+        syncAktualisierteDateien = []
         starteSyncFortschritt(fachId: id)
         let onZeile: (String) -> Void = { [weak self] zeile in
             Benachrichtigung.logg(zeile)
@@ -1388,12 +1420,12 @@ final class AppModel: ObservableObject {
             AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
             if let fehler { letzterSyncInfo = fehler }
             beendeSyncFortschritt(fachId: id, fehler: fehler)
+            benachrichtigeSync(id: id, fehler: fehler)
             syncRunning = false
             syncingFachId = nil
             ermittlungLaeuft.remove("\(id)")
             NotificationCenter.default.post(name: .syncStatusGeaendert, object: nil)
             completion(fehler)
-            benachrichtigeSync(id: id, fehler: fehler)
             if fehler == nil {
                 letzterSyncInfo = "Letzter Sync: \(Self.jetztZeitString())"
                 if let fach = faecher.first(where: { $0.id == id }) {
@@ -1571,12 +1603,9 @@ final class AppModel: ObservableObject {
             AppStatistiken.pdfAktualisiert()
             guard let datei, !datei.isEmpty else { return }
             Benachrichtigung.logg("Silent Update erkannt: \(datei)")
-            guard AppEinstellungen.benachrichtigeBlattAktualisiert else { return }
-            let stem = (datei as NSString).deletingPathExtension
-            Benachrichtigung.senden(
-                titel: "\(stem) aktualisiert",
-                body: "„\(datei)“ wurde durch eine korrigierte Version ersetzt. Die vorherige Fassung liegt im selben Ordner."
-            )
+            if !syncAktualisierteDateien.contains(datei) {
+                syncAktualisierteDateien.append(datei)
+            }
             return
         }
         if zeile.hasPrefix("  [neu]") || zeile.hasPrefix("  [ok]") {
@@ -1628,18 +1657,6 @@ final class AppModel: ObservableObject {
     }
 
     private func benachrichtigeSync(id: Int?, fehler: String?) {
-        if let fehler {
-            // Lesbare Meldung für die Menüleiste: die letzte "[fehler]"-Zeile des
-            // Syncs (z.B. "Download 'Blatt.pdf': Netzwerkfehler") ist kürzer und
-            // verständlicher als der volle Engine-Stack. Fallback: erster Fehler-
-            // Zeile aus der Exception, gekürzt auf eine Zeile.
-            let lesbar = letzteFehlerZeile ?? String(fehler.split(whereSeparator: \.isNewline).first.map(String.init) ?? fehler)
-            AppSyncFehler.gemeldet(String(lesbar.prefix(160)))
-            AppStatistiken.syncFehlgeschlagen()
-        } else {
-            AppSyncFehler.zuruecksetzen()
-            AppStatistiken.syncErfolgreich()
-        }
         let name: String
         if let id, let fach = faecher.first(where: { $0.id == id }) {
             name = fach.name
@@ -1647,6 +1664,20 @@ final class AppModel: ObservableObject {
             name = "Alle Fächer"
         }
         if let fehler {
+            // Lesbare Meldung für Menüleiste und Insel: die letzte "[fehler]"-
+            // Zeile des Syncs (z.B. "Download 'Blatt.pdf': Netzwerkfehler") ist
+            // kürzer und verständlicher als der volle Engine-Stack.
+            let lesbar = letzteFehlerZeile ?? String(fehler.split(whereSeparator: \.isNewline).first.map(String.init) ?? fehler)
+            let gekuerzt = String(lesbar.prefix(160))
+            AppSyncFehler.gemeldet(gekuerzt)
+            AppStatistiken.syncFehlgeschlagen()
+            let zustand = fehlerZustand(fachName: name, grund: gekuerzt)
+            syncZustand = zustand
+            zeigeFehlerKurz()
+
+            // Ohne eingeschaltete Insel gibt es kein Fehler-Badge an der Notch;
+            // dann bleibt die kritische Mitteilung als Rückfallebene aktiv.
+            guard !DynamicIslandEinstellungen.aktiv else { return }
             // Rate-Limit: Bei permanentem Fehler (z.B. Netz) würde der 30s-Auto-
             // Sync-Timer sonst alle 30 Sekunden einen Banner abfeuern. Erst nach
             // Ablauf von fehlerPause ist wieder eine Fehlermeldung erlaubt.
@@ -1655,39 +1686,84 @@ final class AppModel: ObservableObject {
                 return
             }
             letzteFehlerBenachrichtigung = Date()
-            // „Sync fehlgeschlagen“ ist bewusst nicht abschaltbar – die Meldung
-            // soll immer kommen.
-            let lesbar = letzteFehlerZeile ?? String(fehler.split(whereSeparator: \.isNewline).first.map(String.init) ?? fehler)
             var body = "\(name)\n\(lesbar)"
-            // Health-Check: Ohne Auto-Login und mit Session-Problem proaktiv
-            // sagen, dass einmal eingeloggt werden muss – statt dass der
-            // nächste Auto-Sync leise weiter scheitert.
-            if istSessionProblem(lesbar) && !AppEinstellungen.autoLoginVerfuegbar(quellen: quellen) {
-                body += "\nSession abgelaufen – bitte einmal im Browser einloggen (run.py login) "
-                    + "oder unter Einstellungen → Anmeldungen ein Passwort hinterlegen."
+            if case .fehlgeschlagen(_, _, let hinweis) = zustand, let hinweis {
+                body += "\n\(hinweis)"
             }
             Benachrichtigung.senden(titel: "Sync fehlgeschlagen", body: body)
-        } else if AppEinstellungen.benachrichtigeSyncAbgeschlossen {
-            let zusammenfassung = syncZusammenfassung()
-            let body = zusammenfassung.isEmpty ? name : "\(name)\n\(zusammenfassung)"
-            Benachrichtigung.senden(titel: "Sync abgeschlossen", body: body)
+            return
+        }
+
+        AppSyncFehler.zuruecksetzen()
+        AppStatistiken.syncErfolgreich()
+        loescheFehlerMeldung()
+        // Die frühere „Sync abgeschlossen“-/„Blatt aktualisiert“-Mitteilung
+        // ersetzt die Insel: Sie zeigt neue und ersetzte Dateien kurz an.
+        let meldung = SyncDateiMeldung(
+            fachName: name,
+            neueDateien: syncNeueDateien,
+            aktualisierteDateien: syncAktualisierteDateien
+        )
+        // Erst die Meldung setzen, dann den Laufzustand zurücknehmen: So
+        // bleibt die Anzeige ohne kurzes Ausblenden von „läuft“ zu „Dateien“
+        // stehen.
+        if !meldung.istLeer {
+            zeigeDateiMeldung(meldung)
+        }
+        syncZustand = .bereit
+    }
+
+    /// Baut den Fehlerzustand inklusive Anmelde-Hinweis, wenn die Sitzung
+    /// abgelaufen ist und kein Auto-Login hinterlegt wurde.
+    private func fehlerZustand(fachName: String, grund: String) -> SyncZustand {
+        let gekuerzt = String(grund.prefix(160))
+        let hinweis = Self.istSessionProblem(gekuerzt)
+            && !AppEinstellungen.autoLoginVerfuegbar(quellen: quellen)
+            ? Self.sessionHinweis : nil
+        return .fehlgeschlagen(fachName: fachName, grund: gekuerzt, hinweis: hinweis)
+    }
+
+    /// Lässt den Fehlerzustand an der Notch kurz stehen, damit der Hinweis
+    /// gelesen werden kann, und nimmt ihn danach zurück.
+    private func zeigeFehlerKurz() {
+        fehlerMeldungTask?.cancel()
+        fehlerMeldungTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard case .fehlgeschlagen = self.syncZustand else { return }
+            self.syncZustand = .bereit
+            self.fehlerMeldungTask = nil
         }
     }
 
-    /// Kurze Liste der beim Sync neu geladenen Dateien ("3 neue Dateien: X, Y, Z").
-    private func syncZusammenfassung() -> String {
-        let dateien = syncNeueDateien
-        guard !dateien.isEmpty else { return "" }
-        let gezeigt = dateien.prefix(3).joined(separator: ", ")
-        let rest = dateien.count - min(dateien.count, 3)
-        let zusatz = rest > 0 ? " (+\(rest) weitere)" : ""
-        let form = dateien.count == 1 ? "Datei" : "Dateien"
-        return "\(dateien.count) neue \(form): \(gezeigt)\(zusatz)"
+    private func loescheFehlerMeldung() {
+        fehlerMeldungTask?.cancel()
+        fehlerMeldungTask = nil
     }
+
+    private func zeigeDateiMeldung(_ meldung: SyncDateiMeldung) {
+        dateiMeldungTask?.cancel()
+        syncDateiMeldung = meldung
+        dateiMeldungTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            guard !Task.isCancelled else { return }
+            if self?.syncDateiMeldung == meldung {
+                self?.syncDateiMeldung = nil
+            }
+        }
+    }
+
+    private func loescheDateiMeldung() {
+        dateiMeldungTask?.cancel()
+        dateiMeldungTask = nil
+        syncDateiMeldung = nil
+    }
+
+    private static let sessionHinweis = "Session abgelaufen – bitte einmal im Browser einloggen (run.py login) oder unter Einstellungen → Anmeldungen ein Passwort hinterlegen."
 
     /// Erkennt Session-Probleme im Sync-Fehlertext (Session abgelaufen / nicht
     /// eingeloggt) für die proaktive "bitte einloggen"-Warnung.
-    private func istSessionProblem(_ text: String) -> Bool {
+    nonisolated static func istSessionProblem(_ text: String) -> Bool {
         let t = text.lowercased()
         return t.contains("session") || t.contains("abgelaufen") || t.contains("nicht eingeloggt")
     }
@@ -2039,7 +2115,7 @@ final class AppModel: ObservableObject {
         leseAutoState()
         let jetzt = Date()
         struct Kandidat { let fach: Fach; let occ: Date }
-        let kandidaten: [Kandidat] = faecher.compactMap { fach in
+        let kandidaten: [Kandidat] = faecher.filter { !$0.archiviert }.compactMap { fach in
             // Ohne Anmeldung kann aus diesem Fach nichts laden – dann auch
             // keinen (fehlschlagenden) Auto-Sync anstoßen. Der Hinweis auf der
             // Übersicht weist den Nutzer auf die fehlende Anmeldung hin.
@@ -2145,7 +2221,7 @@ final class AppModel: ObservableObject {
         let weekday = cal.component(.weekday, from: jetzt)
         let jetztMinute = cal.component(.hour, from: jetzt) * 60 + cal.component(.minute, from: jetzt)
         var beste: (daysAhead: Int, minuteOfDay: Int)? = nil
-        for fach in faecher {
+        for fach in faecher where !fach.archiviert {
             for (tag, zeiten) in fach.plan {
                 for zeit in zeiten where !zeit.isEmpty {
                     let idx = tage.firstIndex(of: tag) ?? 0

@@ -204,6 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 || fenster === statistikFenster
                 || fenster === dynamicIsland?.panel
                 || fenster === dynamicIsland?.syncFenster
+                || fenster === dynamicIsland?.downloadFenster
             if !eigen {
                 // `close()` statt `orderOut`: bei `orderOut` blieb das Fenster
                 // im Window-Server hängen – AppKit meldete `isVisible == false`,
@@ -706,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
 
     private func aktualisiereFachMenues() {
         let syncLaeuft = model.syncRunning
-        let faecher = model.faecher.sorted { $0.name < $1.name }
+        let faecher = model.aktiveFaecher.sorted { $0.name < $1.name }
         syncAlleMenuItem?.isEnabled = !syncLaeuft && !faecher.isEmpty
         syncAlleMenuItem?.title = syncLaeuft ? "Sync läuft gerade …" : "Alle Fächer jetzt synchronisieren"
 

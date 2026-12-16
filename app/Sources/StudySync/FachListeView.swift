@@ -13,6 +13,8 @@ struct FachListeView: View {
     @State private var entfernenFehler: String?
     @State private var fachManifest: AppModel.FachManifest?
     @State private var sidebarBreite = AppEinstellungen.seitenleistenBreite
+    @State private var archivOffen = false
+    @State private var archivAusblenden = AppEinstellungen.archivierteAusblenden
     private static let dashboardID = "__dashboard__"
 
     private var ausgewaehlt: Fach? {
@@ -27,6 +29,8 @@ struct FachListeView: View {
     }
 
     private var faecher: [Fach] { model.faecher.sorted { $0.name < $1.name } }
+    private var aktiveFaecher: [Fach] { faecher.filter { !$0.archiviert } }
+    private var archivierteFaecher: [Fach] { faecher.filter { $0.archiviert } }
 
     var body: some View {
         NavigationSplitView {
@@ -47,6 +51,12 @@ struct FachListeView: View {
         .navigationTitle("StudySync")
         .onReceive(NotificationCenter.default.publisher(for: .seitenleistenBreiteGeaendert)) { _ in
             sidebarBreite = AppEinstellungen.seitenleistenBreite
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .archivierteAnzeigeGeaendert)) { _ in
+            archivAusblenden = AppEinstellungen.archivierteAusblenden
+            if archivAusblenden, let fach = ausgewaehlt, fach.archiviert {
+                selection = Self.dashboardID
+            }
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
         // Variante D ist ein Dunkel-Design mit festen Werten. Ohne diese
@@ -194,10 +204,15 @@ struct FachListeView: View {
                     .padding(.horizontal, 10)
             } else {
                 VStack(spacing: 2) {
-                    ForEach(faecher) { fach in
+                    ForEach(aktiveFaecher) { fach in
                         fachZeile(fach)
                     }
                 }
+            }
+
+            if !archivAusblenden && !archivierteFaecher.isEmpty {
+                archivBereich
+                    .padding(.top, 12)
             }
 
             // Nimmt allen Rest: „Fach hinzufügen" klebt unten, egal wie viele
@@ -255,23 +270,62 @@ struct FachListeView: View {
         .help("Gesamte Startseite")
     }
 
+    /// Eingeklappter Bereich für archivierte Fächer. Erscheint nur, wenn es
+    /// welche gibt und die Einstellung sie nicht komplett ausblendet.
+    private var archivBereich: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { archivOffen.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(D.text2)
+                        .rotationEffect(.degrees(archivOffen ? 90 : 0))
+                    Image(systemName: "archivebox")
+                        .font(.system(size: 12))
+                        .foregroundStyle(D.text2)
+                    Text("Archiviert")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .tracking(0.02)
+                        .foregroundStyle(D.text2)
+                    Text("\(archivierteFaecher.count)")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(D.text2.opacity(0.8))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Archivierte Fächer anzeigen oder einklappen")
+
+            if archivOffen {
+                ForEach(archivierteFaecher) { fach in
+                    fachZeile(fach)
+                }
+            }
+        }
+    }
+
     private func fachZeile(_ fach: Fach) -> some View {
         let ausgewahlt = selection == fach.id.description
         return Button {
             selection = fach.id.description
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "folder")
+                Image(systemName: fach.archiviert ? "archivebox" : "folder")
                     .font(.system(size: 16))
                     .foregroundStyle(ausgewahlt ? D.akzent : D.text2)
                 Text(fach.name)
                     .font(.system(size: 14, weight: .medium, design: .rounded))
-                    .foregroundStyle(D.text)
+                    .foregroundStyle(fach.archiviert ? D.text2 : D.text)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 // „Leer" nur als schlichtes Wort – eine Pille wäre eine
                 // Farbfläche, die es in Variante D nicht mehr gibt.
-                if model.leereFaecher.contains(fach.id) {
+                if !fach.archiviert && model.leereFaecher.contains(fach.id) {
                     Text("Leer")
                         .font(.system(size: 12, design: .rounded))
                         .foregroundStyle(D.text2)
@@ -305,7 +359,13 @@ struct FachListeView: View {
             } label: {
                 Label("Jetzt synchronisieren", systemImage: "arrow.clockwise")
             }
-            .disabled(model.syncRunning)
+            .disabled(model.syncRunning || fach.archiviert)
+            Button {
+                model.setzeArchiviert(fach, !fach.archiviert)
+            } label: {
+                Label(fach.archiviert ? "Entarchivieren" : "Archivieren",
+                      systemImage: fach.archiviert ? "arrow.up.bin" : "archivebox")
+            }
             Divider()
             Button {
                 model.runFach(["fach", "set-vorlage", "--id", "\(fach.id)"])

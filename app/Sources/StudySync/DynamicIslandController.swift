@@ -43,12 +43,16 @@ final class DynamicIslandController: NSObject {
     /// damit ein Schließen der Insel den Vorgang sauber beenden kann.
     private let einlagerung: DropFlowModel
     private let hotkey = DynamicIslandHotkey()
+    private let escapeHotkey = DynamicIslandEscapeHotkey()
     private let auswahl = DynamicIslandAuswahl(fallback: "ablage")
     private let kopfHoehe: CGFloat = 40
 
     private var plugins: [any DynamicIslandPlugin] = []
     private var auswahlBeobachter: AnyCancellable?
     private var escapeMonitor: Any?
+    /// Verhindert, dass derselbe Escape einmal lokal und einmal über den
+    /// globalen Carbon-Kurzbefehl verarbeitet wird.
+    private var letzteEscapeBehandlung = Date.distantPast
     private var istOffen = false
 
     /// Ambienter Sync-Ring an der Notch. Er lebt außerhalb des Inselfensters,
@@ -56,6 +60,7 @@ final class DynamicIslandController: NSObject {
     /// geöffnete Insel nicht doppelt beschriftet.
     private let syncInfo = DynamicIslandSyncInfo()
     private var syncBeobachter: AnyCancellable?
+    private var syncLaufBeobachter: AnyCancellable?
     private var fortschrittBeobachter: AnyCancellable?
     private var syncPanel: NSPanel?
     private var syncSichtbar = false
@@ -65,6 +70,17 @@ final class DynamicIslandController: NSObject {
     private let syncTooltipHoehe: CGFloat = 34
     private var syncHoverTimer: Timer?
     private var syncHoverRect: NSRect?
+
+    /// Ambienter Hinweis auf laufende Browser-Downloads – gleiche Form wie der
+    /// Sync-Ring, eigener Beobachter in `~/Downloads`.
+    private let downloadInfo = DynamicIslandDownloadInfo()
+    private let downloadBeobachter = DynamicIslandDownloadBeobachter()
+    private var downloadPanel: NSPanel?
+    private var downloadSichtbar = false
+    private var downloadNotchBreite: CGFloat = -1
+    private var downloadHoehe: CGFloat = -1
+    private var downloadHoverTimer: Timer?
+    private var downloadHoverRect: NSRect?
 
     init(model: AppModel) {
         self.model = model
@@ -98,6 +114,7 @@ final class DynamicIslandController: NSObject {
             geometrie: geometrie,
             auswahl: auswahl,
             sync: syncInfo,
+            download: downloadInfo,
             schliessen: { [weak self] in self?.schliesse() }
         )
         panel.contentView = NSHostingView(rootView: view)
@@ -121,11 +138,25 @@ final class DynamicIslandController: NSObject {
                 }
             }
 
-        syncBeobachter = model.$syncRunning
-            .combineLatest(model.$syncingFachId)
-            .sink { [weak self] laeuft, fachId in
+        syncBeobachter = Publishers.CombineLatest3(
+            model.$syncZustand,
+            model.$syncDateiMeldung,
+            model.$syncingFachId
+        )
+            .sink { [weak self] zustand, meldung, fachId in
                 Task { @MainActor in
-                    self?.aktualisiereSyncAnzeige(laeuft: laeuft, fachId: fachId)
+                    self?.aktualisiereSyncAnzeige(zustand: zustand,
+                                                  meldung: meldung,
+                                                  fachId: fachId)
+                }
+            }
+
+        // Endet ein Sync ohne Dateimeldung, darf ein laufender Download den
+        // Platz an der Notch wieder übernehmen.
+        syncLaufBeobachter = model.$syncRunning
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.aktualisiereDownloadAnzeige()
                 }
             }
 
@@ -140,7 +171,13 @@ final class DynamicIslandController: NSObject {
                 }
             }
 
+        downloadBeobachter.beiAenderung = { [weak self] stand in
+            Task { @MainActor in self?.downloadStandGeaendert(stand) }
+        }
+        downloadBeobachter.start()
+
         hotkey.aktion = { [weak self] in self?.umschalten() }
+        escapeHotkey.aktion = { [weak self] in self?.behandleEscape() }
         if DynamicIslandEinstellungen.aktiv {
             hotkey.registriere()
         }
@@ -194,7 +231,10 @@ final class DynamicIslandController: NSObject {
         }
 
         bauePluginsNeu()
-        aktualisiereSyncAnzeige(laeuft: model.syncRunning, fachId: model.syncingFachId)
+        aktualisiereSyncAnzeige(zustand: model.syncZustand,
+                                meldung: model.syncDateiMeldung,
+                                fachId: model.syncingFachId)
+        aktualisiereDownloadAnzeige()
     }
 
     private func bauePluginsNeu() {
@@ -213,6 +253,7 @@ final class DynamicIslandController: NSObject {
             geometrie: geometrie,
             auswahl: auswahl,
             sync: syncInfo,
+            download: downloadInfo,
             schliessen: { [weak self] in self?.schliesse() }
         ))
         if istOffen {
@@ -230,6 +271,9 @@ final class DynamicIslandController: NSObject {
     /// Das kleine Sync-Fenster an der Notch – für die Fenster-Aufräumroutine
     /// des App-Delegaten, die sonst fremde Fenster schließt.
     var syncFenster: NSWindow? { syncPanel }
+
+    /// Das kleine Download-Fenster an der Notch – aus demselben Grund.
+    var downloadFenster: NSWindow? { downloadPanel }
 
     /// Datei(en) aus dem macOS-Teilen-Menü übernehmen und die Insel zeigen.
     ///
@@ -263,7 +307,12 @@ final class DynamicIslandController: NSObject {
         fokusZuruecksetzen()
         istOffen = true
         versteckeSyncAnzeige()
+        versteckeDownloadAnzeige()
         installiereEscape()
+        // Escape muss die Insel auch dann schließen, wenn der Nutzer danach
+        // in eine andere App geklickt hat und die Insel nicht mehr den Fokus
+        // hat.
+        escapeHotkey.registriere()
 
         NSAnimationContext.runAnimationGroup { kontext in
             kontext.duration = 0.24
@@ -277,6 +326,7 @@ final class DynamicIslandController: NSObject {
         guard istOffen else { return }
         istOffen = false
         entferneEscape()
+        escapeHotkey.abmelde()
         einlagerung.reset()
 
         let ziel = panel.frame.offsetBy(dx: 0, dy: 16)
@@ -290,10 +340,12 @@ final class DynamicIslandController: NSObject {
                 guard let self, !self.istOffen else { return }
                 self.panel.orderOut(nil)
                 self.panel.alphaValue = 1
-                // Läuft der Sync noch, übernimmt wieder der Ring an der Notch.
-                if self.model.syncRunning {
-                    self.zeigeSyncAnzeige()
-                }
+                // Läuft der Sync noch oder steht ein Fehler bzw. eine kurze
+                // Dateimeldung an, übernimmt wieder die Sync-Anzeige an der
+                // Notch; sonst kehrt der Download-Hinweis zurück.
+                self.aktualisiereSyncAnzeige(zustand: self.model.syncZustand,
+                                             meldung: self.model.syncDateiMeldung,
+                                             fachId: self.model.syncingFachId)
             }
         }
     }
@@ -305,6 +357,7 @@ final class DynamicIslandController: NSObject {
             panel.setFrame(frame(fuer: bildschirm), display: true)
         }
         if syncSichtbar { zeigeSyncAnzeige() }
+        if downloadSichtbar { zeigeDownloadAnzeige() }
     }
 
     /// Nach einem Plugin-Wechsel die Fensterhöhe nachziehen. Die Oberkante
@@ -356,14 +409,35 @@ final class DynamicIslandController: NSObject {
 
     // MARK: - Sync-Anzeige
 
-    /// Setzt Ring und Fachname und blendet die Notch-Erweiterung passend ein
-    /// oder aus. Bei geöffneter Insel genügt der Ring in deren Kopfzeile.
-    private func aktualisiereSyncAnzeige(laeuft: Bool, fachId: Int?) {
-        syncInfo.laeuft = laeuft
-        if let fachId, let fach = model.faecher.first(where: { $0.id == fachId }) {
-            syncInfo.titel = fach.name
+    /// Setzt Zustand und Fachname und blendet die Notch-Erweiterung passend
+    /// ein oder aus. Eine kurze Dateimeldung nach erfolgreichem Sync geht den
+    /// übrigen Zuständen vor. Bei geöffneter Insel genügt die Anzeige in deren
+    /// Kopfzeile.
+    private func aktualisiereSyncAnzeige(zustand: SyncZustand,
+                                         meldung: SyncDateiMeldung?,
+                                         fachId: Int?) {
+        if let meldung, !meldung.istLeer {
+            syncInfo.titel = meldung.fachName
+            syncInfo.zustand = .dateien(meldung)
         } else {
-            syncInfo.titel = "Alle Fächer"
+            switch zustand {
+            case .bereit:
+                syncInfo.zustand = nil
+            case .laeuft:
+                syncInfo.zustand = .laeuft
+            case .wartet:
+                syncInfo.zustand = .wartet
+            case .fehlgeschlagen(let fachName, let grund, let hinweis):
+                syncInfo.titel = fachName
+                syncInfo.zustand = .fehlgeschlagen(grund: grund, hinweis: hinweis)
+            }
+            if case .fehlgeschlagen = zustand {
+                // Der Fachname steckt bereits im Fehlerzustand.
+            } else if let fachId, let fach = model.faecher.first(where: { $0.id == fachId }) {
+                syncInfo.titel = fach.name
+            } else {
+                syncInfo.titel = "Alle Fächer"
+            }
         }
 
         guard DynamicIslandEinstellungen.aktiv else {
@@ -371,11 +445,13 @@ final class DynamicIslandController: NSObject {
             return
         }
 
-        if laeuft, !istOffen {
+        if syncInfo.zustand != nil, !istOffen {
             zeigeSyncAnzeige()
         } else {
             versteckeSyncAnzeige()
         }
+        // Die Sync-Anzeige hat Vorrang; danach übernimmt wieder der Download.
+        aktualisiereDownloadAnzeige()
     }
 
     private func zeigeSyncAnzeige() {
@@ -384,6 +460,7 @@ final class DynamicIslandController: NSObject {
             return
         }
         guard let bildschirm = zielBildschirm else { return }
+        versteckeDownloadAnzeige()
         let notchBreite = bildschirm.studySyncNotchBreite
         let notchHoehe = bildschirm.studySyncNotchHoehe
         guard let rahmen = DynamicIslandSyncGeometrie.rahmen(
@@ -497,6 +574,148 @@ final class DynamicIslandController: NSObject {
         return panel
     }
 
+    // MARK: - Download-Anzeige
+
+    private func downloadStandGeaendert(_ stand: DynamicIslandDownloadStand?) {
+        if let stand {
+            downloadInfo.laeuft = true
+            downloadInfo.titel = stand.titel
+            downloadInfo.groesseText = stand.groesseText
+            downloadInfo.fortschritt = stand.anteil
+        } else {
+            downloadInfo.laeuft = false
+            downloadInfo.fortschritt = nil
+            downloadInfo.zeigtNamen = false
+        }
+        aktualisiereDownloadAnzeige()
+    }
+
+    /// Zeigt den Download-Hinweis nur, wenn die Insel zu ist, kein Sync läuft
+    /// und die Anzeige in den Einstellungen aktiv ist.
+    private func aktualisiereDownloadAnzeige() {
+        guard DynamicIslandEinstellungen.aktiv,
+              DynamicIslandEinstellungen.downloadAnzeigeAktiv,
+              downloadInfo.laeuft,
+              !istOffen,
+              !model.syncRunning,
+              syncInfo.zustand == nil else {
+            versteckeDownloadAnzeige()
+            return
+        }
+        zeigeDownloadAnzeige()
+    }
+
+    private func zeigeDownloadAnzeige() {
+        guard DynamicIslandEinstellungen.aktiv,
+              DynamicIslandEinstellungen.downloadAnzeigeAktiv,
+              !model.syncRunning,
+              syncInfo.zustand == nil else {
+            versteckeDownloadAnzeige()
+            return
+        }
+        guard let bildschirm = zielBildschirm else { return }
+        let notchBreite = bildschirm.studySyncNotchBreite
+        let notchHoehe = bildschirm.studySyncNotchHoehe
+        guard let rahmen = DynamicIslandSyncGeometrie.rahmen(
+            bildschirmRahmen: bildschirm.frame,
+            notchBreite: notchBreite,
+            notchHoehe: notchHoehe,
+            erweiterung: syncErweiterung,
+            tooltipHoehe: syncTooltipHoehe
+        ) else {
+            versteckeDownloadAnzeige()
+            return
+        }
+        let fluegelHoehe = notchHoehe + 4
+        let fluegelBreite = notchBreite + 2 * syncErweiterung
+
+        let panel = downloadPanel ?? baueDownloadPanel()
+        if abs(downloadNotchBreite - notchBreite) > 0.5 || abs(downloadHoehe - fluegelHoehe) > 0.5 {
+            panel.contentView = NSHostingView(rootView: DynamicIslandDownloadAnzeige(
+                info: downloadInfo,
+                notchBreite: notchBreite,
+                erweiterung: syncErweiterung,
+                hoehe: fluegelHoehe,
+                tooltipHoehe: syncTooltipHoehe
+            ))
+            downloadNotchBreite = notchBreite
+            downloadHoehe = fluegelHoehe
+        }
+
+        panel.setFrame(rahmen, display: true)
+        let mitteX = rahmen.midX + fluegelBreite / 2 - syncErweiterung / 2
+        let mitteY = rahmen.maxY - fluegelHoehe / 2
+        downloadHoverRect = NSRect(x: mitteX - 15, y: mitteY - 15, width: 30, height: 30)
+        starteDownloadHover()
+
+        if !downloadSichtbar {
+            downloadSichtbar = true
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { kontext in
+                kontext.duration = 0.16
+                kontext.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func versteckeDownloadAnzeige() {
+        guard downloadSichtbar, let panel = downloadPanel else { return }
+        downloadSichtbar = false
+        stoppeDownloadHover()
+        panel.orderOut(nil)
+    }
+
+    private func starteDownloadHover() {
+        guard downloadHoverTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.pruefeDownloadHover()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        downloadHoverTimer = timer
+    }
+
+    private func stoppeDownloadHover() {
+        downloadHoverTimer?.invalidate()
+        downloadHoverTimer = nil
+        downloadHoverRect = nil
+        if downloadInfo.zeigtNamen {
+            downloadInfo.zeigtNamen = false
+        }
+    }
+
+    private func pruefeDownloadHover() {
+        guard downloadSichtbar, let downloadHoverRect else { return }
+        let innen = downloadHoverRect.contains(NSEvent.mouseLocation)
+        if downloadInfo.zeigtNamen != innen {
+            downloadInfo.zeigtNamen = innen
+        }
+    }
+
+    private func baueDownloadPanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.isMovable = false
+        panel.ignoresMouseEvents = true
+        panel.animationBehavior = .none
+        downloadPanel = panel
+        return panel
+    }
+
     // MARK: - Escape
 
     private func installiereEscape() {
@@ -504,15 +723,7 @@ final class DynamicIslandController: NSObject {
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel else { return event }
             if event.keyCode == 53 {
-                // Esc löst zuerst die Texteingabe, dann den Einlagern-Dialog
-                // und erst zuletzt die Insel selbst.
-                if self.istTexteingabeAktiv {
-                    self.fokusZuruecksetzen()
-                } else if self.einlagerung.zeigtFlow {
-                    self.einlagerung.abbrechen()
-                } else {
-                    self.schliesse()
-                }
+                self.behandleEscape()
                 return nil
             }
             // 1–9 wechseln das Plugin. In einem Textfeld (z. B. der Suche der
@@ -525,6 +736,24 @@ final class DynamicIslandController: NSObject {
                   ) else { return event }
             self.waehlePlugin(index)
             return nil
+        }
+    }
+
+    /// Esc löst zuerst die Texteingabe, dann den Einlagern-Dialog und erst
+    /// zuletzt die Insel selbst. Wird sowohl vom lokalen Monitor (fokussierte
+    /// Insel) als auch vom globalen Carbon-Kurzbefehl (Fokus in anderer App)
+    /// aufgerufen.
+    private func behandleEscape() {
+        guard istOffen else { return }
+        let jetzt = Date()
+        guard jetzt.timeIntervalSince(letzteEscapeBehandlung) > 0.12 else { return }
+        letzteEscapeBehandlung = jetzt
+        if istTexteingabeAktiv {
+            fokusZuruecksetzen()
+        } else if einlagerung.zeigtFlow {
+            einlagerung.abbrechen()
+        } else {
+            schliesse()
         }
     }
 

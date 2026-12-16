@@ -23,21 +23,6 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "benachrichtigungsTon") }
     }
 
-    /// Einzelne Notification-Typen, die der Nutzer wahlweise abschalten kann.
-    /// Standard ist jeweils TRUE (alles empfohlen aktiv).
-    /// „Sync abgeschlossen“, wenn ein Sync fehlerfrei durchlief.
-    /// („Sync fehlgeschlagen“ ist bewusst nicht abschaltbar.)
-    static var benachrichtigeSyncAbgeschlossen: Bool {
-        get { defaults.object(forKey: "benachrichtigeSyncAbgeschlossen") == nil ? true : defaults.bool(forKey: "benachrichtigeSyncAbgeschlossen") }
-        set { defaults.set(newValue, forKey: "benachrichtigeSyncAbgeschlossen") }
-    }
-
-    /// „<Blatt> aktualisiert“ (Silent Update: Dozent hat Datei ersetzt).
-    static var benachrichtigeBlattAktualisiert: Bool {
-        get { defaults.object(forKey: "benachrichtigeBlattAktualisiert") == nil ? true : defaults.bool(forKey: "benachrichtigeBlattAktualisiert") }
-        set { defaults.set(newValue, forKey: "benachrichtigeBlattAktualisiert") }
-    }
-
     /// Automatischer Sync richtet sich direkt nach den Zeitplänen der einzelnen
     /// Fächer. Der Hauptschalter hier schaltet die Hintergrund-Automatik global
     /// ab, ohne die Zeitpläne der Fächer zu verlieren.
@@ -70,6 +55,13 @@ enum AppEinstellungen {
             "STUDYSYNC_LIMITER_ABSTAND_S": String(serverAbstandSekunden),
             "STUDYSYNC_PRUEFABSTAND_S": String(pruefIntervallStunden * 3600),
         ]
+    }
+
+    /// Archivierte Fächer in der Seitenleiste komplett ausblenden statt
+    /// eingeklappt anzuzeigen. Standard: aus (Archiv bleibt sichtbar).
+    static var archivierteAusblenden: Bool {
+        get { defaults.bool(forKey: "archivierteAusblenden") }
+        set { defaults.set(newValue, forKey: "archivierteAusblenden") }
     }
 
     /// Semester-Zeitstrahl (Timeline) in den Fach-Details anzeigen.
@@ -340,6 +332,8 @@ extension Notification.Name {
     static let seitenleistenBreiteGeaendert = Notification.Name("de.studysync.seitenleistenBreiteGeaendert")
     /// Timeline-Sichtbarkeit wurde umgeschaltet → offene Fach-Details anpassen.
     static let timelineAnzeigenGeaendert = Notification.Name("de.studysync.timelineAnzeigenGeaendert")
+    /// Sichtbarkeit archivierter Fächer wurde umgeschaltet → Seitenleiste anpassen.
+    static let archivierteAnzeigeGeaendert = Notification.Name("de.studysync.archivierteAnzeigeGeaendert")
     /// Dashboard-Karten wurden umgeschaltet → Dashboard neu aufbauen.
     static let dashboardEinstellungGeaendert = Notification.Name("de.studysync.dashboardEinstellungGeaendert")
     /// Tutorial / Willkommens-Assistent öffnen.

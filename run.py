@@ -1615,16 +1615,26 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
     gescheitert = False
 
     if faechtner:
-        faecher = cfg.get("fach", [])
-        if not faecher:
+        alle = cfg.get("fach", [])
+        if not alle:
             print("[!] Keine Fächer konfiguriert (run.py fach add --id ... --name ...).")
             return 1
         if fach_id is not None:
-            faecher = [f for f in faecher if int(f.get("id", 0)) == int(fach_id)]
-            if not faecher:
-                ids = ", ".join(str(f.get("id")) for f in cfg.get("fach", []))
+            treffer = [f for f in alle if int(f.get("id", 0)) == int(fach_id)]
+            if not treffer:
+                ids = ", ".join(str(f.get("id")) for f in alle)
                 print(f"[fehler] Kein Fach mit ID {fach_id} gefunden. Konfiguriert: {ids}")
                 return 1
+            if treffer[0].get("archiviert"):
+                print(f"[!] Fach '{treffer[0].get('name', fach_id)}' ist archiviert. "
+                      f"(run.py fach entarchivieren --id {fach_id})")
+                return 1
+            faecher = treffer
+        else:
+            faecher = [f for f in alle if not f.get("archiviert")]
+            if not faecher:
+                print("[i] Alle Fächer sind archiviert – nichts zu synchronisieren.")
+                return 0
 
         print(f"[i] {len(faecher)} Fach/Fächer werden heruntergeladen nach: {cfg['download_dir']}")
 
@@ -2481,6 +2491,15 @@ def cmd_fach(args):
 
     elif args.fach_cmd == "umbenennen":
         return _umbenenne_fach(cfgmod, cfg, args)
+
+    elif args.fach_cmd in ("archivieren", "entarchivieren"):
+        f = _find_fach_arg(cfgmod, cfg, args)
+        if f is None:
+            return 1
+        wert = args.fach_cmd == "archivieren"
+        cfgmod.set_archiviert(cfg, f, wert)
+        cfgmod.save_config(cfg)
+        print(f"[ok] Fach {'archiviert' if wert else 'entarchiviert'}: {f['name']}")
 
     elif args.fach_cmd == "set-vorlage":
         f = _find_fach_arg(cfgmod, cfg, args)
@@ -3421,6 +3440,12 @@ def main():
     p_umbenennen.add_argument("--name", help="Fach per aktuellem Name")
     p_umbenennen.add_argument("--neuer-name", required=True, dest="neuer_name",
                               help="Neuer Anzeigename des Fachs")
+    p_archiv = fsub.add_parser("archivieren", help="Fach archivieren (wird nicht mehr synchronisiert)")
+    p_archiv.add_argument("--id", type=int, help="Fach per ID")
+    p_archiv.add_argument("--name", help="Fach per Name")
+    p_entarchiv = fsub.add_parser("entarchivieren", help="Fach wieder aktivieren")
+    p_entarchiv.add_argument("--id", type=int, help="Fach per ID")
+    p_entarchiv.add_argument("--name", help="Fach per Name")
     p_vorlage = fsub.add_parser("set-vorlage", help="Regeln + Fristen-Stichworte + Plan des Faches als Vorlage speichern")
     p_vorlage.add_argument("--id", type=int, help="Fach per ID")
     p_vorlage.add_argument("--name", help="Fach per Name")

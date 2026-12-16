@@ -743,6 +743,17 @@ def set_extraktion(cfg: dict, fach: dict, woerter: str | None) -> dict | None:
     return e
 
 
+def set_archiviert(cfg: dict, fach: dict, wert: bool) -> bool:
+    """Archiviert ein Fach oder holt es zurück. Archivierte Fächer bleiben in
+    config.json und im Ordner, werden aber nicht mehr automatisch oder
+    versehentlich synchronisiert."""
+    if wert:
+        fach["archiviert"] = True
+    else:
+        fach.pop("archiviert", None)
+    return wert
+
+
 def get_vorlage(cfg: dict) -> dict:
     v = cfg.get("vorlage")
     return v if isinstance(v, dict) else {}

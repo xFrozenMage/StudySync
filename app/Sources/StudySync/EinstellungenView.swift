@@ -87,6 +87,7 @@ struct EinstellungenView: View {
 
     // Oberfläche
     @State private var timelineAnzeigen = AppEinstellungen.timelineAnzeigen
+    @State private var archivierteAusblenden = AppEinstellungen.archivierteAusblenden
     @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
     @State private var dashboardSyncKarte = AppEinstellungen.dashboardSyncKarte
     @State private var dashboardAutoSyncKarte = AppEinstellungen.dashboardAutoSyncKarte
@@ -95,6 +96,7 @@ struct EinstellungenView: View {
 
     // Dynamische Insel
     @State private var inselAktiv = DynamicIslandEinstellungen.aktiv
+    @State private var inselDownloadAnzeige = DynamicIslandEinstellungen.downloadAnzeigeAktiv
     @State private var inselPlugins: [String: Bool] = Dictionary(
         uniqueKeysWithValues: DynamicIslandPluginKatalog.alle.map {
             ($0.id, DynamicIslandEinstellungen.pluginAktiv($0.id))
@@ -106,8 +108,6 @@ struct EinstellungenView: View {
     @State private var abgabeAutomatischErinnerung = AppEinstellungen.abgabeAutomatischErinnerung
     @State private var abgabeVorwarnzeitTage = AppEinstellungen.abgabeVorwarnzeitTage
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
-    @State private var benachrichtigeSyncAbgeschlossen = AppEinstellungen.benachrichtigeSyncAbgeschlossen
-    @State private var benachrichtigeBlattAktualisiert = AppEinstellungen.benachrichtigeBlattAktualisiert
     @State private var hinweisStil = "…"
     @State private var erinnerungsListen: [(id: String, titel: String)] = []
     @State private var erinnerungsListeId = AppEinstellungen.erinnerungenListeId ?? ""
@@ -136,18 +136,20 @@ struct EinstellungenView: View {
             .init(titel: "Server-Schonung", stichworte: "netz abstand drossel last server schonen", reiter: 1, symbol: "tortoise"),
             .init(titel: "Prüf-Intervall", stichworte: "netz prüfabstand nachschauen stunden", reiter: 1, symbol: "clock"),
             .init(titel: "Semester-Zeitstrahl", stichworte: "timeline fach woche fortschritt", reiter: 2, symbol: "chart.bar"),
+            .init(titel: "Archivierte Fächer ausblenden", stichworte: "archiv faecher ausblenden seitenleiste", reiter: 2, symbol: "archivebox"),
             .init(titel: "Seitenleisten-Breite", stichworte: "faecher liste breite spalte sidebar", reiter: 2, symbol: "rectangle.split.2x1"),
             .init(titel: "Dashboard-Karten", stichworte: "startseite übersicht kacheln", reiter: 2, symbol: "square.grid.2x2"),
             .init(titel: "Dynamische Insel", stichworte: "island notch option d hotkey kurzbefehl", reiter: 3, symbol: "menubar.rectangle"),
             .init(titel: "Ablage-Plugin", stichworte: "island tray dateien ablegen teilen menü", reiter: 3, symbol: "tray.full"),
             .init(titel: "Dateien-Plugin", stichworte: "island suche fächer dateien einlagern ziehen ablegen", reiter: 3, symbol: "folder"),
             .init(titel: "Sync-Ring", stichworte: "island notch sync ring anzeige", reiter: 3, symbol: "arrow.triangle.2.circlepath"),
+            .init(titel: "Download-Anzeige", stichworte: "island notch download browser upload ring anzeige", reiter: 3, symbol: "arrow.down.circle"),
             .init(titel: "Fristen vorschlagen", stichworte: "fristen erkennung benachrichtigung", reiter: 4, symbol: "bell.badge"),
             .init(titel: "Erinnerungen automatisch anlegen", stichworte: "erinnerung automatisch bestätigen reminders neu blatt", reiter: 4, symbol: "checklist"),
             .init(titel: "Vorwarnzeit", stichworte: "erinnerung tage vorher frist aufgabe", reiter: 4, symbol: "calendar.badge.clock"),
             .init(titel: "Ton bei Hinweisen", stichworte: "sound systemton benachrichtigung", reiter: 4, symbol: "speaker.wave.2"),
-            .init(titel: "Sync abgeschlossen", stichworte: "erfolg meldung notification", reiter: 4, symbol: "checkmark.circle"),
-            .init(titel: "Silent Updates", stichworte: "blatt aktualisiert korrigiert ersetzt", reiter: 4, symbol: "arrow.triangle.2.circlepath"),
+            .init(titel: "Sync-Zustände", stichworte: "island notch fehler wartet netzwerk session anzeige", reiter: 3, symbol: "exclamationmark.triangle"),
+            .init(titel: "Neue Dateien in der Insel", stichworte: "island notch meldung neue dateien aktualisiert blatt", reiter: 3, symbol: "arrow.down.doc"),
             .init(titel: "Hinweisstil", stichworte: "banner dauerhaft mitteilung macos", reiter: 4, symbol: "rectangle.on.rectangle"),
             .init(titel: "Erinnerungs-Liste", stichworte: "apple reminders liste aufgaben", reiter: 4, symbol: "list.bullet"),
             .init(titel: "Anmeldungen", stichworte: "passwort login shibboleth zugang quelle", reiter: 5, symbol: "person.badge.key"),
@@ -374,6 +376,13 @@ struct EinstellungenView: View {
                     }
                     .einstellungsHilfe("Blendet in jeder Fach-Detailansicht eine Wochen-Zeitleiste ein, sodass du siehst, in welcher Vorlesungswoche du gerade bist.", zustand: hilfe)
 
+                Toggle("Archivierte Fächer ausblenden", isOn: $archivierteAusblenden)
+                    .onChange(of: archivierteAusblenden) { _, neu in
+                        AppEinstellungen.archivierteAusblenden = neu
+                        NotificationCenter.default.post(name: .archivierteAnzeigeGeaendert, object: nil)
+                    }
+                    .einstellungsHilfe("Aus: Archivierte Fächer stehen eingeklappt unter „Archiviert“ in der Seitenleiste. An: Sie verschwinden ganz aus der Seitenleiste. In beiden Fällen bleiben Ordner und Dateien erhalten.", zustand: hilfe)
+
                 LabeledContent {
                     HStack(spacing: 10) {
                         Slider(value: $seitenleistenBreite, in: 160...400, step: 8)
@@ -464,6 +473,35 @@ struct EinstellungenView: View {
             }
 
             Section {
+                Toggle(isOn: $inselDownloadAnzeige) {
+                    HStack(spacing: 9) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(D.akzent)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Download-Anzeige an der Notch")
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                            Text("Zeigt laufende Browser-Downloads als kleinen Ring mit Pfeil nach unten.")
+                                .font(.system(size: 10.5, design: .rounded))
+                                .foregroundStyle(D.text2)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+                .disabled(!inselAktiv)
+                .onChange(of: inselDownloadAnzeige) { _, neu in
+                    DynamicIslandEinstellungen.downloadAnzeigeAktiv = neu
+                    sendeInselEinstellung()
+                }
+                .einstellungsHilfe("Erkennt angefangene Dateien in deinem Download-Ordner (Chrome, Safari, Firefox) und zeigt links an der Notch einen Ring mit Pfeil. Kennt der Browser die Zielgröße, füllt sich der Ring; sonst dreht er. Beim Überfahren erscheinen Dateiname und geladene Größe. Läuft gerade ein Sync, hat die Sync-Anzeige Vorrang.", zustand: hilfe)
+            } header: {
+                Text("Download-Anzeige")
+            } footer: {
+                Text("Sichtbar nur bei geschlossener Insel und ohne laufenden Sync. Die Dateien werden nur gelesen, nicht verändert.")
+            }
+
+            Section {
                 HStack(spacing: 9) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 13, weight: .medium))
@@ -477,7 +515,7 @@ struct EinstellungenView: View {
                             .foregroundStyle(D.text2)
                     }
                 }
-                .einstellungsHilfe("Zeigt den Fortschritt als Ring links und rechts der Notch – ersetzt die frühere Animation im Menüleisten-Icon. Ab dem zweiten Sync eines Fachs füllt er sich: Die erwartete Arbeit stammt aus dem letzten Lauf, die Wochenrate der neuen Blätter aus dem Sync-Verlauf. Beim allerersten Sync gibt es noch keinen Vergleichswert, dann dreht der Ring. Fachname und Restzeit erscheinen beim Überfahren.", zustand: hilfe)
+                .einstellungsHilfe("Zeigt den Fortschritt als Ring links und rechts der Notch – ersetzt die frühere Animation im Menüleisten-Icon. Ab dem zweiten Sync eines Fachs füllt er sich: Die erwartete Arbeit stammt aus dem letzten Lauf, die Wochenrate der neuen Blätter aus dem Sync-Verlauf; beim allerersten Sync dreht er. Dazu erscheinen Pause-/Wartezustand, Fehler mit Anmeldehinweis sowie nach erfolgreichem Sync kurz neue und aktualisierte Dateien. Fachname, Restzeit und Dateinamen zeigt das Überfahren.", zustand: hilfe)
             } header: {
                 Text("Sync-Anzeige")
             } footer: {
@@ -537,17 +575,10 @@ struct EinstellungenView: View {
                     .onChange(of: benachrichtigungsTon) { _, neu in AppEinstellungen.benachrichtigungsTon = neu }
                     .einstellungsHilfe("Gibt einen dezenten Systemton aus, wenn neue Übungsblätter entdeckt wurden oder eine Frist bevorsteht.", zustand: hilfe)
 
-                Toggle("Sync fehlerfrei abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
-                    .onChange(of: benachrichtigeSyncAbgeschlossen) { _, neu in AppEinstellungen.benachrichtigeSyncAbgeschlossen = neu }
-                    .einstellungsHilfe("Kurze Erfolgsmeldung im macOS Mitteilungszentrum, sobald alle Fächer fertig synchronisiert sind.", zustand: hilfe)
-
-                Toggle("Blatt wurde aktualisiert (Silent Update)", isOn: $benachrichtigeBlattAktualisiert)
-                    .onChange(of: benachrichtigeBlattAktualisiert) { _, neu in AppEinstellungen.benachrichtigeBlattAktualisiert = neu }
-                    .einstellungsHilfe("Warnt dich, wenn Dozenten eine Datei still ausgetauscht oder eine korrigierte Version eines Übungsblatts hochgeladen haben.", zustand: hilfe)
             } header: {
                 Text("Benachrichtigungen")
             } footer: {
-                Text("Kritische Meldungen wie „Sync fehlgeschlagen“ sind aus Sicherheitsgründen immer aktiv.")
+                Text("Ist die Dynamische Insel eingeschaltet, erscheinen Sync-Zustand, Fehler sowie neue und aktualisierte Dateien direkt an der Notch. Ohne Insel bleibt die Mitteilung „Sync fehlgeschlagen“ als Rückfallebene aktiv.")
             }
 
             Section {

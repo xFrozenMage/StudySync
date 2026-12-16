@@ -1,15 +1,23 @@
 import AppKit
 import SwiftUI
 
+/// Was die Sync-Anzeige gerade darstellt.
+enum DynamicIslandSyncAnzeigeZustand: Equatable {
+    case laeuft
+    case wartet
+    case fehlgeschlagen(grund: String, hinweis: String?)
+    case dateien(SyncDateiMeldung)
+}
+
 /// Zustand der Sync-Anzeige, geteilt zwischen Fenster und Insel-Kopf.
 ///
-/// `laeuft` steuert, ob überhaupt ein Ring gezeigt wird; `titel` ist der Name
+/// `zustand` steuert, ob und was überhaupt gezeigt wird; `titel` ist der Name
 /// des gerade synchronisierten Fachs. `zeigtNamen` wird vom Controller über die
 /// Mausposition gesetzt (das Fenster selbst bleibt klickdurchlässig) und
-/// klappt unter der Notch den ausgeschriebenen Fachnamen auf.
+/// klappt unter der Notch die ausführliche Beschreibung auf.
 @MainActor
 final class DynamicIslandSyncInfo: ObservableObject {
-    @Published var laeuft = false
+    @Published var zustand: DynamicIslandSyncAnzeigeZustand?
     @Published var titel = "Alle Fächer"
     @Published var zeigtNamen = false
     /// Geschätzter Anteil des laufenden Syncs (0…1). `nil` heißt „noch keine
@@ -18,10 +26,42 @@ final class DynamicIslandSyncInfo: ObservableObject {
     /// Restzeit als fertiger Text („noch ca. 2 Min.“), sofern schätzbar.
     @Published var restzeit: String?
 
-    /// Text für Tooltip/Hilfe: Fachname und – wenn bekannt – die Restzeit.
+    var zeigtAnzeige: Bool { zustand != nil }
+
+    /// Text für Tooltip/Hilfe: Zustand, Fachname und – wenn vorhanden – die
+    /// Restzeit bzw. der Fehlergrund.
     var beschreibung: String {
-        guard let restzeit, !restzeit.isEmpty else { return titel }
-        return "\(titel) · \(restzeit)"
+        guard let zustand else { return "" }
+        switch zustand {
+        case .laeuft:
+            if let restzeit, !restzeit.isEmpty { return "\(titel) · \(restzeit)" }
+            return titel
+        case .wartet:
+            return "\(titel) · wartet auf Netzwerk oder Aufwachen"
+        case .fehlgeschlagen(let grund, let hinweis):
+            var text = "Sync fehlgeschlagen · \(titel): \(grund)"
+            if let hinweis, !hinweis.isEmpty {
+                text += " · \(hinweis)"
+            }
+            return text
+        case .dateien(let meldung):
+            return meldung.beschreibung
+        }
+    }
+
+    /// Kurzer Text für die Kopfzeile der geöffneten Insel.
+    var kurzText: String {
+        guard let zustand else { return "" }
+        switch zustand {
+        case .laeuft:
+            return "Sync läuft …"
+        case .wartet:
+            return "Wartet auf Netzwerk …"
+        case .fehlgeschlagen:
+            return "Sync fehlgeschlagen"
+        case .dateien(let meldung):
+            return meldung.titel
+        }
     }
 }
 
@@ -79,10 +119,10 @@ struct DynamicIslandSyncRing: View {
     }
 }
 
-/// Die schwarze Erweiterung links und rechts der Notch, die während eines Syncs
-/// erscheint. In der Notch selbst bleibt alles leer; links dreht der Ring,
-/// rechts liegt ein Ordner-Symbol. Erst beim Überfahren des Ordners erscheint
-/// darunter der vollständige Fachname.
+/// Die schwarze Erweiterung links und rechts der Notch. In der Notch selbst
+/// bleibt alles leer; links steht der Ring, ein Warte-/Fehler-/Datei-Symbol
+/// oder der Fortschritt, rechts liegt ein Ordner-Symbol. Erst beim Überfahren
+/// des Ordners erscheint darunter die Beschreibung.
 struct DynamicIslandSyncAnzeige: View {
     @ObservedObject var info: DynamicIslandSyncInfo
 
@@ -90,7 +130,7 @@ struct DynamicIslandSyncAnzeige: View {
     let erweiterung: CGFloat
     /// Höhe der schwarzen Flügel (Notch-Höhe + kleiner Saum).
     let hoehe: CGFloat
-    /// Reservierte Höhe für den Namens-Ballon unter der Notch.
+    /// Reservierte Höhe für den Namen-/Hinweis-Ballon unter der Notch.
     let tooltipHoehe: CGFloat
 
     private var fluegelBreite: CGFloat { notchBreite + 2 * erweiterung }
@@ -102,7 +142,7 @@ struct DynamicIslandSyncAnzeige: View {
                 form.fill(Color.black)
 
                 HStack(spacing: 0) {
-                    DynamicIslandSyncRing(groesse: 14, fortschritt: info.fortschritt)
+                    linkeAnzeige
                         .frame(width: erweiterung, alignment: .center)
 
                     // Die eigentliche Notch: hier darf nichts stehen.
@@ -111,7 +151,7 @@ struct DynamicIslandSyncAnzeige: View {
 
                     Image(systemName: "folder.fill")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(info.zeigtNamen ? 1 : 0.62))
+                        .foregroundStyle(Color.white.opacity(zeigtBeschreibung ? 1 : 0.62))
                         .frame(width: erweiterung, alignment: .center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,12 +161,12 @@ struct DynamicIslandSyncAnzeige: View {
 
             ZStack(alignment: .top) {
                 Color.clear
-                if info.zeigtNamen {
+                if zeigtBeschreibung {
                     Text(info.beschreibung)
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .foregroundStyle(Color.white.opacity(0.95))
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.78)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
                         .background(Capsule().fill(Color.black.opacity(0.94)))
@@ -136,9 +176,43 @@ struct DynamicIslandSyncAnzeige: View {
                 }
             }
             .frame(width: panelBreite, height: tooltipHoehe, alignment: .top)
-            .animation(.easeOut(duration: 0.12), value: info.zeigtNamen)
+            .animation(.easeOut(duration: 0.12), value: zeigtBeschreibung)
         }
         .frame(width: panelBreite, height: hoehe + 3 + tooltipHoehe, alignment: .top)
+    }
+
+    /// Dateimeldung und kurzer Fehlerhinweis stehen ohne Hover da; übrige
+    /// Zustände zeigen ihre Beschreibung erst beim Überfahren.
+    private var zeigtBeschreibung: Bool {
+        guard let zustand = info.zustand else { return false }
+        switch zustand {
+        case .dateien, .fehlgeschlagen:
+            return true
+        default:
+            return info.zeigtNamen
+        }
+    }
+
+    @ViewBuilder
+    private var linkeAnzeige: some View {
+        switch info.zustand {
+        case .laeuft:
+            DynamicIslandSyncRing(groesse: 14, fortschritt: info.fortschritt)
+        case .wartet:
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(zeigtBeschreibung ? 1 : 0.72))
+        case .fehlgeschlagen:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.36))
+        case .dateien:
+            Image(systemName: "arrow.down.doc.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(red: 0.48, green: 0.9, blue: 0.65))
+        case nil:
+            Color.clear
+        }
     }
 
     private var form: UnevenRoundedRectangle {

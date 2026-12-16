@@ -20,6 +20,12 @@ enum DynamicIslandEinstellungen {
         set { defaults.set(newValue, forKey: aktivKey) }
     }
 
+    /// Zeigt laufende Browser-Downloads als kleinen Ring an der Notch.
+    static var downloadAnzeigeAktiv: Bool {
+        get { defaults.object(forKey: "dynamicIsland.downloadAnzeige") == nil ? true : defaults.bool(forKey: "dynamicIsland.downloadAnzeige") }
+        set { defaults.set(newValue, forKey: "dynamicIsland.downloadAnzeige") }
+    }
+
     /// Ist ein einzelnes Plugin freigeschaltet? Unbekannte IDs gelten als an,
     /// damit ein später ergänztes Plugin nicht versehentlich fehlt.
     static func pluginAktiv(_ id: String) -> Bool {

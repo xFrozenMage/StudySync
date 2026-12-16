@@ -36,4 +36,26 @@ final class DynamicIslandSyncTests: XCTestCase {
             erweiterung: 56
         ))
     }
+
+    func testDownloadNameEntferntTeilEndungDesBrowsers() {
+        XCTAssertEqual(DynamicIslandDownloads.anzeigeName("Skript.pdf.crdownload"), "Skript.pdf")
+        XCTAssertEqual(DynamicIslandDownloads.anzeigeName("Bild.png.download"), "Bild.png")
+        XCTAssertEqual(DynamicIslandDownloads.anzeigeName("Video.mp4.part"), "Video.mp4")
+        XCTAssertNil(DynamicIslandDownloads.anzeigeName("Fertig.pdf"))
+    }
+
+    func testDownloadStandFasstLaufendeDownloadsZusammen() throws {
+        let ordner = FileManager.default.temporaryDirectory
+            .appendingPathComponent("studysync-download-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: ordner, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: ordner) }
+        try Data(repeating: 0, count: 100).write(to: ordner.appendingPathComponent("A.pdf.crdownload"))
+        try Data(repeating: 0, count: 50).write(to: ordner.appendingPathComponent("B.pdf.part"))
+        try Data(repeating: 0, count: 10).write(to: ordner.appendingPathComponent("Fertig.pdf"))
+
+        let stand = try XCTUnwrap(DynamicIslandDownloads.ermittle(in: ordner))
+        XCTAssertEqual(stand.anzahl, 2)
+        XCTAssertEqual(stand.groesse, 150)
+        XCTAssertEqual(stand.titel, "2 Downloads")
+    }
 }
