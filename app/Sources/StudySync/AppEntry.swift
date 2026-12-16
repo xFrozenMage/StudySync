@@ -4,7 +4,7 @@ import SwiftUI
 import UserNotifications
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate, NSWindowDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate, NSWindowDelegate, NSMenuDelegate, NSPopoverDelegate {
     let model: AppModel
 
     private var statusItem: NSStatusItem?
@@ -36,6 +36,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     /// Prüfung, dass der Shutdown-Pfad die App tatsächlich durchlässt –
     /// im Normalbetrieb nie gesetzt.
     var simuliereShutdown = false
+
+    // Drop & Ask: Zustand, Popover und Auto-Schließ-Watchdog.
+    private var dropFlow: DropFlowModel?
+    private var dropPopover: NSPopover?
+    private var dropWatchdog: Timer?
+    private weak var dropOverlay: DropZielView?
 
     override init() {
         model = AppModel()
@@ -95,6 +101,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         NotificationCenter.default.addObserver(forName: .configImportiert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.model.reloadAll()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .dropAppOeffnen, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.appOeffnen()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .dropAndAskEinstellungGeaendert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.aktualisiereDropEinstellung()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: DynamicIslandEinstellungen.geaendert, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.aktualisiereDropEinstellung()
             }
         }
         NotificationCenter.default.addObserver(forName: .updateStatusGeaendert, object: nil, queue: .main) { [weak self] _ in
@@ -521,6 +542,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             bild?.isTemplate = true
             button.image = bild
             button.toolTip = "StudySync"
+
+            // Drop & Ask: transparentes Drag-Ziel über dem Icon. Registriert
+            // wird es nur, wenn die Dynamische Insel aus ist (siehe
+            // aktualisiereDropEinstellung).
+            let flow = DropFlowModel(engine: model.engine)
+            dropFlow = flow
+            let overlay = DropZielView(frame: button.bounds)
+            overlay.autoresizingMask = [.width, .height]
+            overlay.flow = flow
+            overlay.beimEintreten = { [weak self, weak button] in
+                guard let button else { return }
+                self?.oeffneDropPopover(button: button)
+            }
+            dropOverlay = overlay
+            button.addSubview(overlay)
         }
 
         // Update-Eintrag ganz oben: erscheint nur, wenn ein Update zum
@@ -554,12 +590,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         item.menu = menue
         statusItem = item
         aktualisiereIcon()
+        aktualisiereDropEinstellung()
     }
 
     private func menueEintrag(_ sel: Selector, titel: String, taste: String) -> NSMenuItem {
         let eintrag = NSMenuItem(title: titel, action: sel, keyEquivalent: taste)
         eintrag.target = self
         return eintrag
+    }
+
+    // MARK: - Drop & Ask (Popover)
+
+    /// Drop & Ask greift nur ohne Dynamische Insel und wenn es in den
+    /// Einstellungen aktiviert ist – mit Insel übernimmt das Dateien-Plugin.
+    private var dropBereit: Bool {
+        !DynamicIslandEinstellungen.aktiv && AppEinstellungen.dropAndAskAktiv
+    }
+
+    /// Registriert/abmeldet das Drag-Ziel am Menüleisten-Icon, je nachdem ob
+    /// die Funktion aktiv ist. Beim Ausschalten wird ein offenes Popover
+    /// sofort geschlossen.
+    private func aktualisiereDropEinstellung() {
+        if dropBereit {
+            dropOverlay?.registerForDraggedTypes([.fileURL])
+        } else {
+            dropOverlay?.unregisterDraggedTypes()
+            schliesseDropPopover()
+        }
+    }
+
+    /// Öffnet beim Eintreten eines Datei-Drags das Popover mit der Fachauswahl.
+    private func oeffneDropPopover(button: NSView) {
+        guard dropBereit,
+              dropPopover == nil, let flow = dropFlow else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self // Teilt der App mit, wenn der Nutzer danebenklickt
+
+        let host = NSHostingController(rootView: DropPopoverView(dropdown: flow).environmentObject(model))
+        popover.contentViewController = host
+
+        flow.schliessen = { [weak self] in
+            self?.schliesseDropPopover()
+        }
+        flow.zeigeFachAuswahl()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        dropPopover = popover
+        starteWatchdog()
+    }
+
+    private func schliesseDropPopover() {
+        dropPopover?.close()
+        dropPopover = nil
+        beendeWatchdog()
+        dropFlow?.reset()
+    }
+
+    /// Wird von macOS aufgerufen, wenn das Popover geschlossen wird – auch
+    /// durch einen Klick daneben (behavior = .transient). So merkt sich die
+    /// App das Schließen und lässt beim nächsten Drag wieder öffnen.
+    func popoverDidClose(_ notification: Notification) {
+        guard let pop = notification.object as? NSPopover, pop === dropPopover else { return }
+        dropPopover = nil
+        beendeWatchdog()
+        dropFlow?.reset()
+    }
+
+    /// Schließt das Popover automatisch, wenn ein angefangener Datei-Drag
+    /// nicht (mehr) über Icon schwebt und der Nutzer auf dem Schreibtisch
+    /// abgebrochen hat – aber nur in der Fachauswahl (Zustand B–D laufen
+    /// selbst ab). Großzügig bemessen, damit kurzes Verharren über einer
+    /// Kachel das Popover nicht schließt.
+    private func starteWatchdog() {
+        beendeWatchdog()
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let popover = self.dropPopover, let flow = self.dropFlow else { return }
+                if popover.isShown && flow.zeigtFachAuswahl && Date().timeIntervalSince(flow.dropAktivitaet) > 4.0 {
+                    self.schliesseDropPopover()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dropWatchdog = timer
+    }
+
+    private func beendeWatchdog() {
+        dropWatchdog?.invalidate()
+        dropWatchdog = nil
     }
 
     // MARK: - Menüzustand

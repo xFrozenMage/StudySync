@@ -86,6 +86,7 @@ struct EinstellungenView: View {
     @State private var pruefIntervallStunden = AppEinstellungen.pruefIntervallStunden
 
     // Oberfläche
+    @State private var dropAndAskAktiv = AppEinstellungen.dropAndAskAktiv
     @State private var timelineAnzeigen = AppEinstellungen.timelineAnzeigen
     @State private var archivierteAusblenden = AppEinstellungen.archivierteAusblenden
     @State private var seitenleistenBreite = AppEinstellungen.seitenleistenBreite
@@ -108,6 +109,8 @@ struct EinstellungenView: View {
     @State private var abgabeAutomatischErinnerung = AppEinstellungen.abgabeAutomatischErinnerung
     @State private var abgabeVorwarnzeitTage = AppEinstellungen.abgabeVorwarnzeitTage
     @State private var benachrichtigungsTon = AppEinstellungen.benachrichtigungsTon
+    @State private var benachrichtigeSyncAbgeschlossen = AppEinstellungen.benachrichtigeSyncAbgeschlossen
+    @State private var benachrichtigeBlattAktualisiert = AppEinstellungen.benachrichtigeBlattAktualisiert
     @State private var hinweisStil = "…"
     @State private var erinnerungsListen: [(id: String, titel: String)] = []
     @State private var erinnerungsListeId = AppEinstellungen.erinnerungenListeId ?? ""
@@ -135,6 +138,7 @@ struct EinstellungenView: View {
             .init(titel: "Automatischer Sync", stichworte: "hintergrund zeitplan automatisch sync", reiter: 1, symbol: "arrow.triangle.2.circlepath"),
             .init(titel: "Server-Schonung", stichworte: "netz abstand drossel last server schonen", reiter: 1, symbol: "tortoise"),
             .init(titel: "Prüf-Intervall", stichworte: "netz prüfabstand nachschauen stunden", reiter: 1, symbol: "clock"),
+            .init(titel: "Drop & Ask", stichworte: "menüleiste icon ziehen pdf ablegen", reiter: 2, symbol: "hand.draw"),
             .init(titel: "Semester-Zeitstrahl", stichworte: "timeline fach woche fortschritt", reiter: 2, symbol: "chart.bar"),
             .init(titel: "Archivierte Fächer ausblenden", stichworte: "archiv faecher ausblenden seitenleiste", reiter: 2, symbol: "archivebox"),
             .init(titel: "Seitenleisten-Breite", stichworte: "faecher liste breite spalte sidebar", reiter: 2, symbol: "rectangle.split.2x1"),
@@ -369,6 +373,15 @@ struct EinstellungenView: View {
     private var oberflaecheTab: some View {
         Form {
             Section {
+                if !inselAktiv {
+                    Toggle("Drop & Ask (Menüleisten-Icon)", isOn: $dropAndAskAktiv)
+                        .onChange(of: dropAndAskAktiv) { _, neu in
+                            AppEinstellungen.dropAndAskAktiv = neu
+                            NotificationCenter.default.post(name: .dropAndAskEinstellungGeaendert, object: nil)
+                        }
+                        .einstellungsHilfe("Ziehe eine PDF auf das StudySync-Symbol in der Menüleiste, um sie sofort dem richtigen Fachordner zuzuordnen. Sichtbar, solange die Dynamische Insel ausgeschaltet ist.", zustand: hilfe)
+                }
+
                 Toggle("Semester-Zeitstrahl in Fächern zeigen", isOn: $timelineAnzeigen)
                     .onChange(of: timelineAnzeigen) { _, neu in
                         AppEinstellungen.timelineAnzeigen = neu
@@ -575,10 +588,20 @@ struct EinstellungenView: View {
                     .onChange(of: benachrichtigungsTon) { _, neu in AppEinstellungen.benachrichtigungsTon = neu }
                     .einstellungsHilfe("Gibt einen dezenten Systemton aus, wenn neue Übungsblätter entdeckt wurden oder eine Frist bevorsteht.", zustand: hilfe)
 
+                if !inselAktiv {
+                    Toggle("Sync fehlerfrei abgeschlossen", isOn: $benachrichtigeSyncAbgeschlossen)
+                        .onChange(of: benachrichtigeSyncAbgeschlossen) { _, neu in AppEinstellungen.benachrichtigeSyncAbgeschlossen = neu }
+                        .einstellungsHilfe("Kurze Erfolgsmeldung im macOS Mitteilungszentrum, sobald ein Sync fehlerfrei durchlief. Erscheint nur, solange die Dynamische Insel ausgeschaltet ist.", zustand: hilfe)
+
+                    Toggle("Blatt wurde aktualisiert (Silent Update)", isOn: $benachrichtigeBlattAktualisiert)
+                        .onChange(of: benachrichtigeBlattAktualisiert) { _, neu in AppEinstellungen.benachrichtigeBlattAktualisiert = neu }
+                        .einstellungsHilfe("Warnt dich, wenn Dozenten eine Datei still ausgetauscht oder eine korrigierte Version eines Übungsblatts hochgeladen haben. Erscheint nur, solange die Dynamische Insel ausgeschaltet ist.", zustand: hilfe)
+                }
+
             } header: {
                 Text("Benachrichtigungen")
             } footer: {
-                Text("Ist die Dynamische Insel eingeschaltet, erscheinen Sync-Zustand, Fehler sowie neue und aktualisierte Dateien direkt an der Notch. Ohne Insel bleibt die Mitteilung „Sync fehlgeschlagen“ als Rückfallebene aktiv.")
+                Text("Mit Dynamischer Insel erscheinen Sync-Zustand, Fehler sowie neue und aktualisierte Dateien direkt an der Notch. Ohne Insel kommen die Mitteilungen aus dem macOS-Mitteilungszentrum; „Sync fehlgeschlagen“ ist immer aktiv.")
             }
 
             Section {

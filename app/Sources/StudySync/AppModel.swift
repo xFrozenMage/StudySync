@@ -1606,6 +1606,16 @@ final class AppModel: ObservableObject {
             if !syncAktualisierteDateien.contains(datei) {
                 syncAktualisierteDateien.append(datei)
             }
+            // Ohne eingeschaltete Insel keine Notch-Meldung – dann bleibt die
+            // frühere macOS-Mitteilung als Rückfallebene aktiv.
+            if !DynamicIslandEinstellungen.aktiv,
+               AppEinstellungen.benachrichtigeBlattAktualisiert {
+                let stem = (datei as NSString).deletingPathExtension
+                Benachrichtigung.senden(
+                    titel: "\(stem) aktualisiert",
+                    body: "„\(datei)“ wurde durch eine korrigierte Version ersetzt. Die vorherige Fassung liegt im selben Ordner."
+                )
+            }
             return
         }
         if zeile.hasPrefix("  [neu]") || zeile.hasPrefix("  [ok]") {
@@ -1711,6 +1721,25 @@ final class AppModel: ObservableObject {
             zeigeDateiMeldung(meldung)
         }
         syncZustand = .bereit
+
+        // Ohne eingeschaltete Insel bleibt die frühere macOS-Mitteilung als
+        // Rückfallebene aktiv (abschaltbar über die Einstellungen).
+        guard !DynamicIslandEinstellungen.aktiv,
+              AppEinstellungen.benachrichtigeSyncAbgeschlossen else { return }
+        let zusammenfassung = syncZusammenfassung()
+        let body = zusammenfassung.isEmpty ? name : "\(name)\n\(zusammenfassung)"
+        Benachrichtigung.senden(titel: "Sync abgeschlossen", body: body)
+    }
+
+    /// Kurze Liste der beim Sync neu geladenen Dateien ("3 neue Dateien: X, Y, Z").
+    private func syncZusammenfassung() -> String {
+        let dateien = syncNeueDateien
+        guard !dateien.isEmpty else { return "" }
+        let gezeigt = dateien.prefix(3).joined(separator: ", ")
+        let rest = dateien.count - min(dateien.count, 3)
+        let zusatz = rest > 0 ? " (+\(rest) weitere)" : ""
+        let form = dateien.count == 1 ? "Datei" : "Dateien"
+        return "\(dateien.count) neue \(form): \(gezeigt)\(zusatz)"
     }
 
     /// Baut den Fehlerzustand inklusive Anmelde-Hinweis, wenn die Sitzung

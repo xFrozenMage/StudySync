@@ -23,6 +23,30 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "benachrichtigungsTon") }
     }
 
+    /// Einzelne Notification-Typen, die der Nutzer wahlweise abschalten kann.
+    /// Standard ist jeweils TRUE (alles empfohlen aktiv). Sie greifen, solange
+    /// die Dynamische Insel ausgeschaltet ist – mit Insel erscheinen die
+    /// Meldungen an der Notch.
+    /// „Sync abgeschlossen“, wenn ein Sync fehlerfrei durchlief.
+    /// („Sync fehlgeschlagen“ ist bewusst nicht abschaltbar.)
+    static var benachrichtigeSyncAbgeschlossen: Bool {
+        get { defaults.object(forKey: "benachrichtigeSyncAbgeschlossen") == nil ? true : defaults.bool(forKey: "benachrichtigeSyncAbgeschlossen") }
+        set { defaults.set(newValue, forKey: "benachrichtigeSyncAbgeschlossen") }
+    }
+
+    /// „<Blatt> aktualisiert“ (Silent Update: Dozent hat Datei ersetzt).
+    static var benachrichtigeBlattAktualisiert: Bool {
+        get { defaults.object(forKey: "benachrichtigeBlattAktualisiert") == nil ? true : defaults.bool(forKey: "benachrichtigeBlattAktualisiert") }
+        set { defaults.set(newValue, forKey: "benachrichtigeBlattAktualisiert") }
+    }
+
+    /// „Drop & Ask“: Dateien aufs Menüleisten-Icon ziehen, um sie einem Fach
+    /// zuzuordnen. Standard: an. Greift, solange die Dynamische Insel aus ist.
+    static var dropAndAskAktiv: Bool {
+        get { defaults.object(forKey: "dropAndAskAktiv") == nil ? true : defaults.bool(forKey: "dropAndAskAktiv") }
+        set { defaults.set(newValue, forKey: "dropAndAskAktiv") }
+    }
+
     /// Automatischer Sync richtet sich direkt nach den Zeitplänen der einzelnen
     /// Fächer. Der Hauptschalter hier schaltet die Hintergrund-Automatik global
     /// ab, ohne die Zeitpläne der Fächer zu verlieren.
@@ -330,6 +354,8 @@ extension Notification.Name {
     static let updateStatusGeaendert = Notification.Name("de.studysync.updateStatusGeaendert")
     /// Seitenleisten-Breite in den Einstellungen geändert → offene Fenster anpassen.
     static let seitenleistenBreiteGeaendert = Notification.Name("de.studysync.seitenleistenBreiteGeaendert")
+    /// Drop & Ask wurde ein-/ausgeschaltet → Status-Item-Ziel registrieren/abmelden.
+    static let dropAndAskEinstellungGeaendert = Notification.Name("de.studysync.dropAndAskEinstellungGeaendert")
     /// Timeline-Sichtbarkeit wurde umgeschaltet → offene Fach-Details anpassen.
     static let timelineAnzeigenGeaendert = Notification.Name("de.studysync.timelineAnzeigenGeaendert")
     /// Sichtbarkeit archivierter Fächer wurde umgeschaltet → Seitenleiste anpassen.
