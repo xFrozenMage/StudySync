@@ -146,7 +146,7 @@ final class EngineClientTests: XCTestCase {
         """)
 
         XCTAssertTrue(fehler.localizedDescription.contains("nicht rechtzeitig geantwortet"))
-        XCTAssertTrue(fehler.localizedDescription.contains("langsam oder vorübergehend nicht erreichbar"))
+        XCTAssertTrue(fehler.localizedDescription.contains("langsamen oder vorübergehend nicht erreichbaren Seite"))
         XCTAssertFalse(fehler.localizedDescription.contains("Verbindung zu ILIAS fehlgeschlagen"))
     }
 

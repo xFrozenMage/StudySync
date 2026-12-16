@@ -58,9 +58,8 @@ in Apple Erinnerungen und Kalender, inklusive Benachrichtigung vor Ablauf.
 Ablage, Dateien und Sync-Status direkt an der Notch, ohne das Hauptfenster.
 
 **Menüleiste**
-Sync-Status, letzter Lauf, Fächerzahl, „Alle Fächer jetzt synchronisieren“,
-Schnellzugriff auf letzte Folie und letztes Übungsblatt – plus Selbstupdate aus
-dem Repository, wenn neue Commits vorliegen.
+Klick auf das StudySync-Symbol: „Letztes Übungsblatt“ und „Letzte Folie“ (jeweils
+als Untermenü mit deinen Fächern), „App öffnen“ und „App schließen“.
 
 ## Dynamic Island
 

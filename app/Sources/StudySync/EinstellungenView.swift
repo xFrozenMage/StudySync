@@ -441,7 +441,7 @@ struct EinstellungenView: View {
             } header: {
                 Text("Dynamische Insel")
             } footer: {
-                Text("Die Insel erscheint nur auf Displays mit Notch. Der Menüpunkt „Dynamische Insel“ verschwindet, solange sie ausgeschaltet ist.")
+                Text("Die Insel erscheint nur auf Displays mit Notch und ist über ⌥D erreichbar.")
             }
 
             Section {

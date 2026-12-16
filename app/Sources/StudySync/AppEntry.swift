@@ -11,13 +11,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private let menue = NSMenu()
     /// URL-Aufruf aus dem Teilen-Menü, der eintraf, bevor die Insel existierte.
     private var geteilteDateienWarten = false
-    private var infoAutoSync: NSMenuItem?
-    private var infoLetzterSync: NSMenuItem?
-    private var infoFaecher: NSMenuItem?
-    private var infoFehler: NSMenuItem?
-    private var updateMenuItem: NSMenuItem?
-    private var syncAlleMenuItem: NSMenuItem?
-    private let syncFaecherItem = NSMenuItem(title: "Fach synchronisieren", action: nil, keyEquivalent: "")
     private let letztesUebungsblattItem = NSMenuItem(title: "Letztes Übungsblatt", action: nil, keyEquivalent: "")
     private let letzteFolieItem = NSMenuItem(title: "Letzte Folie", action: nil, keyEquivalent: "")
     private var hauptFenster: NSWindow?
@@ -25,8 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     private var statistikFenster: NSWindow?
     /// Die dynamische Insel (⌥D). Wird einmal gebaut und nur ein-/ausgeblendet.
     private var dynamicIsland: DynamicIslandController?
-    /// Menüpunkt „Dynamische Insel“ – wird bei abgeschalteter Insel deaktiviert.
-    private var dynamicIslandMenuItem: NSMenuItem?
 
     // Beenden-Steuerung: `systemBeendet` merkt sich, dass macOS gerade
     // herunterfährt/neustartet/abmeldet. `terminateWarteTask` hält die
@@ -97,11 +88,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 self?.aktualisiereIcon()
             }
         }
-        NotificationCenter.default.addObserver(forName: DynamicIslandEinstellungen.geaendert, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                self?.aktualisiereInselMenue()
-            }
-        }
         NotificationCenter.default.addObserver(forName: .configImportiert, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.model.reloadAll()
@@ -144,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 self?.wendeSeitenleistenBreiteAn()
             }
         }
-        // Git-Prüfung beim Start: zeigt ggf. ein Update im Menüleisten-Menü an.
+        // Git-Prüfung beim Start: färbt bei neuem Commit das Menüleisten-Icon grün.
         AppUpdate.shared.pruefe()
         // Ergebnis eines abgeschlossenen/fehlgeschlagenen Selbstupdates melden.
         if let index = CommandLine.arguments.firstIndex(of: "--update-start"),
@@ -458,7 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
     /// sich wie bisher. Das Abwarten ist für den Nutzer nicht spürbar, weil die
     /// App währenddessen normal weiterläuft.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // 1. Ausdrücklich über „App beenden“ / „Beenden…“ erlaubt.
+        // 1. Ausdrücklich über „App schließen“ / ⌘Q erlaubt.
         if AppQuit.erlaubt {
             AppQuit.erlaubt = false
             return .terminateNow
@@ -473,7 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
             self.terminateWarteTask = nil
-            // Während der Wartezeit wurde das Beenden über „Beenden…“ doch noch
+            // Während der Wartezeit wurde das Beenden über „App schließen“ doch noch
             // ausdrücklich erlaubt → dieses Votum hat Vorrang.
             if AppQuit.erlaubt {
                 AppQuit.erlaubt = false
@@ -489,14 +475,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             self.hauptFenster?.orderOut(nil)
             Benachrichtigung.senden(
                 titel: "StudySync läuft weiter",
-                body: "Die App bleibt im Hintergrund aktiv. Beenden geht über „Beenden…“ im Menüleisten-Symbol oder in den Einstellungen ganz unten."
+                body: "Die App bleibt im Hintergrund aktiv. Du kannst sie über „App schließen“ im Menüleisten-Symbol beenden."
             )
             NSApp.reply(toApplicationShouldTerminate: false)
         }
         return .terminateLater
     }
 
-    /// „Beenden…“ aus dem Menüleisten-Menü: Rückfrage, dann echtes Beenden.
+    /// „App schließen“ aus dem Menüleisten-Menü: Rückfrage, dann echtes Beenden.
     /// Die Warnung ist hier Pflicht, weil die App sonst still weiterläuft und
     /// ein Versehen unbemerkt den Auto-Sync abschaltet.
     @objc private func appBeendenFragen() {
@@ -532,26 +518,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
             button.toolTip = "StudySync"
         }
 
-        infoAutoSync = NSMenuItem(title: model.autoSyncInfo, action: nil, keyEquivalent: "")
-        infoLetzterSync = NSMenuItem(title: model.letzterSyncInfo, action: nil, keyEquivalent: "")
-        infoFaecher = NSMenuItem(title: fachZeile, action: nil, keyEquivalent: "")
-        infoFehler = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        // Update-Eintrag (nur sichtbar, wenn origin/main neue Commits hat).
-        updateMenuItem = NSMenuItem(title: "", action: #selector(fuehreUpdateAus), keyEquivalent: "")
-        updateMenuItem?.target = self
-        updateMenuItem?.isHidden = true
-        menue.addItem(updateMenuItem ?? NSMenuItem())
-        menue.addItem(infoFehler ?? NSMenuItem())
-        menue.addItem(infoAutoSync ?? NSMenuItem())
-        menue.addItem(infoLetzterSync ?? NSMenuItem())
-        menue.addItem(infoFaecher ?? NSMenuItem())
-        menue.addItem(.separator())
-
-        let syncAlle = menueEintrag(#selector(alleFaecherSync), titel: "Alle Fächer jetzt synchronisieren", taste: "s")
-        syncAlleMenuItem = syncAlle
-        menue.addItem(syncAlle)
-
-        for eintrag in [syncFaecherItem, letztesUebungsblattItem, letzteFolieItem] {
+        // Menü nur mit diesen Einträgen: Sync-Status, Updates und der
+        // Insel-Schalter stehen in der App selbst bzw. in den Einstellungen.
+        for eintrag in [letztesUebungsblattItem, letzteFolieItem] {
             let untermenue = NSMenu()
             untermenue.autoenablesItems = false
             eintrag.submenu = untermenue
@@ -559,66 +528,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         }
 
         menue.addItem(.separator())
-        let inselEintrag = menueEintrag(#selector(dynamicIslandUmschalten),
-                                        titel: "Dynamische Insel",
-                                        taste: "d",
-                                        optionen: [.option])
-        dynamicIslandMenuItem = inselEintrag
-        menue.addItem(inselEintrag)
         menue.addItem(menueEintrag(#selector(appOeffnen), titel: "App öffnen", taste: "o"))
-        menue.addItem(.separator())
         // Ohne diesen Eintrag bliebe nur ⌘Q – und genau das fängt die App ab.
         // Eine Menüleisten-App ohne Beenden-Eintrag wirkt wie eine Sackgasse.
-        menue.addItem(menueEintrag(#selector(appBeendenFragen), titel: "Beenden…", taste: "q"))
+        menue.addItem(menueEintrag(#selector(appBeendenFragen), titel: "App schließen", taste: "q"))
 
         menue.delegate = self
         item.menu = menue
         statusItem = item
         aktualisiereIcon()
-        aktualisiereInselMenue()
     }
 
-    /// Menüpunkt und ⌥D gelten nur, solange die Insel in den Einstellungen
-    /// eingeschaltet ist. Der Eintrag verschwindet bei „aus“ ganz, weil das
-    /// Menü seine Einträge beim Öffnen sonst automatisch wieder aktiviert.
-    private func aktualisiereInselMenue() {
-        let aktiv = DynamicIslandEinstellungen.aktiv
-        dynamicIslandMenuItem?.isHidden = !aktiv
-        dynamicIslandMenuItem?.isEnabled = aktiv
-    }
-
-    private func menueEintrag(_ sel: Selector, titel: String, taste: String,
-                              optionen: NSEvent.ModifierFlags? = nil) -> NSMenuItem {
+    private func menueEintrag(_ sel: Selector, titel: String, taste: String) -> NSMenuItem {
         let eintrag = NSMenuItem(title: titel, action: sel, keyEquivalent: taste)
         eintrag.target = self
-        if let optionen {
-            eintrag.keyEquivalentModifierMask = optionen
-        }
         return eintrag
-    }
-
-    /// ⌥D: gleicher Weg wie der globale Hotkey. Menü und Carbon-Hotkey dürfen
-    /// nicht getrennt umschalten, sonst käme ein Zustand doppelt vor.
-    @objc private func dynamicIslandUmschalten() {
-        guard DynamicIslandEinstellungen.aktiv else { return }
-        dynamicIsland?.umschalten()
     }
 
     // MARK: - Menüzustand
 
-    private var fachZeile: String {
-        "\(model.faecher.count) Fach/Fächer konfiguriert"
-    }
-
     func menuNeedsUpdate(_ menu: NSMenu) {
         // AppKit erlaubt Änderungen an Untermenüs beim Vorbereiten des Menüs.
         // In menuWillOpen ist das Menü bereits für die Anzeige aufgebaut.
-        infoAutoSync?.title = model.autoSyncInfo
-        infoLetzterSync?.title = model.letzterSyncInfo
-        infoFaecher?.title = fachZeile
         AppUpdate.shared.pruefe()
-        aktualisiereFehlerMenue()
-        aktualisiereUpdateMenue()
         aktualisiereFachMenues()
     }
 
@@ -649,95 +581,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
         }
     }
 
-    /// Zeigt die letzte Fehlermeldung (rot) als ersten Menüpunkt, solange der
-    /// letzte Sync fehlschlug; sonst versteckt.
-    private func aktualisiereFehlerMenue() {
-        guard let infoFehler else { return }
-        if let meldung = AppSyncFehler.meldung {
-            infoFehler.isHidden = false
-            let text = "⚠ Sync-Fehler: \(meldung)"
-            let attr = NSMutableAttributedString(string: text)
-            attr.addAttribute(.foregroundColor, value: NSColor.systemRed,
-                               range: NSRange(location: 0, length: (text as NSString).length))
-            infoFehler.attributedTitle = attr
-        } else {
-            infoFehler.isHidden = true
-        }
-    }
-
-    /// „Neues Feld“ im Menü – nur sichtbar, wenn ein App-Update vorliegt.
-    /// Zeigt die Git-Meldung und startet auf Klick Update + Neustart.
-    private func aktualisiereUpdateMenue() {
-        guard let updateMenuItem else { return }
-        let appUpdate = AppUpdate.shared
-        if appUpdate.laeuft || (appUpdate.pruefungFehlgeschlagen && !appUpdate.verfuegbar) {
-            updateMenuItem.isHidden = false
-            updateMenuItem.isEnabled = false
-            updateMenuItem.attributedTitle = NSAttributedString(
-                string: appUpdate.laeuft ? "Update läuft …" : "Updateprüfung fehlgeschlagen")
-            return
-        }
-        if appUpdate.keinGitRepo {
-            updateMenuItem.isHidden = false
-            updateMenuItem.isEnabled = false
-            updateMenuItem.attributedTitle = NSAttributedString(
-                string: "Auto-Update nicht möglich: kein Git-Repo (setup-git.sh ausführen)",
-                attributes: [.foregroundColor: NSColor.systemOrange]
-            )
-            return
-        }
-        if appUpdate.blockiert {
-            updateMenuItem.isHidden = false
-            updateMenuItem.isEnabled = false
-            updateMenuItem.title = "Update gesperrt: lokaler Git-Stand weicht ab"
-            return
-        }
-        guard appUpdate.verfuegbar, let meldung = appUpdate.meldung, !meldung.isEmpty else {
-            updateMenuItem.isHidden = true
-            return
-        }
-        updateMenuItem.isHidden = false
-        updateMenuItem.isEnabled = true
-        let commits = appUpdate.anzahlNeueCommits
-        let text = "Update verfügbar: „\(meldung)“ (\(commits) \(commits == 1 ? "Commit" : "Commits"))"
-        let attr = NSMutableAttributedString(string: text)
-        attr.addAttribute(.foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: (text as NSString).length))
-        updateMenuItem.attributedTitle = attr
-    }
-
     private func aktualisiereFachMenues() {
-        let syncLaeuft = model.syncRunning
         let faecher = model.aktiveFaecher.sorted { $0.name < $1.name }
-        syncAlleMenuItem?.isEnabled = !syncLaeuft && !faecher.isEmpty
-        syncAlleMenuItem?.title = syncLaeuft ? "Sync läuft gerade …" : "Alle Fächer jetzt synchronisieren"
-
-        befuelleFachMenue(syncFaecherItem, faecher: faecher, aktion: #selector(einzelFachSync(_:)), aktiv: !syncLaeuft)
         befuelleFachMenue(letztesUebungsblattItem, faecher: faecher, aktion: #selector(oeffneLetztesUebungsblatt(_:)))
         befuelleFachMenue(letzteFolieItem, faecher: faecher, aktion: #selector(oeffneLetzteFolie(_:)))
     }
 
-    private func befuelleFachMenue(_ eintrag: NSMenuItem, faecher: [Fach], aktion: Selector, aktiv: Bool = true) {
+    private func befuelleFachMenue(_ eintrag: NSMenuItem, faecher: [Fach], aktion: Selector) {
         eintrag.isHidden = faecher.isEmpty
         guard let untermenue = eintrag.submenu else { return }
         untermenue.removeAllItems()
         for fach in faecher {
             let item = menueEintrag(aktion, titel: fach.name, taste: "")
             item.representedObject = fach.id
-            item.isEnabled = aktiv
             untermenue.addItem(item)
         }
     }
 
     // MARK: - Menü-Aktionen
-
-    @objc private func alleFaecherSync() {
-        model.syncAlle()
-    }
-
-    @objc private func einzelFachSync(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? Int else { return }
-        model.syncFach(id: id)
-    }
 
     @objc private func oeffneLetztesUebungsblatt(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? Int,
@@ -809,35 +670,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUser
                 return
             }
             stapel.append(contentsOf: view.subviews.reversed())
-        }
-    }
-
-    /// Klick auf „Update verfügbar …“: Bestätigen, dann Pull + Build + Neustart.
-    @objc private func fuehreUpdateAus() {
-        guard !AppUpdate.shared.laeuft else { return }
-        // Sync-Guard: Ein laufender Sync würde durch pkill mitten im Download
-        // abgebrochen – den Nutzer ausdrücklich warnen, bevor es passiert.
-        if model.syncRunning {
-            let sync = NSAlert()
-            sync.messageText = "Update während laufendem Sync?"
-            sync.informativeText = "Es läuft gerade ein Sync (Fächer werden heruntergeladen). Ein Update jetzt würde ihn abbrechen. Bitte warte, bis er fertig ist – oder führe das Update trotzdem aus."
-            sync.addButton(withTitle: "Abbrechen")
-            sync.addButton(withTitle: "Trotzdem aktualisieren")
-            if sync.runModal() != .alertSecondButtonReturn { return }
-        }
-        let alert = NSAlert()
-        alert.messageText = "App-Update installieren?"
-        alert.informativeText = "StudySync bereitet das Update in einer eigenen Arbeitskopie vor und startet die App nach der Installation neu. Speichere offene Einstellungen vor dem Update."
-        alert.addButton(withTitle: "Jetzt aktualisieren")
-        alert.addButton(withTitle: "Abbrechen")
-        if alert.runModal() == .alertFirstButtonReturn {
-            // „Update läuft“ ist bewusst nicht abschaltbar – der Nutzer soll immer
-            // sehen, dass die App im Hintergrund aktualisiert wird.
-            Benachrichtigung.senden(
-                titel: "Update läuft",
-                body: "StudySync wird aktualisiert und neu gestartet …"
-            )
-            AppUpdate.shared.ladeHerunterUndStarteNeu()
         }
     }
 

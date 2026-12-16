@@ -75,7 +75,8 @@ startet sie ganz normal per Doppelklick.
 ## 5. Einrichten
 
 1. App starten. Sie hat **kein Dock-Symbol**, sondern ein Symbol in der
-   **Menüleiste** – dort findest du auch Einstellungen und Beenden.
+   **Menüleiste** – dort findest du „App öffnen“, „App schließen“ und die
+   letzten Folien bzw. Übungsblätter je Fach.
 2. Das Willkommensfenster führt durch die Einrichtung.
 3. **Anmeldungen:** RZ-Benutzername (z. B. `ab123`) und Passwort eintragen –
    getrennt pro Quelle, also auch für DaphneTF. Die Passwörter landen im

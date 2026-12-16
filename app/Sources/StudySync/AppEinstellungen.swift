@@ -288,7 +288,7 @@ enum AppSyncFehler {
 }
 
 /// Erlaubt das ECHTE Beenden über „App beenden“ in den Einstellungen bzw.
-/// „Beenden…“ im Menüleisten-Menü. `applicationShouldTerminate` lässt nur für
+/// „App schließen“ im Menüleisten-Menü. `applicationShouldTerminate` lässt nur für
 /// genau diesen einen Aufruf durch – ⌘Q und die anderen Beenden-Wege bleiben
 /// blockiert. Ausgenommen ist nur das System selbst: Herunterfahren, Neustart
 /// und Abmeldung werden immer durchgelassen (siehe `AppDelegate`).
