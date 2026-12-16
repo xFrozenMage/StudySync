@@ -19,7 +19,8 @@ cd StudySync
 ```
 
 Eine Schritt-für-Schritt-Anleitung für einen frischen Mac (inkl. Fehlertabelle)
-steht in **[INSTALL.md](INSTALL.md)**.
+steht in **[INSTALL.md](INSTALL.md)**. Statt `./install.sh` geht auch ein
+Doppelklick im Finder auf **`Installieren.command`**.
 
 ## Was es kann
 

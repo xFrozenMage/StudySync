@@ -3,6 +3,11 @@
 Anleitung für macOS. Rechne mit 10–20 Minuten – der größte Teil ist Warten
 (Command Line Tools und Chromium werden einmalig geladen).
 
+**Kurzfassung:** Klonen, im Finder auf **`Installieren.command`** doppelklicken
+(oder `./install.sh` im Terminal). Der Installer prüft selbst, was fehlt, bietet
+an, fehlende Tools zu installieren, und bleibt am Ende mit der Meldung offen.
+Die Schritte 1 und 2 kannst du also auch überspringen und es einfach probieren.
+
 ## Was du brauchst
 
 - Mac mit **macOS 14 (Sonoma) oder neuer**
@@ -53,7 +58,8 @@ cd StudySync
 ```
 
 Hast du das Projekt als ZIP bekommen: entpacken, im Terminal in den Ordner
-wechseln und einmal `chmod +x install.sh` ausführen.
+wechseln und einmal `chmod +x Installieren.command install.sh app/*.sh`
+ausführen (im ZIP fehlen die Ausführrechte).
 
 > Wichtig: Der Ordner muss danach **bleiben, wo er ist**. Die App merkt sich
 > beim Bauen den Pfad und startet die Engine von dort. Wenn du ihn später
@@ -61,13 +67,22 @@ wechseln und einmal `chmod +x install.sh` ausführen.
 
 ## 4. Installieren
 
+Im **Finder** im Projektordner auf **`Installieren.command`** doppelklicken – es
+öffnet sich ein Terminal, das alles macht und am Ende offen bleibt. Alternativ
+im Terminal:
+
 ```sh
 ./install.sh
 ```
 
-Das Skript prüft zuerst deine Voraussetzungen und sagt dir, wenn etwas fehlt.
-Danach richtet es die Python-Umgebung ein (inkl. Chromium, ca. 150 MB), baut
-die App und legt sie in `/Applications` (oder `~/Applications`).
+Der Installer prüft zuerst die Voraussetzungen (macOS-Version, Command Line
+Tools, Netz), richtet die Python-Umgebung ein (inkl. Chromium, ca. 150 MB), baut
+die App und legt sie in `/Applications` (oder `~/Applications`). Fehlt etwas,
+sagt er es nicht nur, sondern fragt auch, ob er es installieren soll.
+
+Alles wird nach `logs/install.log` mitgeschrieben. Bricht etwas ab, einfach
+Ursache beheben und erneut starten – bereits erledigte Schritte werden
+übersprungen, ein zweiter Lauf dauert nur wenige Sekunden.
 
 Die App ist nicht notarisiert, wird aber lokal auf deinem Mac gebaut – deshalb
 startet sie ganz normal per Doppelklick.
@@ -97,6 +112,7 @@ nur die Abrufe bei ILIAS/DaphneTF/den Kursseiten selbst.
 
 | Meldung | Lösung |
 |---|---|
+| `Abgebrochen in Schritt …` | Ursache beheben, Launcher erneut starten; Details in `logs/install.log` |
 | `StudySync braucht Python 3.10 oder neuer` | Schritt 2, dann Terminal neu öffnen |
 | `Die Xcode Command Line Tools fehlen` | `xcode-select --install`, warten, erneut versuchen |
 | `xcrun: error: invalid active developer path` | `sudo xcode-select --reset` |

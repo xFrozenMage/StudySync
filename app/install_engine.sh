@@ -39,7 +39,56 @@ finde_python() {
     return 1
 }
 
-if ! python="$(finde_python)"; then
+# Bis zu drei Versuche – ein abgebrochener Paket- oder Browser-Download ist der
+# häufigste Grund, warum eine Installation mittendrin scheitert.
+mit_wiederholung() {
+    local beschreibung="$1"
+    shift
+    local versuch
+    for versuch in 1 2 3; do
+        if "$@"; then return 0; fi
+        if [ "$versuch" -lt 3 ]; then
+            echo "   $beschreibung fehlgeschlagen (Versuch $versuch/3) – neuer Versuch in 3 s …"
+            sleep 3
+        fi
+    done
+    echo "   $beschreibung endgültig fehlgeschlagen." >&2
+    return 1
+}
+
+frage_ja() {
+    local antwort
+    printf '%s [J/n] ' "$1"
+    read -r antwort || return 1
+    case "$antwort" in
+        ""|j|J|ja|Ja|JA) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+python="$(finde_python || true)"
+
+if [ -z "$python" ] && [ -t 0 ]; then
+    echo "   StudySync braucht Python 3.10 oder neuer."
+    if command -v python3 >/dev/null 2>&1; then
+        echo "   Gefunden: $(command -v python3) ($(python3 --version 2>&1))"
+    else
+        echo "   Gefunden: kein python3"
+    fi
+    if [ -t 0 ] && command -v brew >/dev/null 2>&1 \
+        && frage_ja "   Jetzt mit Homebrew installieren (brew install python)?"; then
+        brew install python
+        python="$(finde_python || true)"
+    fi
+    if [ -z "$python" ] && [ -t 0 ] \
+        && frage_ja "   Python-Downloadseite im Browser öffnen?"; then
+        open "https://www.python.org/downloads/macos/"
+        echo "   Installiere Python und starte die Installation danach erneut."
+        exit 1
+    fi
+fi
+
+if [ -z "$python" ]; then
     echo "StudySync braucht Python 3.10 oder neuer." >&2
     if command -v python3 >/dev/null 2>&1; then
         echo "   Gefunden: $(command -v python3) ($(python3 --version 2>&1))" >&2
@@ -67,11 +116,16 @@ if [ ! -x "$umgebung/bin/python" ]; then
 fi
 
 echo "   Python-Pakete installieren ..."
-"$umgebung/bin/python" -m pip install --quiet --upgrade pip
-"$umgebung/bin/python" -m pip install --quiet -r "$projekt/requirements.txt"
+# Ein zu alter pip ist kein Beinbruch (die Paketinstallation unten reicht) –
+# deshalb hier keine harte Fehlerbremse.
+"$umgebung/bin/python" -m pip install --quiet --upgrade pip || \
+    echo "   (pip-Aktualisierung übersprungen)"
+mit_wiederholung "Python-Pakete installieren" \
+    "$umgebung/bin/python" -m pip install --quiet -r "$projekt/requirements.txt"
 
 echo "   Chromium für Playwright laden (beim ersten Mal ca. 150 MB) ..."
-"$umgebung/bin/python" -m playwright install chromium
+mit_wiederholung "Chromium laden" \
+    "$umgebung/bin/python" -m playwright install chromium
 
 # Letzte Probe: importiert die Engine wirklich? Fängt fehlende Pakete hier ab,
 # statt später in der App.
