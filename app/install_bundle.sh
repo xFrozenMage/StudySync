@@ -20,43 +20,21 @@ fi
 STAGING="$(mktemp -d "$TARGET.new.XXXXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 ditto "$BUNDLE" "$STAGING"
+# Die Build-Kopie trägt eine eigene Bundle-ID (de.studysync.dev), damit sie
+# nicht mit der installierten App um Anmeldeobjekt und TCC-Berechtigungen
+# konkurriert. Für die Installation gilt wieder die feste Identität.
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier de.studysync" "$STAGING/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 studysync" "$STAGING/Contents/Info.plist"
 PREVIOUS="${STUDYSYNC_INSTALL_PREVIOUS:-$TARGET.old}"
 # Cleanup vor dem Signieren: xattr/resource-forks und .DS_Store verhindern sonst
 # die Codesignierung ("resource fork ... not allowed").
 xattr -cr "$STAGING" >/dev/null 2>&1 || true
 find "$STAGING" -name ".DS_Store" -delete 2>/dev/null || true
 # Ohne gültige Signatur verweigert das Benachrichtigungs- und Berechtigungs-
-# system die Zustellung (UN- und EventKit/TCC-Anfragen). Bevorzugt ein
-# vorhandenes Apple-Development-Zertifikat, sonst ad-hoc.
-DEV_ZERT="$(security find-identity -v -p codesigning 2>/dev/null | grep -o '"[^"]*Apple Development[^"]*"' | head -1 | tr -d '"' || true)"
-APPEX="$STAGING/Contents/PlugIns/AblageShare.appex"
-# Erst die Teilen-Erweiterung mit ihren Sandbox-Entitlements signieren, dann das
-# äußere Bundle. Das äußere Bundle wird bewusst ohne --deep signiert: --deep
-# würde die Erweiterung neu signieren und dabei ihre Entitlements verlieren.
-signiere() {
-    local ident="$1"
-    if [ -d "$APPEX" ]; then
-        codesign --force --sign "$ident" \
-            --entitlements "$APP_DIR/AblageShare/AblageShare.entitlements" \
-            "$APPEX" >/dev/null 2>&1 || return 1
-    fi
-    codesign --force --sign "$ident" "$STAGING" >/dev/null 2>&1 || return 1
-    codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1 || return 1
-}
-if [ -n "$DEV_ZERT" ]; then
-    if signiere "$DEV_ZERT"; then
-        echo "   signiert mit Developer-Zertifikat"
-    else
-        # Bug 106: Fehler nicht mit || true verschlucken – die Signatur wird
-        # danach verifiziert und ein Scheitern bricht den Build ab.
-        echo "   Signatur mit Zertifikat fehlgeschlagen => ad-hoc"
-        signiere - || { echo "   Signatur fehlgeschlagen"; exit 1; }
-        echo "   ad-hoc signiert und verifiziert"
-    fi
-else
-    signiere - || { echo "   Signatur fehlgeschlagen"; exit 1; }
-    echo "   kein Zertifikat => ad-hoc signiert und verifiziert"
-fi
+# system die Zustellung (UN- und EventKit/TCC-Anfragen). Gemeinsame
+# Signierlogik mit build_app.sh, damit Build- und Installationskopie dieselbe
+# stabile Identität haben.
+bash "$APP_DIR/sign_bundle.sh" "$STAGING"
 # Eine laufende Instanz darf ihr Bundle nicht unter den Füßen verlieren:
 # macOS kann ihr danach trotz bestehender Freigabe Dateizugriffe verweigern.
 WAR_AKTIV=0

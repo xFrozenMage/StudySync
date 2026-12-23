@@ -120,6 +120,24 @@ enum AppEinstellungen {
         set { defaults.set(newValue, forKey: "dashboardAbgabenKarte") }
     }
 
+    /// True, wenn diese Kopie an einem echten Installationsort liegt
+    /// (`/Applications` oder `~/Applications`).
+    ///
+    /// Build- und Testkopien (z. B. `app/build/StudySync.app` oder ein
+    /// temporärer SwiftPM-Build) dürfen sich NIE als Anmeldeobjekt eintragen:
+    /// Sie werden bei jedem Build neu erzeugt und haben dann eine andere
+    /// Identität. macOS hielte sie nach jedem Neustart für eine neue App und
+    /// würde erneut alle Ordner-, Erinnerungs- und Benachrichtigungs-
+    /// Berechtigungen abfragen. Genau das passierte, wenn neben der
+    /// installierten App auch eine Build-Kopie beim Anmelden startete.
+    static var laeuftAusInstallation: Bool {
+        let pfad = Bundle.main.bundleURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let home = FileManager.default.homeDirectoryForCurrentUser
+            .standardizedFileURL.resolvingSymlinksInPath().path
+        return pfad == "/Applications/StudySync.app"
+            || pfad == "\(home)/Applications/StudySync.app"
+    }
+
     /// Beim Anmelden im Hintergrund starten (Login-Item über SMAppService).
     /// Basiert auf der NUTZER-ABSICHT (Standard: an), nicht auf dem Live-
     /// Systemstatus – so ist die Einstellung auf jedem Rechner nach der
@@ -135,6 +153,8 @@ enum AppEinstellungen {
             // Auto-Registrierung (stellSicherLoginItem) beim nächsten Start NICHT
             // erneut erzwungen.
             defaults.set(!newValue, forKey: loginItemManuellAusKey)
+            // Build-/Testkopien nie als Anmeldeobjekt registrieren.
+            guard laeuftAusInstallation else { return }
             do {
                 switch (newValue, SMAppService.mainApp.status) {
                 case (true, .notRegistered), (true, .notFound):
@@ -260,6 +280,11 @@ enum AppEinstellungen {
     /// der Login-Item fehlt/fremd ist. Nur eine EXPLIZITE Nutzer-Abschaltung
     /// in den Einstellungen (loginItemManuellAus) verhindert das.
     static func stellSicherLoginItem() {
+        // Build-/Testkopien nie als Anmeldeobjekt registrieren – und hier
+        // auch NICHT `unregister()` aufrufen: SMAppService.mainApp bezieht sich
+        // auf die Bundle-ID und würde sonst das Anmeldeobjekt der echten
+        // Installation in /Applications entfernen.
+        guard laeuftAusInstallation else { return }
         if defaults.bool(forKey: loginItemManuellAusKey) { return }
         switch SMAppService.mainApp.status {
         case .notRegistered, .notFound:

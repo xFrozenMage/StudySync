@@ -6,7 +6,14 @@ set -euo pipefail
 PROJEKT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="$APP_DIR/build"
-BUNDLE="$BUILD_DIR/StudySync.app"
+# Bundle außerhalb von ~/Documents zusammenbauen und signieren: Der
+# File-Provider setzt dort auf frisch erzeugte Dateien xattrs, an denen
+# codesign scheitert. Die fertige, signierte Kopie wird anschließend per
+# ditto nach app/build/StudySync.app kopiert (ditto behält die Signatur bei
+# und setzt keine störenden xattrs).
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/studysync-bundle.XXXXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+BUNDLE="$STAGE/StudySync.app"
 CONTENT="$BUNDLE/Contents"
 
 echo "[1/3] Swift-Build (Release) ..."
@@ -16,7 +23,6 @@ swift build -c release
 BIN="$(swift build -c release --show-bin-path)/StudySync"
 
 echo "[2/3] App-Bundle anlegen ..."
-rm -rf "$BUNDLE"
 mkdir -p "$CONTENT/MacOS" "$CONTENT/Resources"
 cp "$BIN" "$CONTENT/MacOS/StudySync"
 
@@ -40,8 +46,8 @@ fi
 cp "$APP_DIR/icon/AppIcon.icns" "$CONTENT/Resources/"
 
 # Teilen-Erweiterung („Zu Island hinzufügen“). Liegt als .appex im PlugIns-
-# Ordner; macOS findet sie über pluginkit. Signiert wird sie in
-# install_bundle.sh – vor dem äußeren Bundle, damit ihre Sandbox-Entitlements
+# Ordner; macOS findet sie über pluginkit. Signiert wird sie von
+# sign_bundle.sh – vor dem äußeren Bundle, damit ihre Sandbox-Entitlements
 # erhalten bleiben.
 APPEX="$CONTENT/PlugIns/AblageShare.appex"
 mkdir -p "$APPEX/Contents/MacOS"
@@ -56,6 +62,14 @@ swiftc -O -parse-as-library -module-name AblageShare \
 
 # Info.plist mit dem Projektpfad (ohne Leerzeichen-Probleme als XML escaped)
 ESCAPED="$(printf '%s' "${STUDYSYNC_PROJECT_DIR:-$PROJEKT_DIR}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g')"
+# Die Build-Kopie bekommt eine eigene Bundle-ID und ein eigenes URL-Schema.
+# Mit derselben ID wie die installierte App würde macOS sie sonst als dieselbe
+# App behandeln: Anmeldeobjekt (SMAppService) und TCC-Berechtigungen würden
+# zwischen Build- und Installationskopie hin- und herwandern und nach jedem
+# Neustart alle Berechtigungen neu abgefragt. install_bundle.sh setzt für die
+# installierte App wieder de.studysync / studysync.
+BUILD_BUNDLE_ID="${STUDYSYNC_BUILD_BUNDLE_ID:-de.studysync.dev}"
+BUILD_URL_SCHEME="${STUDYSYNC_BUILD_URL_SCHEME:-studysync-dev}"
 
 cat > "$CONTENT/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -64,7 +78,7 @@ cat > "$CONTENT/Info.plist" <<EOF
 <dict>
     <key>CFBundleName</key><string>StudySync</string>
     <key>CFBundleDisplayName</key><string>StudySync</string>
-    <key>CFBundleIdentifier</key><string>de.studysync</string>
+    <key>CFBundleIdentifier</key><string>$BUILD_BUNDLE_ID</string>
     <key>CFBundleVersion</key><string>0.2</string>
     <key>CFBundleShortVersionString</key><string>0.2</string>
     <key>CFBundleExecutable</key><string>StudySync</string>
@@ -75,6 +89,8 @@ cat > "$CONTENT/Info.plist" <<EOF
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSDocumentsFolderUsageDescription</key><string>StudySync benötigt Zugriff auf den Projektordner in Dokumente, um die Synchronisierung zu starten und deine Einstellungen zu speichern.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>StudySync speichert und aktualisiert deine Lernunterlagen in den Zielordnern auf dem Schreibtisch.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>StudySync lädt Unterlagen herunter und zeigt laufende Browser-Downloads an.</string>
     <key>NSRemindersFullAccessUsageDescription</key><string>StudySync legt deine bestätigten Fristen als Erinnerung an.</string>
     <key>NSCalendarsFullAccessUsageDescription</key><string>Für die Anlage von Fristen als Erinnerung.</string>
     <key>NSAppleEventsUsageDescription</key><string>Zum Öffnen der Erinnerungen-App.</string>
@@ -83,7 +99,7 @@ cat > "$CONTENT/Info.plist" <<EOF
         <dict>
             <key>CFBundleURLName</key><string>de.studysync.ablage</string>
             <key>CFBundleURLSchemes</key>
-            <array><string>studysync</string></array>
+            <array><string>$BUILD_URL_SCHEME</string></array>
         </dict>
     </array>
     <key>ILIASProjectDir</key><string>$ESCAPED</string>
@@ -91,6 +107,15 @@ cat > "$CONTENT/Info.plist" <<EOF
 </plist>
 EOF
 
+# Signieren, bevor installiert oder die Build-Kopie direkt gestartet wird.
+# Die Build-Kopie trägt damit dieselbe Identität wie die installierte App.
+echo "   App signieren ..."
+bash "$APP_DIR/sign_bundle.sh" "$BUNDLE"
+
+mkdir -p "$BUILD_DIR"
+rm -rf "$BUILD_DIR/StudySync.app"
+ditto "$BUNDLE" "$BUILD_DIR/StudySync.app"
+
 if [ "${STUDYSYNC_BUILD_ONLY:-0}" != 1 ]; then
-    bash "$APP_DIR/install_bundle.sh" "$BUNDLE"
+    bash "$APP_DIR/install_bundle.sh" "$BUILD_DIR/StudySync.app"
 fi
