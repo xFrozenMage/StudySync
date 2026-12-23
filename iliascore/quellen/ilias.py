@@ -11,6 +11,8 @@ Zirkelschlusses).
 """
 from __future__ import annotations
 
+from .. import wartung
+
 QUELLE = {
     "quelle": "ilias",
     "label": "ILIAS",
@@ -63,10 +65,14 @@ def list_eintraege(creds: tuple[str, str] | None = None) -> list[dict]:
             try:
                 browser, context, page = r.ensure_logged_in(
                     pw, auto_login=auto_login, no_browser_fallback=True)
-            except r.AutoLoginFehler as e:
+            except (r.AutoLoginFehler, wartung.WartungFehler) as e:
                 print(f"[fehler] {e}")
                 return _offline_kurse()
-            return r.get_courses(page)
+            try:
+                return r.get_courses(page)
+            except wartung.WartungFehler as e:
+                print(f"[fehler] {e}")
+                return _offline_kurse()
         finally:
             _schliesse(browser, context)
 
@@ -116,6 +122,13 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
     if kurs_id is None:
         raise ValueError("ILIAS-Bindung hat keine Kurs-ID.")
 
+    # Der Sync hat gerade eine Wartung gemeldet. Die Endungs-Ermittlung läuft
+    # direkt danach als Rückfall – sie soll nicht ein zweites Mal in dieselbe
+    # Wartungsseite laufen.
+    aktiv = wartung.aktive_wartung(ILIAS_HOST)
+    if aktiv is not None:
+        raise ValueError(aktiv.meldung("ILIAS"))
+
     creds = tuple(opts.get("creds") or ())
     auto_login = len(creds) >= 2 and bool(creds[0] and creds[1])
 
@@ -129,8 +142,14 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
                     pw, auto_login=auto_login, no_browser_fallback=True)
             except r.AutoLoginFehler as e:
                 raise ValueError(str(e)) from e
+            except wartung.WartungFehler as e:
+                raise ValueError(str(e)) from e
+            try:
+                kurse = r.get_courses(page)
+            except wartung.WartungFehler as e:
+                raise ValueError(str(e)) from e
             url = None
-            for k in r.get_courses(page):
+            for k in kurse:
                 if int(k.get("id", -1)) == int(kurs_id):
                     url = k.get("url")
                     break
@@ -138,7 +157,10 @@ def ermittle_endungen(fach: dict, opts: dict | None = None) -> list[str]:
                 raise ValueError(
                     f"Kurs {kurs_id} steht nicht in deiner ILIAS-Kursliste – "
                     "die Endungen konnten nicht ermittelt werden.")
-            return sorted(r.ermittle_kurs_endungen(page, url))
+            try:
+                return sorted(r.ermittle_kurs_endungen(page, url))
+            except wartung.WartungFehler as e:
+                raise ValueError(str(e)) from e
         finally:
             _schliesse(browser, context)
 
@@ -165,13 +187,21 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
             try:
                 browser, context, page = r.ensure_logged_in(
                     pw, auto_login=auto_login, no_browser_fallback=no_browser)
+            except wartung.WartungFehler:
+                # Die Wartungsmeldung hat `melde_wartung` schon ausgegeben und
+                # das Fenster in .wartung.json geschrieben. Kein Fehler-Stack,
+                # die App überspringt ILIAS bis zum Ende des Fensters.
+                return False
             except r.AutoLoginFehler as e:
                 # Nur ILIAS ist betroffen – Link-Fächer brauchen keinen Login und
                 # laufen weiter. Trotzdem als Fehler werten (returncode != 0), damit
                 # die App es anzeigt und der Auto-Sync den Slot offen lässt.
                 print(f"[fehler] ILIAS-Login fehlgeschlagen: {e}")
                 return False
-            by_id = {c["id"]: c for c in r.get_courses(page)}
+            try:
+                by_id = {c["id"]: c for c in r.get_courses(page)}
+            except wartung.WartungFehler:
+                return False
             for fach in faecher:
                 kurs = by_id.get(int(fach["id"]))
                 if kurs is None:
@@ -181,6 +211,10 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
                     continue
                 try:
                     r.download_course_sorted(page, kurs, fach, cfg)
+                except wartung.WartungFehler:
+                    # Mitten im Lauf hat die Wartung begonnen: alle restlichen
+                    # Fächer würden genauso scheitern – also Schluss.
+                    return False
                 except r.SessionAbgelaufenFehler as e:
                     # Alle restlichen Fächer nutzen dieselbe Session – also
                     # abbrechen statt stillschweigend "unverändert" zu melden.
@@ -191,6 +225,8 @@ def sync_alle(faecher: list[dict], cfg: dict, opts: dict) -> bool:
                     gescheitert = True
         finally:
             _schliesse(browser, context)
+    if not gescheitert:
+        wartung.wartung_beendet(ILIAS_HOST)
     return not gescheitert
 
 
@@ -210,10 +246,14 @@ def pruefe_login(creds: tuple[str, str]) -> tuple[bool, str]:
                     creds=creds)
             except r.AutoLoginFehler as e:
                 return False, str(e)
+            except wartung.WartungFehler as e:
+                return False, str(e)
             except Exception as e:  # noqa: BLE001
                 return False, f"ILIAS nicht erreichbar ({e})."
             try:
                 kurse = r.get_courses(page)
+            except wartung.WartungFehler as e:
+                return False, str(e)
             except Exception as e:  # noqa: BLE001
                 return False, f"Login erkannt, Kursliste nicht lesbar ({e})."
         finally:

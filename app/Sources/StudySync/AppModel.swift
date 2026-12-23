@@ -39,6 +39,9 @@ final class AppModel: ObservableObject {
     /// gelaufen. Die Sheets zeigen diesen Text direkt unter der Kursliste.
     @Published var kursFehler: String?
     @Published var autoSyncInfo: String = "Automatischer Sync nicht geplant"
+    /// Laufende Wartungsfenster der Quellen (aus `.wartung.json`), für das
+    /// Hinweis-Banner auf der Übersicht.
+    @Published private(set) var aktiveWartungen: [Wartungsfenster] = []
     @Published private(set) var letzterSyncFehlgeschlagen = AppStatistiken.letzterSyncFehlgeschlagen
     @Published var letzterSyncInfo: String = "Noch kein Sync beendet"
     /// Fächer, deren Zielordner auf der Platte (aktuell) leer ist.
@@ -74,6 +77,8 @@ final class AppModel: ObservableObject {
     private var beendeGerade = false
     /// Damit „kein Internet" den Log nicht alle 30 s flutet.
     private var netzWarnungZuletzt: Date?
+    /// Dasselbe Rate-Limit für während einer Wartung übersprungene Fächer.
+    private var wartungWarnungZuletzt: Date?
     /// Serialisiert alle runFach-Python-Prozesse: Jeder Aufruf lädt und
     /// schreibt die komplette config.json – parallele Prozesse würden sich
     /// sonst gegenseitig überschreiben (Lost Update, z.B. Plan vs. Regeln).
@@ -151,6 +156,7 @@ final class AppModel: ObservableObject {
         ladeDateitypen()
         AppEinstellungen.stellSicherLoginItem()
         leseAutoState()
+        ladeWartungen()
         startAutoTimer()
         starteNetzMonitor()
         aktualisiereAutoInfo()
@@ -1303,6 +1309,7 @@ final class AppModel: ObservableObject {
             letzterSyncFehlgeschlagen = fehler != nil
             AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
             if let fehler { letzterSyncInfo = fehler }
+            ladeWartungen()
             beendeSyncFortschritt(fachId: nil, fehler: fehler)
             benachrichtigeSync(id: nil, fehler: fehler)
             syncRunning = false
@@ -1419,6 +1426,7 @@ final class AppModel: ObservableObject {
             letzterSyncFehlgeschlagen = fehler != nil
             AppStatistiken.letzterSyncFehlgeschlagen = letzterSyncFehlgeschlagen
             if let fehler { letzterSyncInfo = fehler }
+            ladeWartungen()
             beendeSyncFortschritt(fachId: id, fehler: fehler)
             benachrichtigeSync(id: id, fehler: fehler)
             syncRunning = false
@@ -1593,6 +1601,13 @@ final class AppModel: ObservableObject {
 
     private func behandeleEngineZeile(_ zeile: String) {
         zaehleSyncZeile(zeile)
+        if zeile.hasPrefix("[wartung]") {
+            // Die Engine hat ein Wartungsfenster erkannt und in .wartung.json
+            // geschrieben. Sofort einlesen, damit Banner und Auto-Sync es
+            // kennen, noch bevor der Prozess endet.
+            ladeWartungen()
+            fangeFehlerZeile(zeile)
+        }
         if zeile.contains("[fehler]") {
             // Lesbare Fehlermeldung für die Menüleisten-Anzeige festhalten
             // (z. B. "[fehler] Download 'Blatt.pdf': Netzwerkfehler").
@@ -2138,17 +2153,55 @@ final class AppModel: ObservableObject {
         Benachrichtigung.logg("Auto-Sync übersprungen (Host nicht erreichbar): \(namen.joined(separator: ", "))")
     }
 
+    private func loggeWartungWarnung(_ namen: [String]) {
+        guard !namen.isEmpty else { return }
+        if let zuletzt = wartungWarnungZuletzt, Date().timeIntervalSince(zuletzt) < 600 {
+            return
+        }
+        wartungWarnungZuletzt = Date()
+        let ende = aktiveWartungen.first.map { $0.bisText() } ?? "?"
+        Benachrichtigung.logg("Auto-Sync pausiert (Wartung bis \(ende)): \(namen.joined(separator: ", "))")
+    }
+
+    // MARK: - Wartungsfenster
+
+    /// Liest `.wartung.json` neu. Billig genug für den 30-s-Tick und wird nach
+    /// jedem Sync sowie bei jeder `[wartung]`-Zeile aufgerufen.
+    func ladeWartungen(jetzt: Date = Date()) {
+        let neu = WartungStore.lese(projektDir: engine.projectDir, jetzt: jetzt)
+            .values.sorted { $0.bis < $1.bis }
+        if neu != aktiveWartungen {
+            aktiveWartungen = neu
+        }
+    }
+
+    /// Laufendes Wartungsfenster für einen Host.
+    func wartungFuer(_ host: String?) -> Wartungsfenster? {
+        Wartung.fenster(fuerHost: host, in: aktiveWartungen)
+    }
+
     private func pruefeAutomatik() {
+        // Auch ohne aktiven Auto-Sync einlesen, damit ein abgelaufenes Fenster
+        // das Banner spätestens im nächsten Tick verschwinden lässt.
+        ladeWartungen()
         guard Date() >= autoSyncBereitAb, !beendeGerade else { return }
         guard AppEinstellungen.autoSyncAktiv, !syncRunning && !autoLaeuft else { return }
         leseAutoState()
         let jetzt = Date()
         struct Kandidat { let fach: Fach; let occ: Date }
+        var wartungsNamen: [String] = []
         let kandidaten: [Kandidat] = faecher.filter { !$0.archiviert }.compactMap { fach in
             // Ohne Anmeldung kann aus diesem Fach nichts laden – dann auch
             // keinen (fehlschlagenden) Auto-Sync anstoßen. Der Hinweis auf der
             // Übersicht weist den Nutzer auf die fehlende Anmeldung hin.
             if fachBrauchtFehlendeAnmeldung(fach) { return nil }
+            // Wartungsfenster der Quelle: Bis zum genannten Ende gar nicht erst
+            // starten. Der Plan-Slot bleibt offen und wird danach nachgeholt –
+            // ohne Backoff und ohne Fehlermeldung im Minutentakt.
+            if wartungFuer(hostFuer(fach)) != nil {
+                wartungsNamen.append(fach.name)
+                return nil
+            }
             // Verpasste Termine verfallen nicht: Der Vergleich läuft auf den
             // Plan-Slot, nicht auf "heute" – war der Laptop am Termintag zu,
             // wird der Sync beim nächsten Timer-Durchlauf nachgeholt.
@@ -2160,6 +2213,7 @@ final class AppModel: ObservableObject {
             }
             return Kandidat(fach: fach, occ: occ)
         }
+        if !wartungsNamen.isEmpty { loggeWartungWarnung(wartungsNamen) }
         guard !kandidaten.isEmpty else { return }
         // In-Prozess-Sperre: parallele Syncs unmöglich (manuell + automatisch
         // konkurrieren über dieselbe syncRunning-Flag). Die State-Markierung
@@ -2226,11 +2280,20 @@ final class AppModel: ObservableObject {
                     // Wird die App gerade beendet, ist der Abbruch aber kein
                     // Fehlschlag – sonst startete der nächste Lauf mit Backoff.
                     guard !self.beendeGerade else { return }
+                    // Wartung ist kein Fehlschlag: Die Engine hat das Fenster in
+                    // .wartung.json gemerkt. Kein Backoff hochzählen – nach dem
+                    // Ende des Fensters soll der offene Slot sofort nachgeholt
+                    // werden.
+                    self.ladeWartungen()
+                    if self.wartungFuer(self.hostFuer(kandidat.fach)) != nil {
+                        return
+                    }
                     self.aktualisiereAutoState { state in
                         self.setzeBackoff(kandidat.fach.id, erfolg: false, jetzt: Date(), state: &state)
                     }
                     return
                 }
+                self.ladeWartungen()
                 // Nur bei Erfolg den Slot als erledigt markieren und den Backoff
                 // zurücksetzen, dann das nächste fällige Fach direkt abarbeiten.
                 // Bug 107: alles unter einer Dateisperre – sonst überschreibt

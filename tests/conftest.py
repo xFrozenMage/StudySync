@@ -144,3 +144,20 @@ def pytest_configure(config):
 @pytest.fixture(autouse=True)
 def echter_navigation_cache_nicht_beschmutzen(monkeypatch, tmp_path):
     monkeypatch.setenv("STUDYSYNC_NAVIGATION_CACHE_DIR", str(tmp_path / "navigation"))
+
+
+@pytest.fixture(autouse=True)
+def echter_wartungsstate_nicht_beschmutzen(monkeypatch, tmp_path, request):
+    """Gleiche Wache für `.wartung.json`.
+
+    Ein Test, der eine Wartung erkennt, würde sonst ein echtes Wartungsfenster
+    für ILIAS hinterlassen – die App übersprünge danach den Auto-Sync. Jeder
+    Test bekommt deshalb eine eigene Datei.
+    """
+    if "touch_real_state" in request.keywords:
+        yield
+        return
+    from iliascore import wartung
+    monkeypatch.setattr(wartung, "DATEI", tmp_path / ".wartung.json")
+    monkeypatch.setattr(wartung, "_GEMELDET", set())
+    yield

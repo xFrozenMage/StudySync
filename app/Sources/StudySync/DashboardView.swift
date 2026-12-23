@@ -80,6 +80,9 @@ struct DashboardView: View {
                 if !model.quellenOhneAnmeldung.isEmpty {
                     anmeldungKarte
                 }
+                if !model.aktiveWartungen.isEmpty {
+                    wartungKarte
+                }
                 if !infoKarten.isEmpty {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(infoKarten) { karte in
@@ -156,6 +159,46 @@ struct DashboardView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .stroke(Color.orange.opacity(0.22), lineWidth: 1)
+        )
+    }
+
+    /// Hinweis auf laufende Wartungsfenster (z. B. ILIAS-Sicherheitsupdate).
+    /// Der Sync pausiert für die Quelle bis zur genannten Endzeit und holt den
+    /// offenen Plan-Slot danach automatisch nach.
+    private var wartungKarte: some View {
+        let fenster = model.aktiveWartungen
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "wrench.and.screwdriver.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(.blue)
+                .frame(width: 26)
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(fenster) { w in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(w.label) ist gerade in Wartung")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        Text("Voraussichtlich wieder verfügbar ab \(w.bisText()). "
+                             + "StudySync pausiert den Sync bis dahin und holt ihn danach automatisch nach.")
+                            .font(.system(size: 12, design: .rounded))
+                            .foregroundStyle(Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !w.grund.isEmpty {
+                            Text(w.grund)
+                                .font(.system(size: 11, design: .rounded))
+                                .foregroundStyle(Color.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Color.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.blue.opacity(0.22), lineWidth: 1)
         )
     }
 

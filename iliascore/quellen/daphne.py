@@ -25,7 +25,7 @@ from pathlib import Path
 
 from .. import downloadlimit, filetypes, gueltigkeit, hostlimiter, tls, versions
 from . import website as htmlpage
-from ._support import melde_uebersprungen, ueberspringgrund
+from ._support import melde_uebersprungen, pruefe_wartung, ueberspringgrund
 from ..organize import Sorter
 
 DAPHNE_HOST = "daphne.tf.uni-freiburg.de"
@@ -190,7 +190,11 @@ class DaphneSession:
         if referer:
             req.add_header("Referer", referer)
         with self._opener.open(req, timeout=timeout) as resp:
-            return downloadlimit.lies_listung(resp).decode("utf-8", "replace")
+            html = downloadlimit.lies_listung(resp).decode("utf-8", "replace")
+            pruefe_wartung(
+                resp.geturl() or url, getattr(resp, "status", None), html,
+                (resp.headers or {}).get("Content-Type", ""))
+            return html
 
     def is_authenticated(self) -> bool:
         """Prüft, ob die gespeicherte Session aktuell gültig eingeloggt ist."""

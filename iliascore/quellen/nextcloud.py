@@ -18,7 +18,7 @@ from pathlib import Path
 from .. import downloadlimit, gueltigkeit, hostlimiter, tls
 from .. import filetypes
 from .. import versions
-from ._support import gewaehlte_endungen, melde_uebersprungen, ueberspringgrund
+from ._support import gewaehlte_endungen, melde_uebersprungen, pruefe_wartung, ueberspringgrund
 
 NEXTCLOUD_TOKEN_RE = re.compile(r"/(?:index\.php/)?s/([A-Za-z0-9_-]+)")
 
@@ -112,8 +112,13 @@ def _http(host: str, path: str, method: str = "GET",
         req.add_header(k, v)
     # Retry bei transienten Fehlern (503/Timeout) – Nextcloud antwortet auf
     # PROPFIND Depth:infinity gelegentlich kurz mit 503 („instabil bei 503“).
-    return tls.fetch(req, timeout=timeout, versuche=versuche, max_bytes=max_bytes,
-                     opener=_OPENER)
+    status, data, headers = tls.fetch(
+        req, timeout=timeout, versuche=versuche, max_bytes=max_bytes,
+        opener=_OPENER)
+    # Wartungsseite statt WebDAV-Antwort (z. B. während eines Nextcloud-Updates):
+    # Das Fenster gilt für die ganze Quelle.
+    pruefe_wartung(url, status, data, (headers or {}).get("Content-Type", ""))
+    return status, data, headers
 
 
 class WebSession:
@@ -448,9 +453,12 @@ def _open_with(pw, host: str, token: str, link: str) -> WebSession:
     try:
         context = browser.new_context()
         page = context.new_page()
-        page.goto(link, wait_until="load", timeout=90_000)
+        antwort = page.goto(link, wait_until="load", timeout=90_000)
         page.wait_for_timeout(1500)
         html = page.content()
+        pruefe_wartung(
+            page.url or link,
+            int(getattr(antwort, "status", 0) or 0) or None, html, "text/html")
         cookie = "; ".join(
             f"{c['name']}={c['value']}"
             for c in context.cookies()

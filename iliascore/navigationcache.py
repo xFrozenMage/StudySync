@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import hostlimiter
+from . import hostlimiter, wartung
 from .config import atomic_write_text
 
 TTL = 30 * 24 * 3600
@@ -96,6 +96,42 @@ def _aus_html(page, html: str) -> list[dict]:
                          "return (" + EXTRAKTOR + ")(Array.from(doc.querySelectorAll('.il_ContainerItemTitle'))); }", html)
 
 
+def _pruefe_wartungsantwort(antwort, url: str) -> None:
+    """Hebt ``WartungFehler``, wenn eine Antwort die Wartungsseite zeigt."""
+    try:
+        status = int(getattr(antwort, "status", 0) or 0)
+    except Exception:  # noqa: BLE001
+        return
+    if status not in (200, 503, 502, 504):
+        return
+    try:
+        headers = getattr(antwort, "headers", {}) or {}
+        ctype = str(headers.get("content-type", "") or "").lower()
+    except Exception:  # noqa: BLE001
+        ctype = ""
+    if status == 200 and "html" not in ctype:
+        return
+    try:
+        text = antwort.text()
+    except Exception:  # noqa: BLE001
+        text = None
+    if not isinstance(text, str) or not text:
+        # Ohne lesbaren Körper bleibt es beim bisherigen 503-Umgang
+        # (wiederholen bzw. None) – Tests und leere Antworten.
+        return
+    try:
+        end_url = str(getattr(antwort, "url", "") or url)
+    except Exception:  # noqa: BLE001
+        end_url = url
+    host = urlparse(end_url).hostname or urlparse(url).hostname or ""
+    befund = wartung.befund_aus_html(
+        text, host=host, status=status,
+        content_type=ctype or "text/html", url=end_url, min_punkte=2)
+    if befund is not None:
+        wartung.melde_wartung(befund)
+        raise wartung.WartungFehler(befund)
+
+
 def sammle(page, url: str, navigiere, warte, retry_after) -> list[dict] | None:
     """Frisch prüfen; bei Änderungen/Unsicherheit normal im Browser laden.
 
@@ -115,6 +151,10 @@ def sammle(page, url: str, navigiere, warte, retry_after) -> list[dict] | None:
                 direkt_url = stand["direkt_url"]
                 hostlimiter.wartez(direkt_url)
                 antwort = page.request.get(direkt_url, timeout=45000, max_redirects=0)
+                # Auch der Schnellweg kann auf die Wartungs-/Verfügbarkeitsseite
+                # treffen (200 mit anderem HTML oder 503). Das gilt für die
+                # ganze Quelle – nicht erst der folgende Browser-Aufruf merkt es.
+                _pruefe_wartungsantwort(antwort, direkt_url)
                 if antwort.status in (408, 429, 500, 502, 503, 504):
                     # Kein zusätzlicher Browser-Aufruf direkt nach Überlast.
                     if versuch == 3:
@@ -127,6 +167,8 @@ def sammle(page, url: str, navigiere, warte, retry_after) -> list[dict] | None:
                         and _aus_html(page, antwort.text()) == stand["raw"]):
                     TREFFER += 1
                     return stand["raw"]
+            except wartung.WartungFehler:
+                raise
             except Exception:
                 # Netzfehler oder nicht unterstütztes HTML: kein alter Inhalt.
                 pass

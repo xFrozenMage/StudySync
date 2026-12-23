@@ -26,6 +26,7 @@ __pycache__/
 *.pyc
 # Automatischer Sync
 .autosync_ausgefuehrt.json
+.wartung.json
 logs/
 
 # Versions-Erkennung (SHA-256-Hash-Cache)

@@ -22,8 +22,9 @@ try:  # Windows hat kein fcntl; dort fällt die Dateisperre auf einen No-Op zur�
 except ImportError:  # pragma: no cover - nur auf Plattformen ohne fcntl
     fcntl = None
 
+from iliascore import wartung
 from iliascore.config import atomic_write_text, fach_quellen
-from iliascore.quellen import plugins
+from iliascore.quellen import host_von, plugins
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "config.json"
@@ -169,6 +170,19 @@ def _read_state() -> dict:
         except Exception:
             _log("State-Datei beschädigt – wird zurückgesetzt.")
             return {}
+
+def _hosts_von_fach(fach: dict) -> list[str]:
+    """Alle Hosts, die dieses Fach beim Sync anspricht."""
+    hosts: list[str] = []
+    for bindung in fach_quellen(fach):
+        try:
+            host = str(host_von(bindung) or "").lower()
+        except Exception:  # noqa: BLE001
+            host = ""
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
 
 def _holeAutoLoginDaten(fach: dict, state: dict) -> dict:
     """Liest die quellenbezogenen Anmeldungen des Fachs aus dem Schlüsselbund."""
@@ -333,6 +347,17 @@ def main() -> int:
             _log(f"Überspringe {fach['name']}: Backoff bis {bis.isoformat(timespec='minutes')}")
             continue
 
+        # Wartungsfenster einer Quelle (z. B. ILIAS-Sicherheitsupdate): Bis zum
+        # Ende des Fensters gar nicht erst starten. Der Plan-Slot bleibt offen
+        # und wird danach nachgeholt.
+        wartungs_hosts = [h for h in _hosts_von_fach(fach)
+                          if wartung.aktive_wartung(h, datetime.now())]
+        if wartungs_hosts:
+            aktiv = wartung.aktive_wartung(wartungs_hosts[0], datetime.now())
+            wann = aktiv.bis.strftime("%H:%M") if aktiv else "?"
+            _log(f"Überspringe {fach['name']}: Wartung bis {wann}")
+            continue
+
         _log(f"Start Sync: {fach['name']} [{key}] (Slot {occ.isoformat(timespec='minutes')})")
         ok = False
         try:
@@ -355,6 +380,15 @@ def main() -> int:
             ausgabe = result.stdout or ""
             ok = result.returncode == 0
             _log(ausgabe[-2000:] if ok else ausgabe)
+            if not ok and ("[wartung]" in ausgabe
+                           or any(wartung.aktive_wartung(h, datetime.now())
+                                  for h in _hosts_von_fach(fach))):
+                # Wartung ist kein Fehlschlag: kein Backoff hochzählen, den
+                # Slot offen lassen. Bis zum Ende des Fensters überspringt ihn
+                # schon die Prüfung oben; danach wird er nachgeholt.
+                state = _write_state(state, vorher)
+                vorher = dict(state)
+                continue
         except Exception as e:  # noqa: BLE001
             _log(f"Fehler bei {fach['name']}: {e}")
         # Backoff IMMER fortschreiben (Erfolg = zurücksetzen, Fehlschlag =

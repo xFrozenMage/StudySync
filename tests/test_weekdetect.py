@@ -21,6 +21,9 @@ class WeekdetectTest(unittest.TestCase):
     def test_ueblatt(self):
         self.assertEqual(weekdetect.detect_week("ueblatt03"), 3)
         self.assertEqual(weekdetect.detect_week("uebungsblatt_10"), 10)
+        self.assertEqual(weekdetect.detect_week("Übungsblatt 04.pdf"), 4)
+        self.assertEqual(weekdetect.detect_week("Übungsblatt_10.pdf"), 10)
+        self.assertEqual(weekdetect.detect_week("Logik Blatt 1.pdf"), 1)
 
     def test_blatt(self):
         self.assertEqual(weekdetect.detect_week("Blatt 04 (Abgabe Montag)"), 4)

@@ -19,7 +19,7 @@ from pathlib import Path
 from .. import filetypes
 from .. import downloadlimit, gueltigkeit, hostlimiter, tls
 from .. import versions
-from ._support import melde_uebersprungen, ueberspringgrund
+from ._support import melde_uebersprungen, pruefe_wartung, ueberspringgrund
 
 from html.parser import HTMLParser
 
@@ -91,9 +91,13 @@ def _page_html(link: str, timeout: float = 60.0) -> tuple[str, str]:
     req = urllib.request.Request(_kodiere_url(link), method="GET")
     req.add_header("User-Agent", "StudySync/0.1")
     endziel = []
-    _, data, _ = tls.fetch(req, timeout=timeout, antwort_url=endziel,
-                           max_bytes=downloadlimit.LISTUNG_MAX_BYTES)
-    return data.decode("utf-8", "replace"), endziel[-1]
+    status, data, headers = tls.fetch(req, timeout=timeout, antwort_url=endziel,
+                                      max_bytes=downloadlimit.LISTUNG_MAX_BYTES)
+    html = data.decode("utf-8", "replace")
+    # Wartungs-/Verfügbarkeitsseite statt der erwarteten Seite? Dann gilt das
+    # Wartungsfenster für die ganze Quelle (siehe iliascore.wartung).
+    pruefe_wartung(link, status, html, (headers or {}).get("Content-Type", ""))
+    return html, endziel[-1]
 
 
 def ist_web_datei(pfad: str, endungen=None, *, mit_medien: bool = False) -> bool:

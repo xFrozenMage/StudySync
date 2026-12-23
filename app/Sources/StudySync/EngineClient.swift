@@ -792,6 +792,11 @@ enum EngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .nonZero(let out):
+            // Wartung der Quelle (z. B. ILIAS-Sicherheitsupdate): Statt des
+            // Roh-Stacktraces die lesbare Zeile der Engine zeigen.
+            if let wartung = Wartung.meldungAusAusgabe(out) {
+                return wartung
+            }
             if Self.istVerbindungsfehler(out) {
                 if Self.istIliasAdresse(out) {
                     return "Verbindung zu ILIAS fehlgeschlagen. Prüfe deine Internetverbindung und ggf. das Uni-VPN und versuche es erneut."

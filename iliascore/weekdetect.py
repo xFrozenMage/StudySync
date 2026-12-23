@@ -15,11 +15,16 @@ import re
 WEEK_PATTERN = re.compile(r"\b(?:woche|week)\s*0?(\d{1,2})(?![0-9])", re.IGNORECASE)
 CALENDAR_WEEK_PATTERN = re.compile(r"\bkw\s*0?(\d{1,2})(?![0-9])", re.IGNORECASE)
 PATTERNS = [
-    re.compile(r"\buebungsblatt[_-]?0?(\d{1,2})(?![0-9])", re.IGNORECASE),
-    re.compile(r"ueblatt[_-]?0?(\d{1,2})(?![0-9])", re.IGNORECASE),
-    re.compile(r"blatt[\s_-]*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
+    re.compile(r"\buebungsblatt[\s_-]*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
+    re.compile(r"\bueblatt[\s_-]*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
+    re.compile(r"\bblatt[\s_-]*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
     re.compile(r"\b(?:exercise|sheet|assignment|aufgabe|solution|loesung|homework|hw|serie|lab|problem|praxis)[\s_-]*0?(\d{1,2})(?![0-9])", re.IGNORECASE),
 ]
+
+
+def _normalisiere(text: str) -> str:
+    """Umlaute auf ae/oe/ue abbilden, damit „Übungsblatt 03“ wie „uebungsblatt 03“ zählt."""
+    return (text or "").lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
 
 
 def _number_from_pattern(pattern: re.Pattern[str], text: str) -> int | None:
@@ -40,7 +45,7 @@ def detect_week(text: str, custom_keywords: list[str] | None = None) -> int | No
     Prüft zuerst die Standard-Muster (deutsch & englisch) und anschließend
     dynamisch alle benutzerdefinierten Übungs-Stichworte aus den Fachregeln.
     """
-    text = text or ""
+    text = _normalisiere(text)
     explicit_week = _number_from_pattern(WEEK_PATTERN, text)
     if explicit_week is not None:
         return explicit_week

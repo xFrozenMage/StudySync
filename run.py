@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from iliascore import downloadlimit, filetypes, gueltigkeit, hostlimiter, manifest, navigationcache, tls, versions
+from iliascore import downloadlimit, filetypes, gueltigkeit, hostlimiter, manifest, navigationcache, tls, versions, wartung
 from iliascore.config import atomic_write_text, ConfigUnlesbarFehler
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -48,6 +48,35 @@ MEIN_BEREICH_URL = (
 HERE = Path(__file__).resolve().parent
 SESSION_FILE = HERE / "session.json"
 CONFIG_FILE = HERE / "config.json"
+
+ILIAS_HOST = urllib.parse.urlparse(BASE_URL).hostname or "ilias.uni-freiburg.de"
+
+# Wartungsfenster: Wird die Quelle wegen Wartung nicht erreichbar, merkt die
+# App sich das Ende und überspringt sie bis dahin. Dieselbe Exception nutzen
+# auch die Quellen-Plugins.
+WartungFehler = wartung.WartungFehler
+
+
+def _status_von(response) -> int | None:
+    try:
+        return int(getattr(response, "status", 0) or 0) or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _wartung_pruefen(page, status: int | None = None, *, min_punkte: int = 2) -> None:
+    """Hebt WartungFehler, wenn die Seite eine Wartungs-/Verfügbarkeitsseite ist.
+
+    Bewusst nur an Stellen aufgerufen, an denen die Seite ohnehin nicht das
+    Erwartete zeigt (nicht eingeloggt, keine Kursliste, leerer Ordner):
+    Eine normale Kursseite mit dem Wort „Wartung“ im Inhalt kann so nie
+    anschlagen.
+    """
+    befund = wartung.befund_aus_seite(page, host=ILIAS_HOST, status=status,
+                                       min_punkte=min_punkte)
+    if befund is not None:
+        wartung.melde_wartung(befund)
+        raise WartungFehler(befund)
 
 
 def _schreibe_session(context) -> None:
@@ -252,7 +281,12 @@ def try_auto_login(pw, creds=None):
     page = context.new_page()
     try:
         # Schritt 1: ILIAS-Loginseite öffnen und Shibboleth-Formular absenden.
-        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+        antwort = page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+        # Während einer Wartung leitet die ILIAS-Adresse auf die
+        # Verfügbarkeitsseite um – kein Loginformular, sondern ein Hinweis.
+        # Das darf nicht als „falsche Zugangsdaten“ enden. Die Login-Seite
+        # selbst enthält keine Wartungsmerkmale (Schwelle 3).
+        _wartung_pruefen(page, _status_von(antwort), min_punkte=3)
         shib = page.locator("form[name=formlogin]").nth(0)
         if shib.count() == 0:
             print("[!] Auto-Login: Shibboleth-Formular nicht gefunden.")
@@ -292,8 +326,26 @@ def try_auto_login(pw, creds=None):
         if is_logged_in(page) and not still_on_login_screen(page):
             _schreibe_session(context)
             print("[ok] Auto-Login erfolgreich, Session gespeichert.")
+            wartung.wartung_beendet(ILIAS_HOST)
             return browser, context, page
+        # Statt der eingeloggten Startseite kam etwas anderes (z. B. die
+        # Wartungsseite): prüfen, ob es Wartung ist – sonst bleibt es beim
+        # bisherigen „Auto-Login fehlgeschlagen“.
+        try:
+            _wartung_pruefen(page, min_punkte=3)
+        except WartungFehler:
+            try:
+                browser.close()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
         print("[i] Auto-Login fehlgeschlagen (falsche Zugangsdaten / 2FA?) – manueller Login nötig.")
+    except WartungFehler:
+        try:
+            browser.close()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     except Exception as e:  # noqa: BLE001
         print(f"[fehler] Auto-Login: {e}")
     try:
@@ -322,10 +374,31 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
             pw, storage_state=storage_state, headless=True
         )
         page = context.new_page()
-        page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=45000)
+        antwort = page.goto(MEIN_BEREICH_URL, wait_until="domcontentloaded", timeout=45000)
+        # Eine reichhaltige Wartungsseite (Titel „Verfügbarkeit“ + mehrere
+        # Textmerkmale) auch dann erkennen, wenn sie zufällig ein Login-Formular
+        # mitbringt; die hohe Schwelle schützt normale Kursseiten.
+        _wartung_pruefen(page, _status_von(antwort), min_punkte=4)
         if is_logged_in(page):
             print("[ok] Gültige Session gefunden.")
+            wartung.wartung_beendet(ILIAS_HOST)
             return browser, context, page
+        # Keine gültige Session – zeigt die Seite aber auch kein Loginformular,
+        # kann es die Wartungs-/Verfügbarkeitsseite sein. Dann sofort abbrechen,
+        # statt den Auto-Login gegen eine Wartungsseite laufen zu lassen.
+        if not still_on_login_screen(page):
+            try:
+                _wartung_pruefen(page, _status_von(antwort))
+            except WartungFehler:
+                try:
+                    context.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    browser.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                raise
         # Session abgelaufen.
         print("[i] Gespeicherte Session ist nicht mehr gültig.")
         context.close()
@@ -360,7 +433,19 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
     print("[i] Das Skript wartet, bis der Login erkannt wurde ...")
     browser, context = get_browser_context(pw, storage_state=None, headless=False)
     page = context.new_page()
-    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+    antwort = page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+    try:
+        _wartung_pruefen(page, _status_von(antwort), min_punkte=3)
+    except WartungFehler:
+        try:
+            context.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            browser.close()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     deadline = time.time() + 30 * 60  # 30 Minuten Timeout
     last_note = 0.0
     logged_in = False
@@ -393,6 +478,7 @@ def ensure_logged_in(pw, storage_state_path=SESSION_FILE, auto_login=False,
     print("[ok] Login erkannt, speichere Session ...")
     _schreibe_session(context)
     print(f"[ok] Session gespeichert: {SESSION_FILE}")
+    wartung.wartung_beendet(ILIAS_HOST)
     return browser, context, page
 
 
@@ -438,6 +524,9 @@ def get_courses(page) -> list[dict]:
     )
     if not on_overview:
         if not goto_with_retry(page, MEIN_BEREICH_URL):
+            # Häufigster Grund für eine nicht ladbare Übersicht: Wartung
+            # (die Seite zeigt dann die Verfügbarkeitsseite).
+            _wartung_pruefen(page)
             return []
 
     # Nur einmal auf den Listenaufbau warten, falls die Übersicht dynamisch
@@ -494,7 +583,13 @@ def get_courses(page) -> list[dict]:
             href: link.getAttribute('href') || '', name: link.innerText.trim()
         }))""",
     )
-    return kurse_aus(raw)
+    ergebnis = kurse_aus(raw)
+    if not ergebnis:
+        # Leere Liste trotz (scheinbar) gültiger Sitzung: Steht hier eine
+        # Wartungs-/Verfügbarkeitsseite, ist das der eigentliche Grund – und
+        # nicht „keine Kurse belegt“.
+        _wartung_pruefen(page)
+    return ergebnis
 
 
 def select_courses_interactively(courses: list[dict]) -> list[dict]:
@@ -836,6 +931,23 @@ def get_pdf(opener, href: str, medien_erlaubt: bool = False) -> bytes | None:
             # Ergebnis ohnehin nicht mehr.
             return None
         except urllib.error.HTTPError as e:
+            # 503 mit HTML ist typischerweise die Wartungsseite: Ihren Inhalt
+            # gleich prüfen, statt 3-mal zu warten und die Datei als
+            # Netzwerkfehler zu melden.
+            if e.code == 503:
+                try:
+                    roh = e.read(500_000)
+                    ctype = (e.headers.get("Content-Type", "") if e.headers else "")
+                    befund = wartung.befund_aus_html(
+                        roh, host=ILIAS_HOST, status=503, content_type=ctype,
+                        url=href, min_punkte=2)
+                    if befund is not None:
+                        wartung.melde_wartung(befund)
+                        raise WartungFehler(befund)
+                except WartungFehler:
+                    raise
+                except Exception:  # noqa: BLE001
+                    pass
             if e.code in _WARTBARE_HTTP_STATUS and versuch < 3:
                 time.sleep(tls._wartezeit(2.0, versuch, e))
                 continue
@@ -982,8 +1094,16 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         meta, status, ctype = head_pdf(opener, href)
         # Der Server hat auch nach den Wiederholungen um Pause gebeten. Ein
         # GET jetzt würde genau das Gegenteil bewirken – also diesen einen
-        # Lauf aussetzen und beim nächsten Sync erneut fragen.
+        # Lauf aussetzen und beim nächsten Sync erneut fragen. Antwortet ein
+        # ILIAS-HEAD mit 503 und HTML, ist das die Wartungsseite: kein
+        # „ausgelastet“ pro Datei, sondern das Fenster für die ganze Quelle.
         if status in _WARTBARE_HTTP_STATUS:
+            if status == 503 and "html" in ctype.lower():
+                befund = wartung.befund_aus_daten(
+                    ILIAS_HOST, url=href, status=503, min_punkte=2)
+                if befund is not None:
+                    wartung.melde_wartung(befund)
+                    raise WartungFehler(befund)
             print(f"  [fehler] Server gerade ausgelastet "
                   f"(HTTP {status}): {name}", flush=True)
             return False
@@ -1076,6 +1196,15 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
             raise SessionAbgelaufenFehler(
                 "ILIAS lieferte eine Login-/Fehlerseite statt der Datei (Session abgelaufen)."
             )
+        # Mitten im Sync kann die Wartung beginnen: Statt der Datei kommt die
+        # Verfügbarkeitsseite (HTML). Das ist kein Downloadfehler pro Datei,
+        # sondern beendet den Lauf für die ganze Quelle.
+        befund = wartung.befund_aus_html(
+            body, host=ILIAS_HOST, status=status, content_type=ctype, url=href,
+            min_punkte=3)
+        if befund is not None:
+            wartung.melde_wartung(befund)
+            raise WartungFehler(befund)
 
         if not sfx:
             magic = filetypes.detect_magic_bytes(body[:16])
@@ -1108,7 +1237,7 @@ def download_one(opener, href: str, name: str, dest: Path, pruefe_version: bool 
         gueltigkeit.merke(versions.hash_schluessel(ziel), href,
                           etag=etag, last_modified=lm, size=len(body),
                           inhalt_sha256=versions.bytes_sha256(body))
-    except SessionAbgelaufenFehler:
+    except (SessionAbgelaufenFehler, WartungFehler):
         raise
     except Exception as ex:
         print(f"  [fehler] Download '{name}': {ex}", flush=True)
@@ -1151,6 +1280,11 @@ def _sammle_eintraege(page, url: str, visited: set, depth: int = 0) -> list[dict
         return None
     raw = navigationcache.sammle(page, url, goto_with_retry, wait_for_container_items,
                                  _retry_after_sekunden)
+    if not raw:
+        # Leere bzw. nicht ladbare Seite: Läuft gerade eine Wartung, zeigt
+        # ILIAS statt des Ordners die Verfügbarkeitsseite. Das muss den ganzen
+        # Lauf abbrechen, nicht als „Ordner nicht lesbar“ pro Fach enden.
+        _wartung_pruefen(page)
     if raw is None:
         print(f"  [fehler] Seite nicht ladbar: {url}")
         return None
@@ -1358,10 +1492,10 @@ def download_item_recursive(page, url: str, target_dir: Path, visited: set, dept
                 extra = {"erlaubte_endung": endung} if endung else {}
                 r = download_one(opener, file_url, name, dest, pruefe_version, stopp, **extra)
                 q.put(("ok", r))
-            except SessionAbgelaufenFehler as ex:
-                # Session weg => sofort den ganzen Sync abbrechen (kein Weiter-
-                # rattern durch alle restlichen Dateien). Der Haupt-Thread führt
-                # die Exception weiter nach oben.
+            except (SessionAbgelaufenFehler, WartungFehler) as ex:
+                # Session weg oder Wartung hat begonnen => sofort den ganzen
+                # Sync abbrechen (kein Weiterrattern durch alle restlichen
+                # Dateien). Der Haupt-Thread führt die Exception nach oben.
                 q.put(("abort", ex))
             except Exception as ex:
                 q.put(("err", str(ex)))
@@ -1710,20 +1844,28 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
 
     if all_courses:
         cfg["selected_courses"] = []
-    browser, context, page = ensure_logged_in(pw, auto_login=auto_login,
-                                              no_browser_fallback=no_browser_fallback)
+    try:
+        browser, context, page = ensure_logged_in(
+            pw, auto_login=auto_login, no_browser_fallback=no_browser_fallback)
+    except WartungFehler:
+        return 1
 
-    if cfg["selected_courses"]:
-        courses = cfg["selected_courses"]
-        # URLs nachladen
-        all_courses_list = get_courses(page)
-        by_id = {c["id"]: c for c in all_courses_list}
-        for c in courses:
-            if c["id"] in by_id:
-                c["url"] = by_id[c["id"]]["url"]
-    else:
-        print("[i] Keine Kurse ausgewählt => lade ALLE")
-        courses = get_courses(page)
+    try:
+        if cfg["selected_courses"]:
+            courses = cfg["selected_courses"]
+            # URLs nachladen
+            all_courses_list = get_courses(page)
+            by_id = {c["id"]: c for c in all_courses_list}
+            for c in courses:
+                if c["id"] in by_id:
+                    c["url"] = by_id[c["id"]]["url"]
+        else:
+            print("[i] Keine Kurse ausgewählt => lade ALLE")
+            courses = get_courses(page)
+    except WartungFehler:
+        context.close()
+        browser.close()
+        return 1
 
     if not courses:
         print("[!] Keine Kurse gefunden.")
@@ -1740,6 +1882,10 @@ def cmd_sync(pw, all_courses: bool, faechtner: bool = False, fach_id: int | None
             continue
         try:
             download_course(page, c, cfg)
+        except WartungFehler:
+            context.close()
+            browser.close()
+            return 1
         except SessionAbgelaufenFehler as e:
             # Abgelaufene Session: Der Rest des Laufs wäre ins Leere gelaufen –
             # sauber schließen und mit Fehlercode beenden (Exit-Code 0 wäre eine
@@ -1775,6 +1921,11 @@ def cmd_kurse(pw, auto_login=False, no_browser_fallback=False) -> int:
     try:
         browser, context, page = ensure_logged_in(pw, auto_login=auto_login,
                                                   no_browser_fallback=no_browser_fallback)
+    except WartungFehler as e:
+        print(f"[fehler] {e}")
+        from iliascore.quellen.ilias import _offline_kurse
+        _offline_kurse()
+        return 1
     except AutoLoginFehler as e:
         print(f"[fehler] {e}")
         # Ohne Login die gespeicherte Offline-Liste nennen – die App zeigt sie
@@ -1784,6 +1935,11 @@ def cmd_kurse(pw, auto_login=False, no_browser_fallback=False) -> int:
         return 1
     try:
         kurse = get_courses(page)
+    except WartungFehler as e:
+        print(f"[fehler] {e}")
+        from iliascore.quellen.ilias import _offline_kurse
+        _offline_kurse()
+        return 1
     finally:
         context.close()
         browser.close()

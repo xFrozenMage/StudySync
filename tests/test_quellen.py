@@ -407,6 +407,33 @@ def test_ilias_sync_scheitert_still_ohne_anmeldung(capsys, monkeypatch):
     assert "Traceback" not in ausgabe
 
 
+def test_ilias_sync_alle_erfolgreich_beendet_wartung(monkeypatch):
+    """Erfolgreicher Lauf darf am Ende nicht an einem falschen Host-Namen
+    scheitern (``NameError``). Alle Fächer geladen → ``True`` und der
+    Wartungsvermerk für den ILIAS-Host wird beendet."""
+    import contextlib
+    import run
+    from iliascore import wartung
+    from iliascore.quellen import ilias
+
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(
+        "iliascore.quellen.ilias._run",
+        lambda: type("R", (), {
+            "AutoLoginFehler": run.AutoLoginFehler,
+            "SessionAbgelaufenFehler": run.SessionAbgelaufenFehler,
+            "ensure_logged_in": staticmethod(lambda *a, **k: (None, None, None)),
+            "get_courses": staticmethod(lambda page: [{"id": 1, "name": "F"}]),
+            "download_course_sorted": staticmethod(lambda *a, **k: None),
+        })(),
+    )
+    beendet = []
+    monkeypatch.setattr(wartung, "wartung_beendet", lambda host: beendet.append(host))
+    cfg = {"download_dir": "/tmp", "fach": [{"id": 1, "name": "F", "quelle": "ilias"}]}
+    assert ilias.sync_alle(cfg["fach"], cfg, {"creds": ("", ""), "no_browser": True}) is True
+    assert beendet == [ilias.ILIAS_HOST]
+
+
 def test_oeffentlicher_zugriff_wird_erklaert():
     """Die App braucht diese Angabe, um ihre Hinweise ehrlich zu formulieren:
     ILIAS ist ohne Login komplett zu, DaphneTF nicht. Fehlt das Feld oder ist es

@@ -96,6 +96,30 @@ def host_erreichbar(host: str, port: int = 443, timeout: float = 5.0) -> bool:
         return False
 
 
+def pruefe_wartung(url: str, status: int | None, body: bytes | str | None,
+                   content_type: str = "") -> None:
+    """Hebt ``wartung.WartungFehler``, wenn eine Antwort eine Wartungsseite ist.
+
+    Für Quellen außerhalb von ILIAS gedacht: Sie liefern dieselbe
+    Verfügbarkeits-/Wartungsseite manchmal mitten im Sync. Dann gilt für die
+    ganze Quelle dasselbe Wartungsfenster, statt dass Datei für Datei
+    fehlschlägt.
+    """
+    from urllib.parse import urlparse
+
+    from .. import wartung
+
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return
+    befund = wartung.befund_aus_html(
+        body, host=host, status=status, content_type=content_type,
+        url=url, min_punkte=3)
+    if befund is not None:
+        wartung.melde_wartung(befund)
+        raise wartung.WartungFehler(befund)
+
+
 class EinfacheSitzung:
     """Cookie-Sitzung mit 0600-Sessiondatei – Basis für form_login-Quellen.
 
